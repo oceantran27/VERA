@@ -1,0 +1,29 @@
+[tool.poetry]
+name = "vera-backend"
+version = "0.1.0"
+description = "VERA: Evidence-Based Scientific Claim Verification System Backend"
+authors = ["VERA Team"]
+readme = "README.md"
+
+[tool.poetry.dependencies]
+python = "^3.10"
+fastapi = "^0.110.0"
+uvicorn = "^0.28.0"
+pydantic = "^2.6.0"
+pydantic-settings = "^2.2.0"
+sqlalchemy = "^2.0.0"
+alembic = "^1.13.0"
+litellm = "^1.30.0"
+qdrant-client = "^1.8.0"
+grobid-client-python = "^0.0.8"
+pymupdf = "^1.23.0"
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^8.0.0"
+black = "^24.0.0"
+isort = "^5.13.0"
+mypy = "^1.9.0"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
