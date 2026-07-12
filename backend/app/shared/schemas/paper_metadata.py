@@ -25,3 +25,9 @@ class PaperMetadata(BaseModel):
     url: Optional[str] = None
     fulltext_pdf_url: Optional[str] = None
     is_retracted: bool = False
+    full_text_available: bool = False
+    pdf_source_type: Optional[str] = None
+    relevance_score: Optional[float] = None
+    relevance_explanation: Optional[str] = None
+
+
