@@ -1,16 +1,15 @@
 """
-Step 0: Query Decomposer.
-Breaks down complex natural language claims into optimized search queries.
+Layer 1 query decomposition scaffold.
+
+This component will generate one or two arXiv-ready search queries from the
+user's English research question.
 """
-from typing import List
+from __future__ import annotations
 
 
 class QueryDecomposer:
-    """
-    Decomposes query using cheap LLMs.
-    """
-    def decompose(self, query: str) -> List[str]:
-        """
-        Takes a claim and returns a list of decomposed scientific search queries.
-        """
-        return [query]
+    """Placeholder for the query-generation step."""
+
+    def decompose(self, research_question: str):
+        """Return derived query drafts once the real implementation exists."""
+        raise NotImplementedError("Query decomposition is not implemented yet.")
