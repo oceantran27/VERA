@@ -1,7 +1,8 @@
 """
 Main entry point for the VERA FastAPI application.
-Initializes the FastAPI app, configures CORS, exception handlers,
-middlewares, and mounts the API v1_router.
+
+The app still mounts all modules, but Layer 1 discovery now exposes the new
+spec-shaped discovery-run contract.
 """
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -38,5 +39,11 @@ setup_exception_handlers(app)
 
 @app.get("/health")
 def health_check():
-    """Health check endpoint."""
-    return {"status": "healthy", "version": "0.1.0"}
+    """Liveness endpoint for the service process."""
+    return {"status": "ok"}
+
+
+@app.get("/ready")
+def readiness_check():
+    """Readiness endpoint for the service process."""
+    return {"status": "ready"}
