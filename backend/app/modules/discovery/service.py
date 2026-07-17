@@ -1,51 +1,62 @@
 """
-Orchestrator for Layer 1: Discovery.
-Chains Step 0 through Step 5 to retrieve and rank relevant paper candidates.
+Layer 1 discovery service scaffold.
+
+This service is the monolith orchestration boundary for the Paper Discovery
+Agent. It will coordinate request validation, query generation, arXiv
+retrieval, DOI deduplication, ranking, and persistence.
+
+It intentionally contains no business logic yet.
 """
-from typing import List, Dict, Any
-from app.shared.schemas.paper_metadata import PaperMetadata
+from __future__ import annotations
 
+from app.modules.discovery.components.arxiv_retriever import ArxivRetriever
+from app.modules.discovery.components.candidate_consolidator import CandidateConsolidator
+from app.modules.discovery.components.doi_normalizer import DoiNormalizer
+from app.modules.discovery.components.metadata_normalizer import MetadataNormalizer
 from app.modules.discovery.components.query_decomposer import QueryDecomposer
-from app.modules.discovery.components.multi_source_retriever import MultiSourceRetriever
-from app.modules.discovery.components.metadata_provenance_cacher import MetadataProvenanceCacher
-from app.modules.discovery.components.fulltext_availability_checker import FulltextAvailabilityChecker
 from app.modules.discovery.components.relevance_ranker import RelevanceRanker
-from app.modules.discovery.components.paper_classifier import PaperClassifier
+from app.modules.discovery.repository import DiscoveryRepository
 
 
-class DiscoveryOrchestrator:
+class Layer1DiscoveryService:
     """
-    Coordinates query decomposition, search, caching, ranking, and classification.
+    Coordinates the Layer 1 workflow.
+
+    Does not own HTTP routing, SQLAlchemy models, or source-specific clients.
     """
-    def __init__(self):
-        self.decomposer = QueryDecomposer()
-        self.retriever = MultiSourceRetriever()
-        self.cacher = MetadataProvenanceCacher()
-        self.checker = FulltextAvailabilityChecker()
-        self.ranker = RelevanceRanker()
-        self.classifier = PaperClassifier()
 
-    async def run(self, query: str) -> List[PaperMetadata]:
-        """
-        Executes the Layer 1 discovery pipeline.
-        """
-        # Step 0: query_decomposer
-        queries = self.decomposer.decompose(query)
-        
-        # Step 1: multi_source_retriever
-        raw_papers = self.retriever.retrieve(queries)
-        
-        # Step 2: metadata_provenance_cacher
-        papers = self.cacher.process_and_cache(raw_papers)
-        
-        # Step 3: fulltext_availability_checker
-        papers = self.checker.check_availability(papers)
-        
-        # Step 4: relevance_ranker
-        papers = self.ranker.rank(query, papers)
-        
-        # Step 5: paper_classifier (optional)
-        papers = self.classifier.classify(papers)
-        
-        return papers
+    def __init__(
+        self,
+        repository: DiscoveryRepository | None = None,
+        query_decomposer: QueryDecomposer | None = None,
+        arxiv_retriever: ArxivRetriever | None = None,
+        doi_normalizer: DoiNormalizer | None = None,
+        metadata_normalizer: MetadataNormalizer | None = None,
+        candidate_consolidator: CandidateConsolidator | None = None,
+        relevance_ranker: RelevanceRanker | None = None,
+    ) -> None:
+        self.repository = repository or DiscoveryRepository()
+        self.query_decomposer = query_decomposer or QueryDecomposer()
+        self.arxiv_retriever = arxiv_retriever or ArxivRetriever()
+        self.doi_normalizer = doi_normalizer or DoiNormalizer()
+        self.metadata_normalizer = metadata_normalizer or MetadataNormalizer()
+        self.candidate_consolidator = candidate_consolidator or CandidateConsolidator()
+        self.relevance_ranker = relevance_ranker or RelevanceRanker()
 
+    async def create_discovery_run(self, request):
+        """Placeholder for the full discovery workflow."""
+        raise NotImplementedError(
+            "Layer 1 discovery workflow is scaffold-only and has no business logic yet."
+        )
+
+    async def get_discovery_run(self, discovery_run_id):
+        """Placeholder for discovery-run retrieval."""
+        raise NotImplementedError("Discovery run retrieval is not implemented yet.")
+
+    async def get_paper_by_doi(self, doi):
+        """Placeholder for stored paper lookup."""
+        raise NotImplementedError("Stored paper lookup is not implemented yet.")
+
+
+# Legacy-compatible alias for older imports. Not used by the new endpoints.
+DiscoveryOrchestrator = Layer1DiscoveryService
