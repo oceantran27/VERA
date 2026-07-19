@@ -116,7 +116,7 @@ backend/
 
 | Module | Short description | Status | Detailed link |
 |---|---|---|---|
-| `discovery` | Paper discovery, query generation, retrieval, ranking, and discovery-run persistence | 🚧 In progress | — |
+| `discovery` | Paper discovery, query generation, retrieval, ranking, and discovery-run persistence | 🚧 In progress (MVP in-memory active, database persistence pending) | — |
 | `synthesis` | Full-text parsing, structured extraction, clustering, and synthesis output generation | 🚧 In progress | — |
 | `verification` | Claim segmentation, evidence retrieval, entailment, conflict detection, and explanation generation | 🚧 In progress | — |
 | `orchestration` | Cross-layer pipeline coordination and run-state handling | 🚧 In progress | — |
@@ -215,17 +215,18 @@ Paper metadata can later feed synthesis and verification workflows.
 ## 9. Progress Tracking
 
 ### ✅ Completed
-- [ ] Core app skeleton and modular backend layout
-- [ ] Initial Layer 1 contract refactor and discovery scaffolding
-- [ ] Basic test scaffolding for route and metadata registration
+- [x] Core app skeleton and modular backend layout
+- [x] Initial Layer 1 contract refactor and discovery scaffolding
+- [x] Basic test scaffolding for route and metadata registration
+- [x] Layer 1 discovery implementation - MVP in-memory workflow (real arXiv API, metadata/DOI normalizer, consolidation, BGE-v1.5 and MPNet Strategy pattern semantic relevance ranking, dev-mode RED error logging)
 
 ### 🚧 In progress
-- [ ] Layer 1 discovery implementation — scaffolded API, service, repository, and canonical DB models exist; business logic is still pending
+- [ ] Layer 2 synthesis and Layer 3 verification module planning
 
 ### 📋 Planned but not started
-- [ ] Module-specific overview files for `discovery`, `synthesis`, `verification`, and `orchestration`
+- [ ] Module-specific overview files for `synthesis`, `verification`, and `orchestration`
 - [ ] Detailed layer specs and implementation plans for each layer
-- [ ] Full migration and integration work for the Layer 1 persistence flow
+- [ ] Full database persistence migration and integration work for the Layer 1 persistence flow (PostgreSQL / repository mapping post-MVP)
 
 ### ❌ Considered but intentionally not implemented
 - [ ] Collapse the 3-layer design into one flat workflow — reason: the project depends on clear layer boundaries for maintainability and future expansion

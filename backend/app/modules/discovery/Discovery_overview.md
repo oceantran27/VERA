@@ -9,7 +9,7 @@
 
 - **What this module does:** The `discovery` module turns an English research question into one or two arXiv search queries, retrieves paper candidates, deduplicates them by normalized DOI, ranks the papers, persists the discovery result, and exposes the result for later retrieval.
 - **Why it exists / the problem it solves:** It provides the first stage of the VERA pipeline: a stable, repeatable way to go from a research question to a ranked paper list without mixing in synthesis or verification concerns.
-- **Status:** 🚧 In progress
+- **Status:** 🚧 In progress (MVP in-memory active, database persistence pending)
 - **Importance / risk if modified incorrectly:** Core module; mistakes can break the whole literature discovery pipeline, produce duplicate papers, lose provenance, or create API/data-contract drift for downstream layers.
 
 ---
@@ -18,13 +18,11 @@
 
 - **This module is responsible for:**
   - Validating discovery requests and enforcing the Layer 1 public contract
-  - Generating one or two search queries from the original research question
-  - Calling arXiv for every generated query
+  - Submitting search queries to arXiv and retrieving paper preprints
   - Normalizing paper metadata and DOI values
-  - Deduplicating candidates by canonical DOI
-  - Assigning per-run relevance scores and rank order
-  - Persisting discovery runs, queries, paper provenance, and ranked results
-  - Returning stored discovery results and canonical paper lookups
+  - Deduplicating candidates by canonical DOI in-memory
+  - Assigning per-run relevance scores using semantic embeddings
+  - Logging discovery run results and outputs to console
 - **This module is NOT responsible for:**
   - PDF parsing, full-text extraction, or evidence extraction
   - Literature synthesis, comparison tables, or narrative summaries
@@ -32,7 +30,7 @@
   - Client-facing auth/session management
   - Public APIs for internal helper steps such as query decomposition or ranking
   - Treating stored discovery results as a cache source for future runs
-- **Dependencies:** `app.core`, `app.db`, `app.shared`, `app.infrastructure.external_apis.arxiv_client`, SQLAlchemy, FastAPI, Pydantic
+- **Dependencies:** `app.core`, `app.shared`, `app.infrastructure.external_apis.arxiv_client`, httpx, FastAPI, Pydantic, sentence-transformers
 - **Used by:** `app.api.v1_router`, `app.main`, downstream Layer 2 consumers, and any agent that needs Layer 1 discovery results
 
 ---
@@ -52,7 +50,8 @@ app/modules/discovery/
     ├── doi_normalizer.py
     ├── metadata_normalizer.py
     ├── candidate_consolidator.py
-    └── relevance_ranker.py
+    ├── relevance_ranker.py
+    └── embedding_provider.py
 ```
 
 - **Entry-point file or directory:** `app/modules/discovery/router.py` and `app/modules/discovery/service.py`
@@ -62,29 +61,22 @@ app/modules/discovery/
 
 ## 4. Internal Architecture & Patterns
 
-- **Applied patterns:** Service Layer + Repository boundary + componentized workflow stages inside a modular monolith
+- **Applied patterns:** Service Layer + Strategy/Factory Pattern for Embedding Providers + componentized workflow stages inside a modular monolith
 - **Internal flow diagram:**
 
 ```text
 FastAPI Route
     -> Discovery Service
-        -> Query Decomposer
         -> arXiv Retriever
         -> DOI / Metadata Normalizer
         -> Candidate Consolidator
         -> Relevance Ranker
-        -> Discovery Repository
-        -> SQLAlchemy / PostgreSQL
+            -> Embedding Provider Strategy (BGE v1.5 / MPNet)
 ```
 
-- **Libraries or packages specific to this module:** None beyond the project stack; the module uses FastAPI, Pydantic, SQLAlchemy, and the arXiv client adapter already present in `app/infrastructure/external_apis`
+- **Libraries or packages specific to this module:** `sentence-transformers`, `numpy`, `httpx`
+- **In-Memory MVP Mode Note:** To accelerate first MVP completion, the database persistence layer (SQLAlchemy Models, Repository, Alembic migrations) is temporarily bypassed. All retrieval consolidation, deduplication, and semantic ranking calculations occur in-memory on RAM, and results are printed directly to the console. Full persistent storage remains on the project roadmap to be implemented post-MVP.
 
-The current implementation is intentionally scaffold-first:
-
-- Router endpoints exist and are wired into the app
-- Service and repository boundaries already exist
-- The workflow components exist as placeholders for the later business logic implementation
-- Database models are already shaped around the discovery-run / query / paper / provenance / ranking schema
 
 ---
 
@@ -327,33 +319,33 @@ Primary key: `(discovery_run_id, paper_doi)`
 ## 8. Progress Tracking
 
 ### ✅ Completed
-- [ ] Discovery module scaffold created with router, service, repository, and component placeholders
-- [ ] Layer 1 DTOs and public routes aligned to the discovery-run contract
-- [ ] Canonical Layer 1 database models created for run, query, paper, provenance, and ranking storage
+- [x] Discovery module scaffold created with router, service, repository, and component placeholders
+- [x] Layer 1 DTOs and public routes aligned to the discovery-run contract
+- [x] Canonical Layer 1 database models created for run, query, paper, provenance, and ranking storage
+- [x] Real discovery workflow implementation - MVP in-memory active (RAM execution)
+- [x] arXiv retrieval adapter implementation with stop-word handling
+- [x] DOI normalization and metadata normalization logic
+- [x] Candidate consolidation / deduplication in-memory logic
+- [x] Relevance scoring using Strategy pattern (BAAI/bge-base-en-v1.5 and all-mpnet-base-v2)
+- [x] Dev-mode ANSI RED error logging and failure status reporting
 
 ### 🚧 In progress
-- [ ] Real discovery workflow implementation — current files are scaffold-only and still raise `NotImplementedError` or `501`
+- [ ] Preparation for Layer 2 and Layer 3 integration
 
 ### 📋 Planned but not started
-- [ ] Query decomposition logic
-- [ ] arXiv retrieval adapter implementation
-- [ ] DOI normalization and metadata normalization logic
-- [ ] Candidate consolidation / deduplication logic
-- [ ] Relevance scoring implementation
-- [ ] Repository persistence methods and discovery-run reconstruction
-- [ ] Layer 1 migrations and integration tests
+- [ ] Database persistence repository methods and discovery-run DB write/read integration (to be implemented post-MVP validation)
+- [ ] Layer 1 migrations and DB integration tests
 
 ### 🐛 Known Issues / Technical Debt
 - Legacy discovery files and historical multi-source components still exist in the module tree and should not be extended as the new implementation path
-- DB base currently includes an import-safe scaffold fallback for environments without the Postgres driver installed
-- There is no final implementation yet for the public endpoints; they intentionally return `501 Not Implemented` in the scaffold
+- Database schemas are defined but temporarily bypassed to allow high-speed MVP testing in-memory on RAM
 
 ---
 
 ## 9. Testing
 
-- **Available test types:** unit, integration, end-to-end
-- **Test location:** `tests/unit/modules/discovery/` and future `tests/integration/` coverage for discovery runs
+- **Available test types:** unit, integration
+- **Test location:** `tests/unit/modules/discovery/`
 - **Command for running this module's tests:**
 
 ```bash
@@ -361,26 +353,27 @@ pytest tests/unit/modules/discovery
 ```
 
 - **Current / target coverage:**
-  - Current: route registration, scaffold-only endpoint behavior, and metadata registration
-  - Target: request validation, query generation, DOI normalization, deduplication, ranking, persistence, and run retrieval
+  - Current: route registration, active in-memory discovery endpoint behavior, input validation, and metadata normalization
+  - Target: complete database integration, migration tests, and repository persistence mapping post-MVP
 
 ---
 
 ## 10. Module-Specific Conventions
 
 - Module-specific naming conventions, if different from project-wide conventions:
-  - Public discovery run IDs are API-facing strings; internal DB keys may remain UUIDs
-  - Query identifiers in the public contract are `Q1` / `Q2`, while internal rows may use separate DB identifiers
+  - Public discovery run IDs are API-facing strings starting with `DR-`
+  - Query identifiers in the public contract are `Q1`
   - Canonical paper identity is always normalized DOI
 - Module-specific error handling, such as custom exception classes or error codes:
-  - Use client-safe discovery errors and warnings only
-  - Do not leak provider stack traces or raw arXiv errors into API output
+  - Use client-safe discovery errors and warnings
+  - During development, arXiv retrieval errors are printed to stdout in **ANSI RED text** and the discovery run is marked `FAILED` (no silent mock fallbacks)
 - Module-specific validation rules:
-  - Research question must be a non-empty English string
-  - Only one or two queries may be generated
+  - Research question must be a non-empty English string (whitespace-only rejected with HTTP 400)
+  - Default `max_papers` is `3`
   - Every generated query must be sent to arXiv
-  - Every retained paper must have a valid DOI
+  - Every retained paper must have a valid DOI (or arXiv fallback DOI)
   - Ranking belongs to the current discovery run, not to the canonical paper record
+
 
 ---
 
