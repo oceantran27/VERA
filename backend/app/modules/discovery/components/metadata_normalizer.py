@@ -1,6 +1,5 @@
 import logging
 from typing import Any, Dict, List
-from app.modules.discovery.schemas import FullTextStatus
 
 logger = logging.getLogger(__name__)
 
@@ -28,13 +27,6 @@ class MetadataNormalizer:
             if author and author.strip()
         ]
 
-        pdf_url = raw_candidate.get("pdf_url")
-        full_text_status = (
-            FullTextStatus.ARXIV_PDF_AVAILABLE
-            if pdf_url
-            else FullTextStatus.PDF_URL_MISSING
-        )
-
         return {
             "doi": canonical_doi,
             "title": title,
@@ -42,11 +34,10 @@ class MetadataNormalizer:
             "abstract": abstract,
             "published_date": raw_candidate.get("published_date"),
             "updated_date": raw_candidate.get("updated_date"),
+            "citation_count": raw_candidate.get("citation_count", 0),
             "primary_category": raw_candidate.get("primary_category"),
             "categories": raw_candidate.get("categories", []),
-            "pdf_url": pdf_url,
             "entry_url": raw_candidate.get("entry_url"),
-            "full_text_status": full_text_status,
             "source_rank": raw_candidate.get("source_rank", 1),
             "source_record_reference": raw_candidate.get(
                 "source_record_reference", f"arxiv:{canonical_doi}"
