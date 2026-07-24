@@ -1,15 +1,8 @@
 """
 Prompts used during Layer 2: Synthesis.
-Includes prompts for structured extraction, comparison table creation, and narrative synthesis.
+Prompts are stored as plain text files under app/prompts/synthesis/ and loaded dynamically.
 """
+from app.infrastructure.llm.prompt_loader import load_prompt
 
-STRUCTURED_EXTRACTION_PROMPT = """
-Extract experimental methodologies, findings, datasets, and effect sizes from this text passage:
-Passage: {passage}
-Return structured JSON.
-"""
-
-NARRATIVE_SYNTHESIS_PROMPT = """
-Synthesize a comprehensive, structured narrative describing current scientific consensus on the topic.
-Comparison Table: {table}
-"""
+STRUCTURED_EXTRACTION_PROMPT = load_prompt("synthesis/structured_extraction.txt")
+NARRATIVE_SYNTHESIS_PROMPT = load_prompt("synthesis/narrative_synthesis.txt")

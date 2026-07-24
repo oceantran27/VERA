@@ -1,0 +1,4 @@
+Generate a clear, objective explanation summarizing why the evidence supports or refutes the target claim.
+Claim: {claim}
+Verdict: {verdict}
+Evidence: {evidence}

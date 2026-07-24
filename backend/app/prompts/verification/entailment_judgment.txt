@@ -1,0 +1,4 @@
+Judge the entailment relation between the claim and the retrieved evidence.
+Claim: {claim}
+Evidence: {evidence}
+Options: SUPPORT | REFUTE | NOT_ENOUGH_INFO
