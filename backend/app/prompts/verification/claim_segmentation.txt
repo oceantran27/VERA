@@ -1,0 +1,2 @@
+Segment and decontextualize the following paragraph into atomic testable scientific assertions (claims):
+Text: {text}

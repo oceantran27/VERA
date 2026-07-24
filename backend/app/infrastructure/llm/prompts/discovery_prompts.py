@@ -1,17 +1,9 @@
 """
 Prompts used during Layer 1: Discovery.
-Includes prompts for query decomposition and relevance ranking.
+Prompts are stored as plain text files under app/prompts/discovery/ and loaded dynamically.
 """
+from app.infrastructure.llm.prompt_loader import load_prompt
 
-QUERY_DECOMPOSITION_PROMPT = """
-Decompose the scientific claim into search queries suitable for scientific engines (Semantic Scholar, arXiv).
-Claim: {claim}
-Generate 3 distinct search queries in JSON list format.
-"""
-
-RELEVANCE_RANKING_PROMPT = """
-Determine the relevance of the following paper candidates to the target claim.
-Claim: {claim}
-Paper Metadata: {metadata}
-Output a relevance score between 0 and 1.
-"""
+QUERY_DECOMPOSITION_SYSTEM_PROMPT = load_prompt("discovery/query_decomposition_system.txt")
+QUERY_DECOMPOSITION_USER_PROMPT = load_prompt("discovery/query_decomposition_user.txt")
+RELEVANCE_RANKING_PROMPT = load_prompt("discovery/relevance_ranking.txt")
