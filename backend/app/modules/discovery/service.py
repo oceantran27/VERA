@@ -26,6 +26,8 @@ from app.modules.discovery.components.arxiv_retriever import ArxivRetriever
 from app.modules.discovery.components.candidate_consolidator import CandidateConsolidator
 from app.modules.discovery.components.doi_normalizer import DoiNormalizer
 from app.modules.discovery.components.metadata_normalizer import MetadataNormalizer
+from app.modules.discovery.components.multi_source_retriever import MultiSourceRetriever
+from app.modules.discovery.components.query_decomposer import QueryDecomposer
 from app.modules.discovery.components.relevance_ranker import RelevanceRanker
 from app.modules.discovery.schemas import (
     DiscoveryPaperResponse,
@@ -42,11 +44,14 @@ logger = logging.getLogger(__name__)
 
 class Layer1DiscoveryService:
     """
-    Orchestrates the Layer 1 Discovery workflow using real arXiv API calls and in-memory components.
+    Orchestrates the Layer 1 Discovery workflow using Multi-Source Retrieval
+    (Semantic Scholar Primary + arXiv Fallback) and in-memory components.
     """
 
     def __init__(
         self,
+        query_decomposer: Optional[QueryDecomposer] = None,
+        multi_source_retriever: Optional[MultiSourceRetriever] = None,
         arxiv_retriever: Optional[ArxivRetriever] = None,
         doi_normalizer: Optional[DoiNormalizer] = None,
         metadata_normalizer: Optional[MetadataNormalizer] = None,
@@ -56,7 +61,10 @@ class Layer1DiscoveryService:
         """
         Initialize Layer1DiscoveryService with modular components.
         """
-        self.arxiv_retriever = arxiv_retriever or ArxivRetriever()
+        self.query_decomposer = query_decomposer or QueryDecomposer()
+        self.multi_source_retriever = multi_source_retriever or MultiSourceRetriever(
+            arxiv_retriever=arxiv_retriever
+        )
         self.doi_normalizer = doi_normalizer or DoiNormalizer()
         self.metadata_normalizer = metadata_normalizer or MetadataNormalizer()
         self.candidate_consolidator = candidate_consolidator or CandidateConsolidator()
@@ -66,7 +74,7 @@ class Layer1DiscoveryService:
         self, request: DiscoveryRunCreateRequest
     ) -> DiscoveryRunResponse:
         """
-        Execute a complete discovery run against the arXiv API.
+        Execute a complete discovery run using multi-source retrieval (Semantic Scholar primary + arXiv fallback).
 
         :param request: DiscoveryRunCreateRequest containing research_question and options.
         :return: DiscoveryRunResponse containing retrieved and ranked papers.
@@ -88,29 +96,27 @@ class Layer1DiscoveryService:
         if request.options and request.options.max_papers and request.options.max_papers > 0:
             max_papers = request.options.max_papers
 
-
         print(f"[discovery] Configuration: max_papers = {max_papers}")
 
         discovery_run_id = f"DR-{uuid4().hex[:8].upper()}"
         created_at = datetime.now(timezone.utc)
 
-        # 3. Query Generation (Query Decomposition Ignored)
-        # Use raw research question directly as Q1 query
-        queries = [normalized_question]
-        print(f"[discovery] Stage 1 (Query Decomposition): SKIPPED (using direct query Q1: '{normalized_question}')")
+        # 3. Query Decomposition (Up to 3 sub-queries per Override #5)
+        queries = self.query_decomposer.decompose(normalized_question)
+        print(f"[discovery] Stage 1 (Query Decomposition): Generated {len(queries)} sub-query(ies) (max 3): {queries}")
 
-        # 4. Asynchronous arXiv Retrieval
-        print("[discovery] Stage 2 (arXiv Retrieval): Fetching preprints...")
+        # 4. Asynchronous Multi-Source Retrieval (Semantic Scholar Primary + arXiv Fallback, Hard Cap 10 per sub-query)
+        print("[discovery] Stage 2 (Multi-Source Retrieval): Fetching candidate papers...")
         raw_candidates: List[dict[str, Any]] = []
         query_responses: List[DiscoveryQueryResponse] = []
 
         try:
             for index, query_text in enumerate(queries, start=1):
                 query_id = f"Q{index}"
-                retrieved_items = await self.arxiv_retriever.retrieve(
+                retrieved_items = await self.multi_source_retriever.retrieve_for_subquery(
                     query_id=query_id,
                     query_text=query_text,
-                    limit=max(10, max_papers * 2),
+                    limit=10,
                 )
                 raw_candidates.extend(retrieved_items)
                 query_responses.append(
@@ -125,11 +131,11 @@ class Layer1DiscoveryService:
                         retrieved_count=len(retrieved_items),
                     )
                 )
-                print(f"[discovery]   -> Query {query_id} retrieved {len(retrieved_items)} raw candidate(s).")
+                print(f"[discovery]   -> Sub-query {query_id} retrieved {len(retrieved_items)} candidate(s) (hard cap 10).")
         except Exception as exc:
             RED_BOLD = "\033[91m\033[1m"
             RESET = "\033[0m"
-            print(f"\n{RED_BOLD}[discovery][FAILED] Discovery run halted due to arXiv retrieval failure: {exc}{RESET}\n")
+            print(f"\n{RED_BOLD}[discovery][FAILED] Discovery run halted due to retrieval failure: {exc}{RESET}\n")
 
             completed_at = datetime.now(timezone.utc)
             return DiscoveryRunResponse(
@@ -141,26 +147,26 @@ class Layer1DiscoveryService:
                 total_papers=0,
                 warnings=[],
                 error={
-                    "code": "ARXIV_RETRIEVAL_FAILED",
-                    "message": f"arXiv API request failed during discovery run: {exc}",
+                    "code": "RETRIEVAL_FAILED",
+                    "message": f"Multi-source retrieval failed during discovery run: {exc}",
                 },
                 created_at=created_at,
                 completed_at=completed_at,
             )
-
 
         # 5. Metadata Cleaning & DOI Normalization
         print("[discovery] Stage 3 (Normalization): Normalizing metadata and canonical DOIs...")
         normalized_candidates: List[dict[str, Any]] = []
         for candidate in raw_candidates:
             canonical_doi = self.doi_normalizer.normalize(
-                raw_doi=candidate.get("explicit_doi"),
+                raw_doi=candidate.get("explicit_doi") or candidate.get("doi"),
                 arxiv_id=candidate.get("arxiv_id"),
             )
             if not canonical_doi:
                 continue
 
             cleaned_item = self.metadata_normalizer.normalize(candidate, canonical_doi)
+            cleaned_item["retrieval_mode"] = candidate.get("retrieval_mode", "SEMANTIC_SCHOLAR")
             normalized_candidates.append(cleaned_item)
 
         # 6. Candidate Consolidation & Deduplication
@@ -168,7 +174,7 @@ class Layer1DiscoveryService:
         consolidated_candidates = self.candidate_consolidator.consolidate(normalized_candidates)
         print(f"[discovery]   -> {len(consolidated_candidates)} unique paper(s) after deduplication.")
 
-        # 7. Relevance Ranking (Top N Selection, default max_papers = 2)
+        # 7. Relevance Ranking (Multi-Factor Scoring, default max_papers = 3)
         print(f"[discovery] Stage 5 (Ranking): Selecting top {max_papers} paper(s)...")
         ranked_candidates = self.relevance_ranker.rank(
             research_question=normalized_question,
@@ -177,26 +183,31 @@ class Layer1DiscoveryService:
         )
 
         # 8. Construct Response Models
-        paper_responses: List[DiscoveryPaperResponse] = [
-            DiscoveryPaperResponse(
-                doi=item["doi"],
-                title=item["title"],
-                authors=item["authors"],
-                abstract=item["abstract"],
-                published_date=item["published_date"],
-                updated_date=item["updated_date"],
-                primary_category=item["primary_category"],
-                categories=item["categories"],
-                pdf_url=item["pdf_url"],
-                entry_url=item["entry_url"],
-                full_text_status=item["full_text_status"],
-                relevance_score=item["relevance_score"],
-                score_input_basis=item["score_input_basis"],
-                matched_query_ids=item["matched_query_ids"],
-                retrieval_modes=[RetrievalMode.ARXIV_API],
+        paper_responses: List[DiscoveryPaperResponse] = []
+        for item in ranked_candidates:
+            mode_str = item.get("retrieval_mode", "SEMANTIC_SCHOLAR")
+            retrieval_mode_enum = (
+                RetrievalMode.SEMANTIC_SCHOLAR
+                if mode_str == "SEMANTIC_SCHOLAR"
+                else RetrievalMode.ARXIV_API
             )
-            for item in ranked_candidates
-        ]
+            paper_responses.append(
+                DiscoveryPaperResponse(
+                    doi=item["doi"],
+                    title=item["title"],
+                    authors=item["authors"],
+                    abstract=item["abstract"],
+                    published_date=item["published_date"],
+                    updated_date=item["updated_date"],
+                    primary_category=item["primary_category"],
+                    categories=item["categories"],
+                    entry_url=item["entry_url"],
+                    relevance_score=item["relevance_score"],
+                    score_input_basis=item["score_input_basis"],
+                    matched_query_ids=item["matched_query_ids"],
+                    retrieval_modes=[retrieval_mode_enum],
+                )
+            )
 
         completed_at = datetime.now(timezone.utc)
         run_status = (
