@@ -38,14 +38,8 @@ class QueryRetrievalStatus(str, Enum):
 class RetrievalMode(str, Enum):
     """Supported retrieval modes for Layer 1 v1."""
 
+    SEMANTIC_SCHOLAR = "SEMANTIC_SCHOLAR"
     ARXIV_API = "ARXIV_API"
-
-
-class FullTextStatus(str, Enum):
-    """Full-text availability indicators returned by Layer 1."""
-
-    ARXIV_PDF_AVAILABLE = "ARXIV_PDF_AVAILABLE"
-    PDF_URL_MISSING = "PDF_URL_MISSING"
 
 
 class ScoreInputBasis(str, Enum):
@@ -105,9 +99,7 @@ class DiscoveryPaperResponse(BaseModel):
     updated_date: Optional[str] = None
     primary_category: Optional[str] = None
     categories: List[str] = Field(default_factory=list)
-    pdf_url: Optional[str] = None
     entry_url: Optional[str] = None
-    full_text_status: FullTextStatus
     relevance_score: float
     score_input_basis: ScoreInputBasis
     matched_query_ids: List[str] = Field(default_factory=list)
@@ -140,7 +132,5 @@ class StoredPaperResponse(BaseModel):
     updated_date: Optional[str] = None
     primary_category: Optional[str] = None
     categories: List[str] = Field(default_factory=list)
-    pdf_url: Optional[str] = None
     entry_url: Optional[str] = None
-    full_text_status: FullTextStatus
     source: str

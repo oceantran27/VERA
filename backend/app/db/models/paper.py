@@ -28,11 +28,9 @@ class PaperModel(Base):
     source_updated_date = Column(Date, nullable=True)
     primary_category = Column(String(64), nullable=True)
     categories = Column(ARRAY(Text), nullable=False, default=list)
-    pdf_url = Column(Text, nullable=True)
     entry_url = Column(Text, nullable=True)
     journal_reference = Column(Text, nullable=True)
     comment = Column(Text, nullable=True)
-    full_text_status = Column(String(32), nullable=False)
     source = Column(String(32), nullable=False, default="arxiv")
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at = Column(

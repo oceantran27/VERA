@@ -183,18 +183,15 @@ class ArxivRetriever:
                     if not primary_category:
                         primary_category = term
 
-            # Extract Links (Entry URL & PDF URL)
+            # Extract Links (Entry URL)
             entry_url = f"https://arxiv.org/abs/{arxiv_id}" if arxiv_id else raw_id_url
-            pdf_url = f"https://arxiv.org/pdf/{arxiv_id}.pdf" if arxiv_id else None
 
             for link_node in entry.findall("atom:link", ARXIV_NAMESPACES):
                 rel = link_node.attrib.get("rel")
                 link_type = link_node.attrib.get("type")
                 href = link_node.attrib.get("href")
 
-                if (link_type == "application/pdf" or link_node.attrib.get("title") == "pdf") and href:
-                    pdf_url = href
-                elif (rel == "alternate" or link_type == "text/html") and href:
+                if (rel == "alternate" or link_type == "text/html") and href:
                     entry_url = href
 
             # Extract explicit DOI if provided by arXiv
@@ -215,7 +212,6 @@ class ArxivRetriever:
                 "updated_date": updated_date,
                 "primary_category": primary_category,
                 "categories": categories,
-                "pdf_url": pdf_url,
                 "entry_url": entry_url,
                 "source_rank": rank,
                 "source_record_reference": f"arxiv:{arxiv_id}",

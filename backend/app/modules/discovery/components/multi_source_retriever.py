@@ -1,144 +1,92 @@
 """
-Step 1: Multi Source Retriever.
-Queries multiple APIs parallelly or sequentially with fallbacks.
+Multi-source retriever for Layer 1.
+
+Primary Source: Semantic Scholar API (semantic_scholar)
+Fallback Source: arXiv API (arxiv)
+OpenAlex is strictly excluded from Layer 1 scope per Override #2.
+Enforces a hard cap of maximum 10 papers per sub-query per Override #6.
 """
 import logging
-import re
-from typing import List, Dict, Any
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any, Dict, List, Optional
 
-from app.infrastructure.external_apis.arxiv_client import ArXivClient
-from app.infrastructure.external_apis.openalex_client import OpenAlexClient
-from app.infrastructure.external_apis.semantic_scholar_client import SemanticScholarClient
 from app.config import settings
+from app.infrastructure.external_apis.semantic_scholar_client import SemanticScholarClient
+from app.modules.discovery.components.arxiv_retriever import ArxivRetriever
 
 logger = logging.getLogger(__name__)
 
 
 class MultiSourceRetriever:
     """
-    Coordinates searches across different academic data sources.
+    Coordinates multi-source candidate paper retrieval for Layer 1.
+    Primary: Semantic Scholar API
+    Fallback: arXiv API (triggered on failure or insufficient primary results)
+    Hard cap: max 10 papers per sub-query
     """
-    def __init__(self):
-        self.arxiv_client = ArXivClient()
-        self.openalex_client = OpenAlexClient(api_key=settings.OPENALEX_KEY if hasattr(settings, 'OPENALEX_KEY') else getattr(settings, 'OPENALEX_API_KEY', ""))
-        self.semantic_scholar_client = SemanticScholarClient(api_key=settings.SEMANTIC_SCHOLAR_API_KEY)
 
-    def _normalize_title(self, title: str) -> str:
-        """
-        Normalize a title string for fuzzy matching.
-        """
-        if not title:
-            return ""
-        # Lowercase and remove all non-alphanumeric characters
-        return re.sub(r'[^a-z0-9]', '', title.lower())
+    SUBQUERY_HARD_CAP = 10
 
-    def retrieve(self, queries: List[str]) -> List[Dict[str, Any]]:
-        """
-        Executes searches in parallel across arXiv, OpenAlex, and Semantic Scholar,
-        merging and deduplicating the results.
-        """
-        if not queries:
-            return []
+    def __init__(
+        self,
+        semantic_scholar_client: Optional[SemanticScholarClient] = None,
+        arxiv_retriever: Optional[ArxivRetriever] = None,
+    ) -> None:
+        api_key = getattr(settings, "SEMANTIC_SCHOLAR_API_KEY", "")
+        self.scholar_client = semantic_scholar_client or SemanticScholarClient(api_key=api_key)
+        self.arxiv_retriever = arxiv_retriever or ArxivRetriever()
 
-        raw_results = []
-        
-        # We query all sources in parallel for each sub-query
-        def search_source(source_name: str, query: str) -> List[Dict[str, Any]]:
+    async def retrieve_for_subquery(
+        self,
+        query_id: str,
+        query_text: str,
+        limit: int = SUBQUERY_HARD_CAP,
+    ) -> List[Dict[str, Any]]:
+        """
+        Execute multi-source retrieval for one sub-query.
+
+        :param query_id: Logical identifier for the sub-query (e.g. 'Q1').
+        :param query_text: Cleaned sub-query text.
+        :param limit: Maximum candidates to return (hard cap = 10).
+        :return: List of candidate paper dicts (max 10).
+        """
+        hard_cap = min(limit, self.SUBQUERY_HARD_CAP)
+        candidates: List[Dict[str, Any]] = []
+
+        # 1. Primary Retrieval: Semantic Scholar API
+        print(f"[multi_source_retriever] [{query_id}] Fetching primary candidates from Semantic Scholar...")
+        scholar_results: List[Dict[str, Any]] = []
+        try:
+            scholar_results = await self.scholar_client.search_papers_async(
+                query=query_text, limit=hard_cap
+            )
+            for rank, item in enumerate(scholar_results, start=1):
+                item["source_rank"] = rank
+                item["matched_query_ids"] = [query_id]
+                item["retrieval_mode"] = "SEMANTIC_SCHOLAR"
+                candidates.append(item)
+            print(f"[multi_source_retriever]   -> [{query_id}] Semantic Scholar returned {len(scholar_results)} candidate(s).")
+        except Exception as exc:
+            logger.warning(f"[{query_id}] Primary source (Semantic Scholar) failed: {exc}")
+
+        # 2. Fallback Retrieval: arXiv API (if Primary failed or returned < hard_cap)
+        if len(candidates) < hard_cap:
+            needed = hard_cap - len(candidates)
+            print(f"[multi_source_retriever]   -> [{query_id}] Primary yielded {len(candidates)}/{hard_cap}; triggering arXiv fallback for up to {needed} paper(s)...")
             try:
-                if source_name == "arxiv":
-                    return self.arxiv_client.search_papers(query, limit=10)
-                elif source_name == "openalex":
-                    return self.openalex_client.search_papers(query, limit=10)
-                elif source_name == "semantic_scholar":
-                    # If Semantic Scholar API key is missing, we still try to call it
-                    # but it may fail or rate limit, which is handled gracefully by try-except
-                    return self.semantic_scholar_client.search_papers(query, limit=10)
-            except Exception as e:
-                logger.error(f"Error querying {source_name} for query '{query}': {e}")
-            return []
+                arxiv_results = await self.arxiv_retriever.retrieve(
+                    query_id=query_id,
+                    query_text=query_text,
+                    limit=needed,
+                )
+                start_rank = len(candidates) + 1
+                for offset, item in enumerate(arxiv_results):
+                    item["source_rank"] = start_rank + offset
+                    item["retrieval_mode"] = "ARXIV_API"
+                    candidates.append(item)
+                print(f"[multi_source_retriever]   -> [{query_id}] arXiv fallback returned {len(arxiv_results)} candidate(s).")
+            except Exception as exc:
+                logger.error(f"[{query_id}] Fallback source (arXiv) failed: {exc}")
 
-        # Execute searches in parallel
-        sources = ["arxiv", "openalex", "semantic_scholar"]
-        futures = []
-        with ThreadPoolExecutor(max_workers=10) as executor:
-            for query in queries:
-                for source in sources:
-                    futures.append(executor.submit(search_source, source, query))
-            
-            for future in as_completed(futures):
-                res = future.result()
-                if res:
-                    raw_results.extend(res)
-
-        # Graph-like deduplication
-        resolved_papers: Dict[int, Dict[str, Any]] = {}
-        key_to_paper_id: Dict[str, int] = {}
-        paper_counter = 0
-
-        for paper in raw_results:
-            title = paper.get("title") or ""
-            year = paper.get("year")
-            doi = paper.get("doi")
-            
-            # Extract arxiv_id
-            arxiv_id = paper.get("arxiv_id")
-            if not arxiv_id and paper.get("source") == "ARXIV":
-                arxiv_id = paper.get("id")
-
-            # Formulate potential keys
-            keys = []
-            if doi:
-                keys.append(f"doi:{doi.lower().strip()}")
-            if arxiv_id:
-                keys.append(f"arxiv:{arxiv_id.strip()}")
-            
-            normalized_title = self._normalize_title(title)
-            if normalized_title and year:
-                keys.append(f"title_year:{normalized_title}_{year}")
-            elif normalized_title:
-                keys.append(f"title_only:{normalized_title}")
-
-            # Check if this paper matches any existing key
-            matching_paper_id = None
-            for key in keys:
-                if key in key_to_paper_id:
-                    matching_paper_id = key_to_paper_id[key]
-                    break
-
-            if matching_paper_id is not None:
-                # Merge current paper metadata into the existing resolved paper
-                existing = resolved_papers[matching_paper_id]
-                
-                # Update missing fields
-                for field in ["doi", "abstract", "url", "fulltext_pdf_url", "year", "citation_count"]:
-                    if not existing.get(field) and paper.get(field):
-                        existing[field] = paper[field]
-                
-                # Keep track of the source provenance
-                if "sources" not in existing:
-                    existing["sources"] = {existing.get("source")}
-                existing["sources"].add(paper.get("source"))
-
-                # Keep the best authors list (longest)
-                if len(existing.get("authors", [])) < len(paper.get("authors", [])):
-                    existing["authors"] = paper["authors"]
-                
-                # Link all keys of the current paper to the matching paper ID
-                for key in keys:
-                    key_to_paper_id[key] = matching_paper_id
-            else:
-                # Create a new resolved paper
-                paper_id = paper_counter
-                paper_counter += 1
-                
-                # Initialize sources set
-                paper["sources"] = {paper.get("source")}
-                resolved_papers[paper_id] = paper
-                
-                # Map all keys to this new paper ID
-                for key in keys:
-                    key_to_paper_id[key] = paper_id
-
-        return list(resolved_papers.values())
+        # 3. Enforce hard cap limit
+        return candidates[:hard_cap]
 

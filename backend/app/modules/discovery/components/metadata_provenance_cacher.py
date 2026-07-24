@@ -35,7 +35,6 @@ class MetadataProvenanceCacher:
                 year=raw.get("year"),
                 citation_count=raw.get("citation_count"),
                 url=raw.get("url"),
-                fulltext_pdf_url=raw.get("fulltext_pdf_url"),
                 is_retracted=raw.get("is_retracted", False)
             )
             papers.append(paper)

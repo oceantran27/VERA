@@ -21,6 +21,71 @@ class SemanticScholarClient:
             self.api_key = api_key
 
 
+    async def search_papers_async(self, query: str, limit: int = 10) -> List[Dict[str, Any]]:
+        """
+        Asynchronously search for papers matching a query using Semantic Scholar API.
+        """
+        if not query.strip():
+            return []
+
+        url = "https://api.semanticscholar.org/graph/v1/paper/search"
+        params = {
+            "query": query.strip(),
+            "limit": limit,
+            "fields": "title,authors,abstract,year,externalIds,url,citationCount,publicationDate"
+        }
+
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "Accept": "application/json",
+        }
+        if self.api_key:
+            headers["x-api-key"] = self.api_key
+
+        try:
+            async with httpx.AsyncClient(timeout=12.0, follow_redirects=True, headers=headers) as client:
+                response = await client.get(url, params=params)
+                response.raise_for_status()
+                data = response.json()
+
+            papers = []
+            for paper in data.get("data", []):
+                external_ids = paper.get("externalIds") or {}
+                doi = external_ids.get("DOI")
+                arxiv_id = external_ids.get("ArXiv")
+
+                authors = []
+                for auth in paper.get("authors", []):
+                    name = auth.get("name")
+                    if name and name.strip():
+                        authors.append(name.strip())
+
+                pub_date = paper.get("publicationDate")
+                if not pub_date and paper.get("year"):
+                    pub_date = f"{paper.get('year')}-01-01"
+
+                papers.append({
+                    "id": paper.get("paperId"),
+                    "doi": doi,
+                    "explicit_doi": doi,
+                    "arxiv_id": arxiv_id,
+                    "title": paper.get("title") or "Untitled",
+                    "authors": authors,
+                    "abstract": paper.get("abstract") or "",
+                    "venue": "Semantic Scholar",
+                    "published_date": pub_date,
+                    "entry_url": paper.get("url"),
+                    "citation_count": paper.get("citationCount") or 0,
+                    "source": "semantic_scholar",
+                    "source_record_reference": f"semantic_scholar:{paper.get('paperId')}",
+                })
+
+            return papers
+
+        except Exception as e:
+            logger.error(f"Error fetching papers asynchronously from Semantic Scholar: {e}")
+            return []
+
     def search_papers(self, query: str, limit: int = 10) -> List[Dict[str, Any]]:
         """
         Search for papers matching a query.
