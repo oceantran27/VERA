@@ -1,0 +1,48 @@
+# Python bytecode / cache
+__pycache__/
+*.py[cod]
+*.pyd
+*.so
+
+# Test / type-check / coverage artifacts
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Build / packaging artifacts
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Local environment / secrets
+.env
+.env.*
+!.env.example
+
+# Local Codex / agent workspace metadata
+.agents/
+.codex/
+
+# Logs and temporary files
+*.log
+*.tmp
+*.swp
+*.swo
+*.bak
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+
+# Tool-specific caches
+.cache/

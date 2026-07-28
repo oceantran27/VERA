@@ -1,0 +1,3 @@
+Extract experimental methodologies, findings, datasets, and effect sizes from this text passage:
+Passage: {passage}
+Return structured JSON.

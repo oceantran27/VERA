@@ -1,23 +1,9 @@
 """
 Prompts used during Layer 3: Verification.
-Includes prompts for claim segmentation, entailment judging, and explanation generation.
+Prompts are stored as plain text files under app/prompts/verification/ and loaded dynamically.
 """
+from app.infrastructure.llm.prompt_loader import load_prompt
 
-CLAIM_SEGMENTATION_PROMPT = """
-Segment and decontextualize the following paragraph into atomic testable scientific assertions (claims):
-Text: {text}
-"""
-
-ENTAILMENT_JUDGMENT_PROMPT = """
-Judge the entailment relation between the claim and the retrieved evidence.
-Claim: {claim}
-Evidence: {evidence}
-Options: SUPPORT | REFUTE | NOT_ENOUGH_INFO
-"""
-
-EXPLANATION_GENERATION_PROMPT = """
-Generate a clear, objective explanation summarizing why the evidence supports or refutes the target claim.
-Claim: {claim}
-Verdict: {verdict}
-Evidence: {evidence}
-"""
+CLAIM_SEGMENTATION_PROMPT = load_prompt("verification/claim_segmentation.txt")
+ENTAILMENT_JUDGMENT_PROMPT = load_prompt("verification/entailment_judgment.txt")
+EXPLANATION_GENERATION_PROMPT = load_prompt("verification/explanation_generation.txt")

@@ -23,5 +23,8 @@ class PaperMetadata(BaseModel):
     year: Optional[int] = None
     citation_count: Optional[int] = None
     url: Optional[str] = None
-    fulltext_pdf_url: Optional[str] = None
     is_retracted: bool = False
+    relevance_score: Optional[float] = None
+    relevance_explanation: Optional[str] = None
+
+
