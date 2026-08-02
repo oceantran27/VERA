@@ -1,25 +1,65 @@
 """
 Orchestrator for Layer 2: Synthesis.
-Chains Step 0 through Step 5 (Parsing, Extraction, Clustering, Table, Narrative, Consistency).
+Coordinates Step 1 (Structured Extractor) through Step 5 components.
 """
-from typing import List, Dict, Any
+import logging
+from typing import List, Dict, Any, Optional
+
+from app.modules.synthesis.components.structured_extractor import StructuredExtractor
+from app.modules.synthesis.schemas import (
+    PaperInputSchema,
+    StructuredExtractionRequest,
+    StructuredExtractionResponse,
+)
+
+logger = logging.getLogger(__name__)
 
 
-class SynthesisOrchestrator:
+class SynthesisService:
     """
-    Coordinates PDF parsing and synthesis components.
+    Service layer orchestrator for Layer 2 Synthesis workflow.
     """
-    async def run(self, paper_dois: List[str]) -> Dict[str, Any]:
+
+    def __init__(
+        self,
+        structured_extractor: Optional[StructuredExtractor] = None,
+    ) -> None:
+        self.structured_extractor = structured_extractor or StructuredExtractor()
+
+    async def extract_structured_data(
+        self, request: StructuredExtractionRequest
+    ) -> StructuredExtractionResponse:
         """
-        Executes the Layer 2 synthesis pipeline.
+        Executes Step 1: Structured Extraction across a batch of papers.
         """
-        # Step 0: fulltext_parser
-        # Step 1: structured_extractor
-        # Step 2: paper_clusterer
-        # Step 3: comparison_table_builder
-        # Step 4: narrative_synthesizer
-        # Step 5: self_consistency_checker
+        logger.info(f"Starting structured extraction for {len(request.papers)} paper(s)...")
+        response = self.structured_extractor.extract_batch(request.papers)
+        logger.info(
+            f"Completed structured extraction. Extracted: {len(response.extractions)}, Excluded: {len(response.excluded_papers)}"
+        )
+        return response
+
+    async def run(self, papers: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Executes Layer 2 synthesis workflow starting from Step 1 structured extraction.
+        """
+        paper_inputs = [
+            paper if isinstance(paper, PaperInputSchema) else PaperInputSchema(**paper)
+            for paper in papers
+        ]
+        extraction_response = await self.extract_structured_data(
+            StructuredExtractionRequest(papers=paper_inputs)
+        )
         return {
+            "extractions": extraction_response.extractions,
+            "excluded_papers": extraction_response.excluded_papers,
+            "warning_data": extraction_response.warning_data,
             "comparison_table": {},
-            "narrative": "Draft synthesis of the literature."
+            "narrative": "Draft synthesis of the literature.",
         }
+
+
+# Class aliases for backward compatibility and spec alignment
+SynthesisOrchestrator = SynthesisService
+Layer2SynthesisService = SynthesisService
+

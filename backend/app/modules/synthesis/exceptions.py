@@ -14,3 +14,8 @@ class ParsingError(SynthesisException):
 
 class ExtractionError(SynthesisException):
     """Raised when LLM-based structured extraction fails."""
+
+
+class ExtractionProvenanceError(SynthesisException):
+    """Raised when a non-null extracted field lacks a valid sentence_id provenance."""
+
