@@ -68,14 +68,90 @@ class PaperExtraction(PaperExtractionLLMOutput):
     extraction_confidence: Literal["HIGH", "LOW"] = Field("HIGH", description="HIGH if fewer than 3 scalar fields are null, else LOW")
 
 
+class ExtractionClusterMember(BaseModel):
+    """
+    Paper membership inside a synthesis cluster, with boundary case indicator.
+    """
+    paper_doi: str = Field(..., description="Canonical paper DOI")
+    public_paper_ref: str = Field("P1", description="Display reference (e.g. P1, P2)")
+    is_boundary_case: bool = Field(False, description="True if paper plausibly fits >1 cluster")
+
+
+class ExtractionCluster(BaseModel):
+    """
+    Discovered group/cluster of papers sharing similar methodology or approach.
+    """
+    cluster_label: str = Field(..., description="Short LLM-generated description (3-6 words)")
+    cluster_order: int = Field(..., description="Display ordering index (1-based)")
+    members: List[ExtractionClusterMember] = Field(default_factory=list, description="Member papers belonging to this cluster")
+
+
 class PaperInputSchema(BaseModel):
     """
-    Input paper metadata required for structured extraction.
+    Input paper metadata required for structured extraction and clustering.
     """
     paper_doi: str = Field(..., description="Canonical paper DOI")
     title: str = Field(..., description="Paper title")
     abstract: Optional[str] = Field(None, description="Paper abstract text (may be None/empty)")
     public_paper_ref: Optional[str] = Field(None, description="Optional display reference (e.g. P1)")
+    citation_count: Optional[int] = Field(0, description="Citation count for recency/influence ranking")
+    published_date: Optional[str] = Field(None, description="Publication date (YYYY or YYYY-MM-DD)")
+    rank_position: Optional[int] = Field(0, description="Layer 1 discovery rank position used for tie-breaking")
+
+
+class ComparisonTableEntry(BaseModel):
+    """
+    Single result entry inside a comparison table sub-group.
+    """
+    value: str = Field(..., description="Extracted result value text (e.g. '89.2%')")
+    condition: Optional[str] = Field(None, description="Evaluation condition (e.g. 'zero-shot')")
+    source_sentence_id: int = Field(..., description="Sentence index provenance within abstract")
+    source_paper_doi: str = Field(..., description="Canonical paper DOI")
+    public_paper_ref: str = Field("P1", description="Display reference (e.g. P1, P2)")
+
+
+class ComparisonSubGroup(BaseModel):
+    """
+    Sub-group of result entries sharing exact (metric_name, dataset) pair within a cluster.
+    """
+    metric_name: str = Field(..., description="Name of evaluation metric")
+    dataset: Optional[str] = Field(None, description="Benchmark dataset name")
+    comparable: bool = Field(..., description="True if sub-group contains results from >= 2 distinct papers")
+    entries: List[ComparisonTableEntry] = Field(default_factory=list, description="List of entries in sub-group")
+
+
+class ClusterComparisonTable(BaseModel):
+    """
+    Comparative table representation for a single approach cluster.
+    """
+    cluster_label: str = Field(..., description="Cluster label text")
+    sub_groups: List[ComparisonSubGroup] = Field(default_factory=list, description="Sub-groups within cluster")
+
+
+class ComparisonTable(BaseModel):
+    """
+    Overall structured comparison table across all clusters.
+    """
+    clusters: List[ClusterComparisonTable] = Field(default_factory=list, description="Comparison tables per cluster")
+
+
+class NarrativeSentence(BaseModel):
+    """
+    Individual validated narrative sentence with citation markers.
+    """
+    sentence_order: int = Field(..., description="Position order in narrative prose")
+    sentence_text: str = Field(..., description="Sentence text content with inline [P_id] citations")
+    cited_paper_refs: List[str] = Field(default_factory=list, description="Parsed public_paper_ref values (e.g. ['P1', 'P3'])")
+
+
+class NarrativeSynthesis(BaseModel):
+    """
+    Complete prose narrative synthesis with sentence validation results.
+    """
+    text: str = Field("", description="Full combined prose narrative")
+    sentences: List[NarrativeSentence] = Field(default_factory=list, description="List of validated surviving narrative sentences")
+    excluded_sentences: List[Dict[str, Any]] = Field(default_factory=list, description="Dropped sentences failing Check A or Check B")
+    missing_papers: List[str] = Field(default_factory=list, description="Public paper refs missing from narrative")
 
 
 class StructuredExtractionRequest(BaseModel):
@@ -99,14 +175,21 @@ class SynthesisRequest(BaseModel):
     Synthesis request input containing discovery_run_id or list of papers.
     """
     discovery_run_id: Optional[str] = None
+    papers: Optional[List[PaperInputSchema]] = None
     paper_dois: Optional[List[str]] = None
 
 
 class SynthesisResponse(BaseModel):
     """
-    Synthesis response containing final comparison table and synthesized narrative.
+    Synthesis response containing extractions, clusters, final comparison table, and synthesized narrative.
     """
+    status: Literal["COMPLETED", "COMPLETED_WITH_WARNINGS", "FAILED"] = Field("COMPLETED", description="Overall synthesis run execution status")
     extractions: List[PaperExtraction] = Field(default_factory=list)
-    comparison_table: Dict[str, Any] = Field(default_factory=dict)
-    narrative: str = Field("")
+    clusters: List[ExtractionCluster] = Field(default_factory=list)
+    comparison_table: ComparisonTable = Field(default_factory=ComparisonTable)
+    narrative: NarrativeSynthesis = Field(default_factory=NarrativeSynthesis)
+    warning_data: Optional[Dict[str, Any]] = Field(None, description="Client-safe summary warning metadata")
+
+
+
 

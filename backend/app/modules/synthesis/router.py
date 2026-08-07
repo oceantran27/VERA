@@ -38,13 +38,24 @@ async def run_synthesis(
     Run synthesis orchestrator over candidate paper inputs.
     """
     papers = []
-    if request.paper_dois:
-        papers = [{"paper_doi": doi, "title": f"Paper {doi}", "abstract": ""} for doi in request.paper_dois]
+    if request.papers:
+        papers = request.papers
+    elif request.paper_dois:
+        papers = [
+            {"paper_doi": doi, "title": f"Paper {doi}", "abstract": ""}
+            for doi in request.paper_dois
+        ]
 
     result = await service.run(papers)
     return SynthesisResponse(
+        status=result.get("status", "COMPLETED"),
         extractions=result.get("extractions", []),
-        comparison_table=result.get("comparison_table", {}),
-        narrative=result.get("narrative", ""),
+        clusters=result.get("clusters", []),
+        comparison_table=result.get("comparison_table"),
+        narrative=result.get("narrative"),
+        warning_data=result.get("warning_data"),
     )
+
+
+
 
