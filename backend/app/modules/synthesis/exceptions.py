@@ -19,3 +19,8 @@ class ExtractionError(SynthesisException):
 class ExtractionProvenanceError(SynthesisException):
     """Raised when a non-null extracted field lacks a valid sentence_id provenance."""
 
+
+class NarrativeGenerationError(SynthesisException):
+    """Raised when narrative generation LLM call fails or response output is unparseable."""
+
+
