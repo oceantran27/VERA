@@ -1,0 +1,171 @@
+"""
+Unit tests for Step 2: Paper Clusterer (Extraction Clusterer) component in Layer 2 Synthesis.
+"""
+from typing import Any, Type, TypeVar, List
+
+import numpy as np
+import pytest
+from pydantic import BaseModel
+
+from app.infrastructure.llm.provider import BaseLLMProvider
+from app.modules.discovery.components.embedding_provider import BaseEmbeddingProvider
+from app.modules.synthesis.components.paper_clusterer import PaperClusterer
+from app.modules.synthesis.schemas import (
+    PaperExtraction,
+    PaperInputSchema,
+    ExtractionCluster,
+)
+
+T = TypeVar("T", bound=BaseModel)
+
+
+class MockLLMProvider(BaseLLMProvider):
+    """Mock LLM provider returning fixed string completion for cluster labeling."""
+
+    def __init__(self, label: str = "Transformer-based approaches") -> None:
+        self.label = label
+
+    def complete(
+        self,
+        prompt: str,
+        system_prompt: str | None = None,
+        temperature: float = 0.0,
+        **kwargs: Any,
+    ) -> str:
+        return self.label
+
+    def generate_structured_output(
+        self,
+        prompt: str,
+        response_schema: Type[T],
+        system_prompt: str | None = None,
+        temperature: float = 0.0,
+        **kwargs: Any,
+    ) -> T:
+        raise NotImplementedError()
+
+
+class DummyEmbeddingProvider(BaseEmbeddingProvider):
+    """Dummy embedding provider generating predictable synthetic vectors for testing."""
+
+    @property
+    def model_name(self) -> str:
+        return "dummy-test-model"
+
+    def encode_query(self, query_text: str) -> np.ndarray:
+        return np.ones(384, dtype=np.float32)
+
+    def encode_passages(self, passage_texts: List[str]) -> np.ndarray:
+        vectors = []
+        for text in passage_texts:
+            v = np.zeros(384, dtype=np.float32)
+            if "transformer" in text.lower():
+                v[0:10] = 1.0  # Cluster A
+            elif "graph" in text.lower():
+                v[10:20] = 1.0  # Cluster B
+            else:
+                v[20:30] = 1.0
+            # Normalize vector
+            norm = np.linalg.norm(v)
+            v = v / (norm if norm != 0 else 1.0)
+            vectors.append(v)
+        return np.array(vectors)
+
+
+def test_cluster_short_circuit_fewer_than_3_papers():
+    clusterer = PaperClusterer(
+        llm_provider=MockLLMProvider("Short Circuit Cluster"),
+        embedding_provider=DummyEmbeddingProvider(),
+    )
+    extractions = [
+        PaperExtraction(
+            paper_doi="10.1234/p1",
+            public_paper_ref="P1",
+            method="Method 1",
+            approach_type="Transformer",
+        ),
+        PaperExtraction(
+            paper_doi="10.1234/p2",
+            public_paper_ref="P2",
+            method="Method 2",
+            approach_type=None,  # Null approach
+        ),
+    ]
+
+    clusters = clusterer.cluster(extractions)
+    assert len(clusters) == 1
+    assert clusters[0].cluster_label == "Ungrouped"
+    assert len(clusters[0].members) == 2
+
+
+def test_cluster_grouping_and_boundary_cases():
+    clusterer = PaperClusterer(
+        llm_provider=MockLLMProvider("Transformer Synthesis"),
+        embedding_provider=DummyEmbeddingProvider(),
+    )
+    extractions = [
+        PaperExtraction(
+            paper_doi="10.1234/p1",
+            public_paper_ref="P1",
+            method="Attention Mechanism",
+            approach_type="Transformer Model",
+        ),
+        PaperExtraction(
+            paper_doi="10.1234/p2",
+            public_paper_ref="P2",
+            method="Self-Attention",
+            approach_type="Transformer Architecture",
+        ),
+        PaperExtraction(
+            paper_doi="10.1234/p3",
+            public_paper_ref="P3",
+            method="Graph Convolution",
+            approach_type="Graph Neural Network",
+        ),
+        PaperExtraction(
+            paper_doi="10.1234/p4",
+            public_paper_ref="P4",
+            method="GNN Aggregator",
+            approach_type="Graph Neural Network",
+        ),
+    ]
+
+    raw_papers = [
+        PaperInputSchema(paper_doi="10.1234/p1", title="T1", citation_count=100, published_date="2024", rank_position=1),
+        PaperInputSchema(paper_doi="10.1234/p2", title="T2", citation_count=50, published_date="2023", rank_position=2),
+        PaperInputSchema(paper_doi="10.1234/p3", title="T3", citation_count=10, published_date="2022", rank_position=3),
+        PaperInputSchema(paper_doi="10.1234/p4", title="T4", citation_count=5, published_date="2021", rank_position=4),
+    ]
+
+    clusters = clusterer.cluster(extractions, raw_papers=raw_papers)
+    assert len(clusters) >= 1
+    # Check members are assigned properly
+    dois_in_clusters = [m.paper_doi for c in clusters for m in c.members]
+    assert "10.1234/p1" in dois_in_clusters
+    assert "10.1234/p3" in dois_in_clusters
+
+
+def test_select_representative_members():
+    clusterer = PaperClusterer(
+        llm_provider=MockLLMProvider(),
+        embedding_provider=DummyEmbeddingProvider(),
+    )
+    extractions = [
+        PaperExtraction(paper_doi=f"10.1234/p{i}", public_paper_ref=f"P{i}", method=f"Method {i}", approach_type="Transformer")
+        for i in range(1, 7)
+    ]
+    raw_papers = [
+        PaperInputSchema(paper_doi="10.1234/p1", title="T1", citation_count=10, published_date="2020", rank_position=5),
+        PaperInputSchema(paper_doi="10.1234/p2", title="T2", citation_count=100, published_date="2024", rank_position=1),
+        PaperInputSchema(paper_doi="10.1234/p3", title="T3", citation_count=50, published_date="2023", rank_position=2),
+        PaperInputSchema(paper_doi="10.1234/p4", title="T4", citation_count=50, published_date="2023", rank_position=3),
+        PaperInputSchema(paper_doi="10.1234/p5", title="T5", citation_count=5, published_date="2021", rank_position=4),
+        PaperInputSchema(paper_doi="10.1234/p6", title="T6", citation_count=0, published_date="2019", rank_position=6),
+    ]
+
+    meta_map = {p.paper_doi: p for p in raw_papers}
+    representatives = clusterer._select_representative_members(extractions, meta_map, top_k=5)
+
+    assert len(representatives) == 5
+    # P2 (2024, 100 citations) should be the top representative member
+    assert representatives[0].paper_doi == "10.1234/p2"
