@@ -46,3 +46,7 @@ Thumbs.db
 
 # Tool-specific caches
 .cache/
+
+# Helper scripts
+app/scripts/ast_indexer.py
+
