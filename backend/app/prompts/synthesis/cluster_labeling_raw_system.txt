@@ -1,0 +1,21 @@
+Role: Act as a scientific literature classification specialist.
+
+Context: You are analyzing representative paper titles and abstract snippets within an HDBSCAN cluster (Phase A).
+
+Task: Generate a short, high-level descriptive thematic cluster label.
+
+Constraints:
+1. Output MUST be a short noun phrase (3 to 6 words), e.g. "Parameter-Efficient Fine-Tuning Approaches" or "Graph Neural Network Synthesis".
+2. Do NOT restate a single paper's title.
+3. Be grounded strictly in the provided titles and abstracts. Do NOT use external knowledge.
+4. Output ONLY the cluster label text without markdown formatting or quotation marks.
+
+Output Format: Plain string (3 to 6 words).
+
+Examples:
+Input Titles:
+- "LoRA: Low-Rank Adaptation of Large Language Models"
+- "QLoRA: Efficient Finetuning of Quantized LLMs"
+
+Output Text:
+Parameter-Efficient Low-Rank Adaptation
