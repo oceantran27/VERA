@@ -1,5 +1,5 @@
 """
-Unit tests for Step 1: Structured Extractor component in Layer 2 Synthesis.
+Unit tests for Phase B: Structured Extractor component in Layer 2 Synthesis.
 """
 from typing import Any, Type, TypeVar
 import pytest
@@ -268,3 +268,22 @@ def test_llm_failure_raises_extraction_error():
             title="Failing Paper",
             abstract="Some abstract content.",
         )
+
+
+def test_preprocess_nested_llm_dict_handles_null_results():
+    raw_dict = {
+        "method": "Test Method",
+        "method_sentence_id": 0,
+        "results": [
+            {"metric_name": "Accuracy", "value": None, "sentence_id": None},
+            {"metric_name": None, "value": "90%", "sentence_id": 1},
+            {"metric_name": None, "value": None, "sentence_id": None},
+        ],
+    }
+    model = PaperExtractionLLMOutput.model_validate(raw_dict)
+    assert len(model.results) == 2
+    assert model.results[0].value == "N/A"
+    assert model.results[0].sentence_id == 0
+    assert model.results[1].metric_name == "Reported Result"
+    assert model.results[1].value == "90%"
+

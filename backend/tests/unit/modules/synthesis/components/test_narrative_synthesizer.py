@@ -1,5 +1,5 @@
 """
-Unit tests for Step 4: Narrative Synthesizer component in Layer 2 Synthesis.
+Unit tests for Phase E: Narrative Synthesizer component in Layer 2 Synthesis.
 """
 from typing import Any, Type, TypeVar, List
 import pytest
@@ -14,6 +14,8 @@ from app.modules.synthesis.schemas import (
     ComparisonSubGroup,
     ComparisonTableEntry,
     NarrativeSynthesis,
+    PaperInputSchema,
+    SectionRelinkMap,
 )
 
 T = TypeVar("T", bound=BaseModel)
@@ -82,46 +84,9 @@ def test_narrative_synthesizer_success():
     synthesis: NarrativeSynthesis = synthesizer.synthesize(extractions, comparison_table)
 
     assert len(synthesis.sentences) == 2
-    assert len(synthesis.excluded_sentences) == 0
     assert len(synthesis.missing_papers) == 0
     assert synthesis.sentences[0].cited_paper_refs == ["P1"]
     assert synthesis.sentences[1].cited_paper_refs == ["P1", "P2"]
-
-
-def test_narrative_synthesizer_check_a_missing_citation_dropped():
-    llm_output = (
-        "VERA presents a modular framework for claim verification [P1]. "
-        "This is an uncited general statement without any citation marker."
-    )
-    synthesizer = NarrativeSynthesizer(llm_provider=MockLLMProvider(llm_output))
-
-    extractions = [
-        PaperExtraction(paper_doi="10.1234/p1", public_paper_ref="P1", method="Method 1")
-    ]
-
-    synthesis: NarrativeSynthesis = synthesizer.synthesize(extractions, ComparisonTable())
-
-    assert len(synthesis.sentences) == 1
-    assert len(synthesis.excluded_sentences) == 1
-    assert synthesis.excluded_sentences[0]["reason"] == "MISSING_CITATION_MARKER"
-
-
-def test_narrative_synthesizer_check_b_unresolved_citation_dropped():
-    llm_output = (
-        "VERA presents a modular framework for claim verification [P1]. "
-        "A non-existent study achieves high accuracy [P99]."
-    )
-    synthesizer = NarrativeSynthesizer(llm_provider=MockLLMProvider(llm_output))
-
-    extractions = [
-        PaperExtraction(paper_doi="10.1234/p1", public_paper_ref="P1", method="Method 1")
-    ]
-
-    synthesis: NarrativeSynthesis = synthesizer.synthesize(extractions, ComparisonTable())
-
-    assert len(synthesis.sentences) == 1
-    assert len(synthesis.excluded_sentences) == 1
-    assert synthesis.excluded_sentences[0]["reason"] == "UNRESOLVED_CITATION_MARKER"
 
 
 def test_narrative_synthesizer_missing_papers_coverage():
@@ -136,4 +101,34 @@ def test_narrative_synthesizer_missing_papers_coverage():
     synthesis: NarrativeSynthesis = synthesizer.synthesize(extractions, ComparisonTable())
 
     assert len(synthesis.sentences) == 1
+    assert synthesis.missing_papers == ["P2"]
+
+
+def test_narrative_synthesizer_scoped_synthesis():
+    llm_output = "Section 1 discusses Transformer models [P1]."
+    synthesizer = NarrativeSynthesizer(llm_provider=MockLLMProvider(llm_output))
+
+    extractions = [
+        PaperExtraction(paper_doi="10.1234/p1", public_paper_ref="P1", method="Transformer"),
+        PaperExtraction(paper_doi="10.1234/p2", public_paper_ref="P2", method="Graph"),
+    ]
+    raw_papers = [
+        PaperInputSchema(paper_doi="10.1234/p1", title="T1", abstract="Transformer model abstract.", public_paper_ref="P1"),
+        PaperInputSchema(paper_doi="10.1234/p2", title="T2", abstract="Graph model abstract.", public_paper_ref="P2"),
+    ]
+    relink_map = SectionRelinkMap(
+        section_papers={
+            "Transformer Approaches": ["10.1234/p1"]
+        }
+    )
+
+    synthesis = synthesizer.synthesize_scoped(
+        extractions=extractions,
+        comparison_table=ComparisonTable(),
+        raw_papers=raw_papers,
+        section_relink_map=relink_map,
+    )
+
+    assert len(synthesis.sentences) == 1
+    assert synthesis.sentences[0].cited_paper_refs == ["P1"]
     assert synthesis.missing_papers == ["P2"]

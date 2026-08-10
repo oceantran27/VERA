@@ -1,5 +1,5 @@
 """
-Step 2: Paper Clusterer (Extraction Clusterer).
+Phase A: Paper Clusterer (Raw-Abstract Thematic Clusterer).
 Groups papers into methodology-based clusters using HDBSCAN over dense embeddings,
 detects boundary cases, ranks representative members (recency-aware), and generates cluster labels via LLM.
 """
@@ -49,60 +49,70 @@ class PaperClusterer:
 
     def cluster(
         self,
-        extractions: List[PaperExtraction],
         raw_papers: Optional[List[PaperInputSchema]] = None,
+        extractions: Optional[List[PaperExtraction]] = None,
     ) -> List[ExtractionCluster]:
         """
-        Main entry point for grouping & clustering extracted papers.
+        Main entry point for grouping & clustering papers.
+        Phase A: Operates directly on raw papers (title + abstract) before extraction.
         """
-        if not extractions:
+        if raw_papers:
+            return self._cluster_raw_papers(raw_papers)
+        elif extractions:
+            return self._cluster_extractions_legacy(extractions)
+        return []
+
+    def _cluster_raw_papers(
+        self,
+        raw_papers: List[PaperInputSchema],
+    ) -> List[ExtractionCluster]:
+        """
+        Phase A: Raw-Abstract Thematic Clustering over title + abstract text using BGE v1.5.
+        Does not depend on approach_type or extraction fields.
+        """
+        if not raw_papers:
             return []
 
-        paper_metadata_map: Dict[str, PaperInputSchema] = {}
-        if raw_papers:
-            for p in raw_papers:
-                paper_metadata_map[p.paper_doi] = p
+        eligible_papers: List[PaperInputSchema] = []
+        ungrouped_papers: List[PaperInputSchema] = []
 
-        # Step 2.1 & Short-circuit check: Filter papers with non-null approach_type
-        eligible_extractions: List[PaperExtraction] = []
-        ungrouped_extractions: List[PaperExtraction] = []
-
-        for ext in extractions:
-            if ext.approach_type and ext.approach_type.strip():
-                eligible_extractions.append(ext)
+        for p in raw_papers:
+            if p.abstract and p.abstract.strip():
+                eligible_papers.append(p)
             else:
-                ungrouped_extractions.append(ext)
+                ungrouped_papers.append(p)
 
-        # Short-circuit check: Fewer than 3 papers total with non-null approach_type
-        if len(eligible_extractions) < 3:
+        # Short-circuit check: Fewer than 3 eligible papers total
+        if len(eligible_papers) < 3:
             logger.info(
-                f"Fewer than 3 papers ({len(eligible_extractions)}) have non-null approach_type. Short-circuiting to single '{self.UNGROUPED_LABEL}' cluster."
+                f"Fewer than 3 papers with valid abstract ({len(eligible_papers)}). Short-circuiting to single '{self.UNGROUPED_LABEL}' cluster."
             )
             all_members = [
                 ExtractionClusterMember(
-                    paper_doi=ext.paper_doi,
-                    public_paper_ref=ext.public_paper_ref,
+                    paper_doi=p.paper_doi,
+                    public_paper_ref=p.public_paper_ref or "P1",
                     is_boundary_case=False,
                 )
-                for ext in extractions
+                for p in raw_papers
             ]
             return [
                 ExtractionCluster(
                     cluster_label=self.UNGROUPED_LABEL,
                     cluster_order=1,
                     members=all_members,
+                    schema_used="generic",
                 )
             ]
 
-        # Step 2.1: Embed concatenated text ("method + approach_type")
+        # Phase A: Embed concatenated "title + abstract"
         texts_to_embed = [
-            f"{(ext.method or '').strip()} {(ext.approach_type or '').strip()}".strip()
-            for ext in eligible_extractions
+            f"{p.title}. {p.abstract.strip()}".strip()
+            for p in eligible_papers
         ]
-        logger.info(f"Batch embedding {len(texts_to_embed)} paper approach text(s)...")
+        logger.info(f"Batch embedding {len(texts_to_embed)} raw paper title+abstract text(s)...")
         embeddings = self.embedding_provider.encode_passages(texts_to_embed)
 
-        # Step 2.2: Cluster using HDBSCAN (metric="cosine")
+        # HDBSCAN clustering (metric="cosine")
         hdbscan = HDBSCAN(
             min_cluster_size=2,
             min_samples=1,
@@ -111,7 +121,6 @@ class PaperClusterer:
         )
         labels = hdbscan.fit_predict(embeddings)
 
-        # Organize papers into cluster index mapping (label -> list of eligible_extractions indices)
         clusters_map: Dict[int, List[int]] = {}
         noise_indices: List[int] = []
 
@@ -123,8 +132,7 @@ class PaperClusterer:
                     clusters_map[label] = []
                 clusters_map[label].append(idx)
 
-        # Step 2.3: Boundary Cases Detection
-        # Compute centroid (mean unit vector) for each cluster
+        # Boundary Cases Detection
         cluster_centroids: Dict[int, np.ndarray] = {}
         for label, idx_list in clusters_map.items():
             cluster_vecs = embeddings[idx_list]
@@ -132,7 +140,6 @@ class PaperClusterer:
             norm = np.linalg.norm(mean_vec)
             cluster_centroids[label] = mean_vec / (norm if norm != 0 else 1e-9)
 
-        # Track boundary assignments: {cluster_label: set(paper_doi)}
         boundary_assignments: Dict[int, set] = {label: set() for label in clusters_map}
 
         for idx, label in enumerate(labels):
@@ -155,80 +162,71 @@ class PaperClusterer:
                     second_best_cluster = other_label
 
             if second_best_cluster != -1 and (best_sim - second_best_sim <= self.BOUNDARY_DELTA_THRESHOLD):
-                # Mark as boundary case for primary cluster AND add to second cluster
-                ext = eligible_extractions[idx]
-                boundary_assignments[label].add(ext.paper_doi)
-                boundary_assignments[second_best_cluster].add(ext.paper_doi)
+                p = eligible_papers[idx]
+                boundary_assignments[label].add(p.paper_doi)
+                boundary_assignments[second_best_cluster].add(p.paper_doi)
 
-        # Build final list of ExtractionCluster objects
         final_clusters: List[ExtractionCluster] = []
         cluster_order_counter = 1
 
         for label in sorted(clusters_map.keys()):
             idx_list = clusters_map[label]
-            cluster_member_extractions = [eligible_extractions[i] for i in idx_list]
+            cluster_member_papers = [eligible_papers[i] for i in idx_list]
 
-            # Step 2.4: Select representative members (recency & citation aware)
-            rep_members = self._select_representative_members(
-                cluster_member_extractions, paper_metadata_map
-            )
+            rep_members = self._select_representative_papers(cluster_member_papers)
+            cluster_label_text = self._generate_cluster_label_raw(rep_members)
 
-            # Step 2.5: Generate cluster_label via LLM
-            cluster_label_text = self._generate_cluster_label(rep_members)
-
-            # Build member list for this cluster
             cluster_members: List[ExtractionClusterMember] = []
             seen_dois = set()
 
-            for ext in cluster_member_extractions:
-                is_boundary = ext.paper_doi in boundary_assignments[label]
+            for p in cluster_member_papers:
+                is_boundary = p.paper_doi in boundary_assignments[label]
                 cluster_members.append(
                     ExtractionClusterMember(
-                        paper_doi=ext.paper_doi,
-                        public_paper_ref=ext.public_paper_ref,
+                        paper_doi=p.paper_doi,
+                        public_paper_ref=p.public_paper_ref or "P1",
                         is_boundary_case=is_boundary,
                     )
                 )
-                seen_dois.add(ext.paper_doi)
+                seen_dois.add(p.paper_doi)
 
-            # Add boundary-flagged second-choice papers if not already present
-            for idx in range(len(eligible_extractions)):
-                ext = eligible_extractions[idx]
-                if ext.paper_doi not in seen_dois and ext.paper_doi in boundary_assignments[label]:
+            for idx in range(len(eligible_papers)):
+                p = eligible_papers[idx]
+                if p.paper_doi not in seen_dois and p.paper_doi in boundary_assignments[label]:
                     cluster_members.append(
                         ExtractionClusterMember(
-                            paper_doi=ext.paper_doi,
-                            public_paper_ref=ext.public_paper_ref,
+                            paper_doi=p.paper_doi,
+                            public_paper_ref=p.public_paper_ref or "P1",
                             is_boundary_case=True,
                         )
                     )
-                    seen_dois.add(ext.paper_doi)
+                    seen_dois.add(p.paper_doi)
 
             final_clusters.append(
                 ExtractionCluster(
                     cluster_label=cluster_label_text,
                     cluster_order=cluster_order_counter,
                     members=cluster_members,
+                    schema_used="generic",
                 )
             )
             cluster_order_counter += 1
 
-        # Add "Ungrouped" cluster if there are noise papers or papers with null approach_type
         ungrouped_members: List[ExtractionClusterMember] = []
         for i in noise_indices:
-            ext = eligible_extractions[i]
+            p = eligible_papers[i]
             ungrouped_members.append(
                 ExtractionClusterMember(
-                    paper_doi=ext.paper_doi,
-                    public_paper_ref=ext.public_paper_ref,
+                    paper_doi=p.paper_doi,
+                    public_paper_ref=p.public_paper_ref or "P1",
                     is_boundary_case=False,
                 )
             )
-        for ext in ungrouped_extractions:
+        for p in ungrouped_papers:
             ungrouped_members.append(
                 ExtractionClusterMember(
-                    paper_doi=ext.paper_doi,
-                    public_paper_ref=ext.public_paper_ref,
+                    paper_doi=p.paper_doi,
+                    public_paper_ref=p.public_paper_ref or "P1",
                     is_boundary_case=False,
                 )
             )
@@ -239,68 +237,159 @@ class PaperClusterer:
                     cluster_label=self.UNGROUPED_LABEL,
                     cluster_order=cluster_order_counter,
                     members=ungrouped_members,
+                    schema_used="generic",
                 )
             )
 
         return final_clusters
 
-    def _select_representative_members(
+    def _cluster_extractions_legacy(
         self,
         extractions: List[PaperExtraction],
-        metadata_map: Dict[str, PaperInputSchema],
-        top_k: int = 5,
-    ) -> List[PaperExtraction]:
+    ) -> List[ExtractionCluster]:
         """
-        Selects top_k representative member extractions using recency and citation scoring.
+        Legacy clustering method over extracted method + approach_type for backward compatibility.
+        """
+        eligible_extractions = [e for e in extractions if e.approach_type and e.approach_type.strip()]
+        ungrouped_extractions = [e for e in extractions if not (e.approach_type and e.approach_type.strip())]
+
+        if len(eligible_extractions) < 3:
+            all_members = [
+                ExtractionClusterMember(
+                    paper_doi=ext.paper_doi,
+                    public_paper_ref=ext.public_paper_ref,
+                    is_boundary_case=False,
+                )
+                for ext in extractions
+            ]
+            return [
+                ExtractionCluster(
+                    cluster_label=self.UNGROUPED_LABEL,
+                    cluster_order=1,
+                    members=all_members,
+                    schema_used="generic",
+                )
+            ]
+
+        texts_to_embed = [
+            f"{(ext.method or '').strip()} {(ext.approach_type or '').strip()}".strip()
+            for ext in eligible_extractions
+        ]
+        embeddings = self.embedding_provider.encode_passages(texts_to_embed)
+
+        hdbscan = HDBSCAN(
+            min_cluster_size=2,
+            min_samples=1,
+            cluster_selection_epsilon=self.CLUSTER_SELECTION_EPSILON,
+            metric="cosine",
+        )
+        labels = hdbscan.fit_predict(embeddings)
+
+        clusters_map: Dict[int, List[int]] = {}
+        noise_indices: List[int] = []
+
+        for idx, label in enumerate(labels):
+            if label == -1:
+                noise_indices.append(idx)
+            else:
+                clusters_map.setdefault(label, []).append(idx)
+
+        final_clusters: List[ExtractionCluster] = []
+        cluster_order_counter = 1
+
+        for label in sorted(clusters_map.keys()):
+            idx_list = clusters_map[label]
+            cluster_member_extractions = [eligible_extractions[i] for i in idx_list]
+            cluster_members = [
+                ExtractionClusterMember(
+                    paper_doi=e.paper_doi,
+                    public_paper_ref=e.public_paper_ref,
+                    is_boundary_case=False,
+                )
+                for e in cluster_member_extractions
+            ]
+
+            final_clusters.append(
+                ExtractionCluster(
+                    cluster_label=f"Cluster {cluster_order_counter}",
+                    cluster_order=cluster_order_counter,
+                    members=cluster_members,
+                    schema_used="generic",
+                )
+            )
+            cluster_order_counter += 1
+
+        ungrouped_members = [
+            ExtractionClusterMember(
+                paper_doi=e.paper_doi,
+                public_paper_ref=e.public_paper_ref,
+                is_boundary_case=False,
+            )
+            for e in [eligible_extractions[i] for i in noise_indices] + ungrouped_extractions
+        ]
+        if ungrouped_members:
+            final_clusters.append(
+                ExtractionCluster(
+                    cluster_label=self.UNGROUPED_LABEL,
+                    cluster_order=cluster_order_counter,
+                    members=ungrouped_members,
+                    schema_used="generic",
+                )
+            )
+
+        return final_clusters
+
+    def _select_representative_papers(
+        self,
+        papers: List[PaperInputSchema],
+        top_k: int = 5,
+    ) -> List[PaperInputSchema]:
+        """
+        Selects top_k representative papers using recency and citation scoring.
         Formula: 0.5 * recency_score + 0.5 * citation_score (tie-breaker: Layer 1 rank_position).
         """
-        if len(extractions) <= top_k:
-            return extractions
+        if len(papers) <= top_k:
+            return papers
 
-        max_citations = max([metadata_map.get(e.paper_doi, PaperInputSchema(paper_doi=e.paper_doi, title="")).citation_count or 0 for e in extractions] + [1])
+        max_citations = max([p.citation_count or 0 for p in papers] + [1])
         current_year = datetime.now(timezone.utc).year
 
-        scored: List[Tuple[float, int, PaperExtraction]] = []
+        scored: List[Tuple[float, int, PaperInputSchema]] = []
 
-        for ext in extractions:
-            meta = metadata_map.get(ext.paper_doi) or PaperInputSchema(paper_doi=ext.paper_doi, title="")
-            cit_count = max(0, meta.citation_count or 0)
-
-            # Citation score
+        for p in papers:
+            cit_count = max(0, p.citation_count or 0)
             s_citation = float(np.log(1 + cit_count) / np.log(1 + max(1, max_citations)))
             s_citation = max(0.0, min(1.0, s_citation))
 
-            # Recency score
             s_recency = 0.5
-            if meta.published_date:
+            if p.published_date:
                 try:
-                    pub_year = int(str(meta.published_date)[:4])
+                    pub_year = int(str(p.published_date)[:4])
                     age_years = max(0, current_year - pub_year)
                     s_recency = max(0.0, 1.0 - (age_years / 15.0))
                 except (ValueError, TypeError):
                     s_recency = 0.5
 
             composite = 0.5 * s_recency + 0.5 * s_citation
-            rank_pos = meta.rank_position if meta.rank_position is not None else 999
-            scored.append((composite, rank_pos, ext))
+            rank_pos = p.rank_position if p.rank_position is not None else 999
+            scored.append((composite, rank_pos, p))
 
-        # Sort descending by composite score, ascending by rank_pos as tie-breaker
         scored.sort(key=lambda item: (-item[0], item[1]))
         return [item[2] for item in scored[:top_k]]
 
-    def _generate_cluster_label(self, rep_extractions: List[PaperExtraction]) -> str:
+    def _generate_cluster_label_raw(self, rep_papers: List[PaperInputSchema]) -> str:
         """
-        Generates a 3-6 word cluster label using LLM given representative members.
+        Generates a 3-6 word cluster label using LLM given representative raw papers.
         """
         rep_texts = "\n".join(
             [
-                f"- [{e.public_paper_ref}] Method: {e.method or 'N/A'}, Approach: {e.approach_type or 'N/A'}"
-                for e in rep_extractions
+                f"- [{p.public_paper_ref or 'P'}] Title: {p.title}\n  Abstract: {(p.abstract or 'N/A')[:300]}"
+                for p in rep_papers
             ]
         )
 
-        system_prompt = load_prompt("synthesis/cluster_labeling_system.txt")
-        user_prompt_template = load_prompt("synthesis/cluster_labeling_user.txt")
+        system_prompt = load_prompt("synthesis/cluster_labeling_raw_system.txt")
+        user_prompt_template = load_prompt("synthesis/cluster_labeling_raw_user.txt")
         user_prompt = user_prompt_template.format(representative_texts=rep_texts)
 
         try:
@@ -310,9 +399,9 @@ class PaperClusterer:
                 temperature=0.0,
             ).strip()
 
-            # Strip quotation marks or trailing periods if present
             label = label.strip('"\'` .')
-            return label if label else "Methodological Cluster"
+            return label if label else "Thematic Cluster"
         except Exception as exc:
             logger.warning(f"LLM cluster labeling failed ({exc}). Falling back to default label.")
-            return "Methodological Cluster"
+            return "Thematic Cluster"
+

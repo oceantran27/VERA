@@ -1,5 +1,5 @@
 """
-Unit tests for Step 2: Paper Clusterer (Extraction Clusterer) component in Layer 2 Synthesis.
+Unit tests for Phase A: Paper Clusterer (Raw-Abstract Clusterer) component in Layer 2 Synthesis.
 """
 from typing import Any, Type, TypeVar, List
 
@@ -77,83 +77,86 @@ def test_cluster_short_circuit_fewer_than_3_papers():
         llm_provider=MockLLMProvider("Short Circuit Cluster"),
         embedding_provider=DummyEmbeddingProvider(),
     )
-    extractions = [
-        PaperExtraction(
+    raw_papers = [
+        PaperInputSchema(
             paper_doi="10.1234/p1",
+            title="Transformer Paper",
+            abstract="We propose a novel transformer model for NLP.",
             public_paper_ref="P1",
-            method="Method 1",
-            approach_type="Transformer",
         ),
-        PaperExtraction(
+        PaperInputSchema(
             paper_doi="10.1234/p2",
+            title="Graph Paper",
+            abstract="Graph neural networks for node classification.",
             public_paper_ref="P2",
-            method="Method 2",
-            approach_type=None,  # Null approach
         ),
     ]
 
-    clusters = clusterer.cluster(extractions)
+    clusters = clusterer.cluster(raw_papers=raw_papers)
     assert len(clusters) == 1
     assert clusters[0].cluster_label == "Ungrouped"
     assert len(clusters[0].members) == 2
 
 
-def test_cluster_grouping_and_boundary_cases():
+def test_cluster_grouping_and_phase_a_raw_papers():
     clusterer = PaperClusterer(
         llm_provider=MockLLMProvider("Transformer Synthesis"),
         embedding_provider=DummyEmbeddingProvider(),
     )
-    extractions = [
-        PaperExtraction(
-            paper_doi="10.1234/p1",
-            public_paper_ref="P1",
-            method="Attention Mechanism",
-            approach_type="Transformer Model",
-        ),
-        PaperExtraction(
-            paper_doi="10.1234/p2",
-            public_paper_ref="P2",
-            method="Self-Attention",
-            approach_type="Transformer Architecture",
-        ),
-        PaperExtraction(
-            paper_doi="10.1234/p3",
-            public_paper_ref="P3",
-            method="Graph Convolution",
-            approach_type="Graph Neural Network",
-        ),
-        PaperExtraction(
-            paper_doi="10.1234/p4",
-            public_paper_ref="P4",
-            method="GNN Aggregator",
-            approach_type="Graph Neural Network",
-        ),
-    ]
 
     raw_papers = [
-        PaperInputSchema(paper_doi="10.1234/p1", title="T1", citation_count=100, published_date="2024", rank_position=1),
-        PaperInputSchema(paper_doi="10.1234/p2", title="T2", citation_count=50, published_date="2023", rank_position=2),
-        PaperInputSchema(paper_doi="10.1234/p3", title="T3", citation_count=10, published_date="2022", rank_position=3),
-        PaperInputSchema(paper_doi="10.1234/p4", title="T4", citation_count=5, published_date="2021", rank_position=4),
+        PaperInputSchema(
+            paper_doi="10.1234/p1",
+            title="Attention Transformer Model",
+            abstract="Attention mechanism with Transformer architecture for machine translation.",
+            public_paper_ref="P1",
+            citation_count=100,
+            published_date="2024",
+            rank_position=1,
+        ),
+        PaperInputSchema(
+            paper_doi="10.1234/p2",
+            title="Self-Attention Transformer",
+            abstract="Efficient Transformer model using sparse self-attention.",
+            public_paper_ref="P2",
+            citation_count=50,
+            published_date="2023",
+            rank_position=2,
+        ),
+        PaperInputSchema(
+            paper_doi="10.1234/p3",
+            title="Graph Convolutional Network",
+            abstract="Deep learning on graph structured data using Graph neural network.",
+            public_paper_ref="P3",
+            citation_count=10,
+            published_date="2022",
+            rank_position=3,
+        ),
+        PaperInputSchema(
+            paper_doi="10.1234/p4",
+            title="Theory and Survey of Graph Learning",  # Theory/survey paper without extraction
+            abstract="A comprehensive survey on Graph neural networks and representation learning.",
+            public_paper_ref="P4",
+            citation_count=5,
+            published_date="2021",
+            rank_position=4,
+        ),
     ]
 
-    clusters = clusterer.cluster(extractions, raw_papers=raw_papers)
+    clusters = clusterer.cluster(raw_papers=raw_papers)
     assert len(clusters) >= 1
-    # Check members are assigned properly
+    # Check members are assigned properly, including P4 (survey paper)
     dois_in_clusters = [m.paper_doi for c in clusters for m in c.members]
     assert "10.1234/p1" in dois_in_clusters
     assert "10.1234/p3" in dois_in_clusters
+    assert "10.1234/p4" in dois_in_clusters
 
 
-def test_select_representative_members():
+def test_select_representative_papers():
     clusterer = PaperClusterer(
         llm_provider=MockLLMProvider(),
         embedding_provider=DummyEmbeddingProvider(),
     )
-    extractions = [
-        PaperExtraction(paper_doi=f"10.1234/p{i}", public_paper_ref=f"P{i}", method=f"Method {i}", approach_type="Transformer")
-        for i in range(1, 7)
-    ]
     raw_papers = [
         PaperInputSchema(paper_doi="10.1234/p1", title="T1", citation_count=10, published_date="2020", rank_position=5),
         PaperInputSchema(paper_doi="10.1234/p2", title="T2", citation_count=100, published_date="2024", rank_position=1),
@@ -163,9 +166,9 @@ def test_select_representative_members():
         PaperInputSchema(paper_doi="10.1234/p6", title="T6", citation_count=0, published_date="2019", rank_position=6),
     ]
 
-    meta_map = {p.paper_doi: p for p in raw_papers}
-    representatives = clusterer._select_representative_members(extractions, meta_map, top_k=5)
+    representatives = clusterer._select_representative_papers(raw_papers, top_k=5)
 
     assert len(representatives) == 5
-    # P2 (2024, 100 citations) should be the top representative member
+    # P2 (2024, 100 citations) should be top representative
     assert representatives[0].paper_doi == "10.1234/p2"
+

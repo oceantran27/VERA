@@ -1,11 +1,11 @@
 """
-Step 1: Structured Extractor.
+Phase B: Structured Extractor (Cluster-Conditioned Extractor).
 Extracts methodologies, datasets, approach types, metrics, contributions, and results per paper abstract using LLM.
 Enforces sentence-indexed provenance (sentence_id) and strict validation.
 """
 import logging
 import re
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 
 from app.config import settings
 from app.infrastructure.llm.prompt_loader import load_prompt
@@ -140,6 +140,206 @@ class StructuredExtractor:
             **validated_data,
         )
 
+    def extract_paper_cluster_conditioned(
+        self,
+        paper_doi: str,
+        title: str,
+        abstract: Optional[str] = None,
+        public_paper_ref: str = "P1",
+        cluster_fields: Optional[List[str]] = None,
+    ) -> PaperExtraction:
+        """
+        Extracts scientific attributes tailored to cluster_fields with sentence provenance.
+        """
+        if not cluster_fields:
+            return self.extract_paper(paper_doi, title, abstract, public_paper_ref)
+
+        sentences = tokenize_abstract(abstract or "")
+        if not sentences:
+            logger.warning(f"Paper '{paper_doi}' ({public_paper_ref}) has empty/null abstract. Returning LOW confidence empty extraction.")
+            return PaperExtraction(
+                paper_doi=paper_doi,
+                public_paper_ref=public_paper_ref,
+                extraction_confidence="LOW",
+            )
+
+        formatted_sentences = "\n".join(
+            [f"[Sentence {s.sentence_id}] {s.text}" for s in sentences]
+        )
+
+        system_prompt_template = load_prompt("synthesis/cluster_conditioned_extraction_system.txt")
+        user_prompt_template = load_prompt("synthesis/cluster_conditioned_extraction_user.txt")
+
+        target_fields_str = ", ".join(cluster_fields)
+        system_prompt = system_prompt_template.format(target_fields=target_fields_str)
+        user_prompt = user_prompt_template.format(
+            paper_doi=paper_doi,
+            public_paper_ref=public_paper_ref,
+            title=title,
+            formatted_sentences=formatted_sentences,
+            target_fields=target_fields_str,
+        )
+
+        try:
+            raw_response = self.llm_provider.complete(
+                prompt=user_prompt,
+                system_prompt=system_prompt,
+                temperature=0.0,
+            )
+            extracted_json = self._parse_json_response(raw_response)
+        except Exception as exc:
+            logger.warning(f"Cluster-conditioned extraction failed for paper '{paper_doi}': {exc}. Falling back to standard extraction.")
+            return self.extract_paper(paper_doi, title, abstract, public_paper_ref)
+
+        dynamic_fields: Dict[str, Optional[str]] = {}
+        dynamic_sentence_ids: Dict[str, Optional[int]] = {}
+        null_count = 0
+
+        for field in cluster_fields:
+            raw_val = extracted_json.get(field)
+            val = None
+            sent_id = None
+
+            if isinstance(raw_val, dict):
+                val = raw_val.get("value")
+                sent_id = raw_val.get("sentence_id")
+            elif isinstance(raw_val, (str, int, float)):
+                val = str(raw_val)
+                sent_id = extracted_json.get(f"{field}_sentence_id")
+
+            if val is not None and sent_id is not None:
+                try:
+                    sent_id_int = int(sent_id)
+                    if 0 <= sent_id_int < len(sentences):
+                        dynamic_fields[field] = str(val)
+                        dynamic_sentence_ids[field] = sent_id_int
+                    else:
+                        dynamic_fields[field] = None
+                        dynamic_sentence_ids[field] = None
+                        null_count += 1
+                except (ValueError, TypeError):
+                    dynamic_fields[field] = None
+                    dynamic_sentence_ids[field] = None
+                    null_count += 1
+            else:
+                dynamic_fields[field] = None
+                dynamic_sentence_ids[field] = None
+                null_count += 1
+
+        confidence = "LOW" if null_count >= 3 or null_count >= len(cluster_fields) else "HIGH"
+
+        generic_kwargs: Dict[str, Any] = {}
+        for std_field in ["method", "approach_type", "dataset", "metric", "contribution"]:
+            if std_field in dynamic_fields:
+                generic_kwargs[std_field] = dynamic_fields[std_field]
+                generic_kwargs[f"{std_field}_sentence_id"] = dynamic_sentence_ids.get(std_field)
+
+        return PaperExtraction(
+            paper_doi=paper_doi,
+            public_paper_ref=public_paper_ref,
+            extraction_confidence=confidence,
+            dynamic_fields=dynamic_fields,
+            dynamic_field_sentence_ids=dynamic_sentence_ids,
+            **generic_kwargs,
+        )
+
+    def extract_cluster_batch(
+        self,
+        cluster: Any,  # ExtractionCluster
+        papers_map: Dict[str, PaperInputSchema],
+        fallback_threshold: float = 0.5,
+    ) -> Tuple[List[PaperExtraction], bool]:
+        """
+        Executes Phase B extraction for a cluster.
+        Includes Heterogeneity Safeguard: if >= 50% extractions are LOW confidence,
+        falls back to generic schema for the cluster.
+        """
+        extractions: List[PaperExtraction] = []
+        cluster_fields = getattr(cluster, "cluster_fields", []) or []
+
+        for member in cluster.members:
+            paper = papers_map.get(member.paper_doi)
+            ref = member.public_paper_ref or "P1"
+
+            if not paper or not paper.abstract or not paper.abstract.strip():
+                extractions.append(
+                    PaperExtraction(
+                        paper_doi=member.paper_doi,
+                        public_paper_ref=ref,
+                        extraction_confidence="LOW",
+                    )
+                )
+                continue
+
+            if cluster_fields and getattr(cluster, "schema_used", "") == "cluster_conditioned":
+                ext = self.extract_paper_cluster_conditioned(
+                    paper_doi=paper.paper_doi,
+                    title=paper.title,
+                    abstract=paper.abstract,
+                    public_paper_ref=ref,
+                    cluster_fields=cluster_fields,
+                )
+            else:
+                ext = self.extract_paper(
+                    paper_doi=paper.paper_doi,
+                    title=paper.title,
+                    abstract=paper.abstract,
+                    public_paper_ref=ref,
+                )
+            extractions.append(ext)
+
+        # Heterogeneity Safeguard Check
+        total = len(extractions)
+        low_count = sum(1 for e in extractions if e.extraction_confidence == "LOW")
+        ratio = (low_count / total) if total > 0 else 0.0
+
+        if ratio >= fallback_threshold and cluster_fields and getattr(cluster, "schema_used", "") == "cluster_conditioned":
+            logger.warning(
+                f"Heterogeneity Safeguard triggered for cluster '{cluster.cluster_label}' "
+                f"({low_count}/{total} LOW confidence extractions >= {fallback_threshold:.0%}). "
+                f"Falling back to generic schema for this cluster."
+            )
+            cluster.schema_used = "generic"
+            fallback_extractions: List[PaperExtraction] = []
+            for member in cluster.members:
+                paper = papers_map.get(member.paper_doi)
+                ref = member.public_paper_ref or "P1"
+                if not paper or not paper.abstract or not paper.abstract.strip():
+                    fallback_extractions.append(
+                        PaperExtraction(
+                            paper_doi=member.paper_doi,
+                            public_paper_ref=ref,
+                            extraction_confidence="LOW",
+                        )
+                    )
+                    continue
+                ext = self.extract_paper(
+                    paper_doi=paper.paper_doi,
+                    title=paper.title,
+                    abstract=paper.abstract,
+                    public_paper_ref=ref,
+                )
+                fallback_extractions.append(ext)
+
+            return fallback_extractions, True
+
+        return extractions, False
+
+    def _parse_json_response(self, text: str) -> Dict[str, Any]:
+        """
+        Parses JSON object from LLM text response.
+        """
+        import json
+        cleaned = text.strip()
+        if "```json" in cleaned:
+            cleaned = cleaned.split("```json")[1].split("```")[0].strip()
+        elif "```" in cleaned:
+            cleaned = cleaned.split("```")[1].split("```")[0].strip()
+        try:
+            return json.loads(cleaned)
+        except Exception:
+            return {}
+
     def extract_batch(
         self, papers: List[PaperInputSchema]
     ) -> StructuredExtractionResponse:
@@ -198,6 +398,7 @@ class StructuredExtractor:
         """
         Validates provenance and range checks on sentence IDs returned by LLM.
         """
+
         data = llm_output.model_dump()
         scalar_pairs = [
             ("method", "method_sentence_id"),

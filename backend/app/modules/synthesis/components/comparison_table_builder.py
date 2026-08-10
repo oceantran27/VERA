@@ -1,5 +1,5 @@
 """
-Step 3: Comparison Table Builder.
+Phase C: Comparison Table Builder.
 Constructs a comparative schema grid aligning different paper parameters per cluster.
 100% rule-based data transform with zero LLM calls.
 """

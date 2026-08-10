@@ -1,5 +1,5 @@
 """
-Unit tests for Step 3: Comparison Table Builder component in Layer 2 Synthesis.
+Unit tests for Phase C: Comparison Table Builder component in Layer 2 Synthesis.
 """
 import pytest
 from app.modules.synthesis.components.comparison_table_builder import ComparisonTableBuilder
