@@ -1,0 +1,9 @@
+Paper DOI: {paper_doi} ({public_paper_ref})
+Title: {title}
+
+Abstract Sentences:
+{formatted_sentences}
+
+Requested Extraction Fields: {target_fields}
+
+Extract values and sentence_id provenance for each requested field.

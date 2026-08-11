@@ -1,0 +1,7 @@
+Structured Paper Extractions:
+{formatted_extractions}
+
+Structured Comparison Table by Clusters:
+{formatted_comparison_table}
+
+Please generate the complete prose synthesis narrative adhering strictly to all system rules.

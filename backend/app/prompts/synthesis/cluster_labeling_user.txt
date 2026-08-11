@@ -1,0 +1,4 @@
+Representative paper approaches in this cluster:
+{representative_texts}
+
+Generate a short cluster label (3-6 words) summarizing these approaches.

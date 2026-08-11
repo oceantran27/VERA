@@ -1,0 +1,16 @@
+Section Theme/Cluster: {section_label}
+Eligible Paper References: {eligible_paper_refs}
+
+Previous Section Summary:
+{prev_section_summary}
+
+Raw Abstract Texts:
+{raw_abstract_texts}
+
+Structured Extractions:
+{extractions_text}
+
+Comparison Table Sub-Group:
+{comparison_table_text}
+
+Write a clear, comparative narrative section with mandatory [P_id] citations.
