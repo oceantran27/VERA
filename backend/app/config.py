@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     CHEAP_LLM_MODEL: str = "openai/gpt-4o-mini"
     # Layer 2 / Layer 3 / Reasoning tasks (Synthesis, Entailment judging)
     EXPENSIVE_LLM_MODEL: str = "anthropic/claude-3-5-sonnet"
+    # Layer 3 Verification LLM model (gpt-4o-mini)
+    VERIFICATION_LLM_MODEL: str = "openai/gpt-4o-mini"
+    # Embedding Model Config (mxbai-embed-large-v1)
+    EMBEDDING_MODEL: str = "ollama/mxbai-embed-large"
 
     # Application settings
     LOG_LEVEL: str = "INFO"

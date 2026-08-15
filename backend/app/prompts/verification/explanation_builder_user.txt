@@ -1,0 +1,13 @@
+Claim:
+"{claim_text}"
+
+Verdict Label: {label} (Confidence: {confidence})
+
+Evidence Passages:
+{evidence_text}
+
+Structured Table Evidence: {structured_text}
+
+Conflict Context: {conflict_text}
+
+Provide concise explanation:

@@ -1,0 +1,12 @@
+Claim to verify:
+"{claim_text}"
+
+Cited Papers: {cited_pids}
+
+Retrieved Sentence Passages:
+{evidence_text}
+
+Structured Comparison Table Evidence:
+{structured_text}
+
+Provide JSON evaluation:
