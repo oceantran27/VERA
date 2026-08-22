@@ -1,2 +1,0 @@
-Synthesize a comprehensive, structured narrative describing current scientific consensus on the topic.
-Comparison Table: {table}

@@ -1,7 +1,0 @@
-Claim:
-"{claim_text}"
-
-Per-Paper Evidence:
-{per_paper_evidence}
-
-Provide JSON pairwise conflict analysis:

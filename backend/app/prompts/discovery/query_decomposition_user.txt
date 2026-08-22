@@ -1,5 +1,0 @@
-Analyze and decompose the following scientific research question into 1 to 3 search sub-queries:
-
-Research Question: "{research_question}"
-
-Return valid JSON adhering to the required schema.

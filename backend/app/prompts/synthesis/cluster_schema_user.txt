@@ -1,4 +1,0 @@
-Representative paper titles and abstracts in this cluster:
-{representative_texts}
-
-Generate the cluster label (3-6 words) and 3-6 cluster-conditioned extraction field names for this cluster.

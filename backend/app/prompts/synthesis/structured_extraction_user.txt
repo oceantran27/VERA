@@ -1,8 +1,0 @@
-Paper DOI: {paper_doi}
-Paper Reference: {public_paper_ref}
-Title: {title}
-
-Abstract Sentences:
-{formatted_sentences}
-
-Extract the structured paper attributes as JSON according to the schema.
