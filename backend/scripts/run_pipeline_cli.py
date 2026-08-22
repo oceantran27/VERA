@@ -1,11 +1,7 @@
 """
-CLI script to run end-to-end claim verification pipeline without the HTTP web server.
+Convenience script to run VERA CLI.
 """
-
-
-def main():
-    print("Running pipeline from CLI...")
-
+from vera.cli import main
 
 if __name__ == "__main__":
     main()
