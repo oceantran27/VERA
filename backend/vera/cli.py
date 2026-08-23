@@ -6,6 +6,7 @@ Supports standalone and sequential subcommands for research operations:
 - synthesize: Layer 2 clustering, extraction, and narrative generation
 - verify: Layer 3 bibliographic check, entailment judging, and audit
 """
+
 from __future__ import annotations
 
 import argparse
@@ -38,28 +39,98 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", help="Available subcommands")
 
     # Command: run (End-to-End Pipeline)
-    run_parser = subparsers.add_parser("run", help="Execute the complete end-to-end VERA pipeline")
-    run_parser.add_argument("--query", "-q", type=str, help="Research question / claim string")
-    run_parser.add_argument("--input-file", "-i", type=str, help="Path to text or JSON file containing query")
-    run_parser.add_argument("--max-papers", "-n", type=int, default=3, help="Max papers to retrieve and rank (default: 3)")
-    run_parser.add_argument("--output", "-o", type=str, default="outputs/report.json", help="Output file path (default: outputs/report.json)")
+    run_parser = subparsers.add_parser(
+        "run", help="Execute the complete end-to-end VERA pipeline"
+    )
+    run_parser.add_argument(
+        "--query", "-q", type=str, help="Research question / claim string"
+    )
+    run_parser.add_argument(
+        "--input-file",
+        "-i",
+        type=str,
+        help="Path to text or JSON file containing query",
+    )
+    run_parser.add_argument(
+        "--max-papers",
+        "-n",
+        type=int,
+        default=3,
+        help="Max papers to retrieve and rank (default: 3)",
+    )
+    run_parser.add_argument(
+        "--output",
+        "-o",
+        type=str,
+        default="outputs/report.json",
+        help="Output file path (default: outputs/report.json)",
+    )
 
     # Command: discover (Layer 1)
-    disc_parser = subparsers.add_parser("discover", help="Execute Layer 1 literature discovery")
-    disc_parser.add_argument("--query", "-q", type=str, required=True, help="Research question string")
-    disc_parser.add_argument("--max-papers", "-n", type=int, default=3, help="Max papers to retrieve (default: 3)")
-    disc_parser.add_argument("--output", "-o", type=str, default="outputs/discovery.json", help="Output JSON path")
+    disc_parser = subparsers.add_parser(
+        "discover", help="Execute Layer 1 literature discovery"
+    )
+    disc_parser.add_argument(
+        "--query", "-q", type=str, required=True, help="Research question string"
+    )
+    disc_parser.add_argument(
+        "--max-papers",
+        "-n",
+        type=int,
+        default=3,
+        help="Max papers to retrieve (default: 3)",
+    )
+    disc_parser.add_argument(
+        "--output",
+        "-o",
+        type=str,
+        default="outputs/discovery.json",
+        help="Output JSON path",
+    )
 
     # Command: synthesize (Layer 2)
-    synth_parser = subparsers.add_parser("synthesize", help="Execute Layer 2 cross-paper synthesis")
-    synth_parser.add_argument("--input", "-i", type=str, required=True, help="Path to input JSON containing papers list")
-    synth_parser.add_argument("--output", "-o", type=str, default="outputs/synthesis.json", help="Output synthesis JSON path")
+    synth_parser = subparsers.add_parser(
+        "synthesize", help="Execute Layer 2 cross-paper synthesis"
+    )
+    synth_parser.add_argument(
+        "--input",
+        "-i",
+        type=str,
+        required=True,
+        help="Path to input JSON containing papers list",
+    )
+    synth_parser.add_argument(
+        "--output",
+        "-o",
+        type=str,
+        default="outputs/synthesis.json",
+        help="Output synthesis JSON path",
+    )
 
     # Command: verify (Layer 3)
-    verif_parser = subparsers.add_parser("verify", help="Execute Layer 3 claim verification")
-    verif_parser.add_argument("--input", "-i", type=str, required=True, help="Path to input JSON containing synthesis response or narrative sentences")
-    verif_parser.add_argument("--papers", "-p", type=str, help="Path to input JSON containing source papers mapping (optional if included in input)")
-    verif_parser.add_argument("--output", "-o", type=str, default="outputs/verification.json", help="Output verification JSON path")
+    verif_parser = subparsers.add_parser(
+        "verify", help="Execute Layer 3 claim verification"
+    )
+    verif_parser.add_argument(
+        "--input",
+        "-i",
+        type=str,
+        required=True,
+        help="Path to input JSON containing synthesis response or narrative sentences",
+    )
+    verif_parser.add_argument(
+        "--papers",
+        "-p",
+        type=str,
+        help="Path to input JSON containing source papers mapping (optional if included in input)",
+    )
+    verif_parser.add_argument(
+        "--output",
+        "-o",
+        type=str,
+        default="outputs/verification.json",
+        help="Output verification JSON path",
+    )
 
     return parser
 
@@ -69,7 +140,10 @@ async def handle_run(args: argparse.Namespace) -> int:
     if not query and args.input_file:
         input_path = Path(args.input_file)
         if not input_path.exists():
-            print(f"Error: Input file '{args.input_file}' does not exist.", file=sys.stderr)
+            print(
+                f"Error: Input file '{args.input_file}' does not exist.",
+                file=sys.stderr,
+            )
             return 1
         content = input_path.read_text(encoding="utf-8").strip()
         try:
@@ -79,7 +153,9 @@ async def handle_run(args: argparse.Namespace) -> int:
             query = content
 
     if not query:
-        print("Error: Either --query or --input-file must be provided.", file=sys.stderr)
+        print(
+            "Error: Either --query or --input-file must be provided.", file=sys.stderr
+        )
         return 1
 
     print(f"\n[VERA] Starting end-to-end research run for query: '{query}'...")
@@ -94,7 +170,9 @@ async def handle_run(args: argparse.Namespace) -> int:
 
 
 async def handle_discover(args: argparse.Namespace) -> int:
-    print(f"\n[VERA Discovery] Searching literature for: '{args.query}' (max {args.max_papers} papers)...")
+    print(
+        f"\n[VERA Discovery] Searching literature for: '{args.query}' (max {args.max_papers} papers)..."
+    )
     service = DiscoveryService()
     res = await service.run(research_question=args.query, max_papers=args.max_papers)
 
@@ -103,7 +181,9 @@ async def handle_discover(args: argparse.Namespace) -> int:
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(res.model_dump(mode="json"), f, indent=2, ensure_ascii=False)
 
-    print(f"[VERA Discovery] Found {len(res.papers)} papers. Results saved to {args.output}")
+    print(
+        f"[VERA Discovery] Found {len(res.papers)} papers. Results saved to {args.output}"
+    )
     return 0
 
 
@@ -117,9 +197,14 @@ async def handle_synthesize(args: argparse.Namespace) -> int:
         data = json.load(f)
 
     # Extract paper list from raw list or DiscoveryRunResponse payload
-    raw_papers = data.get("papers") if isinstance(data, dict) and "papers" in data else data
+    raw_papers = (
+        data.get("papers") if isinstance(data, dict) and "papers" in data else data
+    )
     if not isinstance(raw_papers, list):
-        print("Error: Input JSON must contain a list of papers under 'papers' or as top-level array.", file=sys.stderr)
+        print(
+            "Error: Input JSON must contain a list of papers under 'papers' or as top-level array.",
+            file=sys.stderr,
+        )
         return 1
 
     paper_inputs = []
@@ -145,7 +230,9 @@ async def handle_synthesize(args: argparse.Namespace) -> int:
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(res.model_dump(mode="json"), f, indent=2, ensure_ascii=False)
 
-    print(f"[VERA Synthesis] Synthesis completed. Generated {len(res.narrative.sentences)} sentences. Saved to {args.output}")
+    print(
+        f"[VERA Synthesis] Synthesis completed. Generated {len(res.narrative.sentences)} sentences. Saved to {args.output}"
+    )
     return 0
 
 
@@ -160,7 +247,11 @@ async def handle_verify(args: argparse.Namespace) -> int:
 
     # Extract narrative sentences
     narrative_data = data.get("narrative", {}) if isinstance(data, dict) else {}
-    raw_sentences = narrative_data.get("sentences", []) if isinstance(narrative_data, dict) else data.get("sentences", [])
+    raw_sentences = (
+        narrative_data.get("sentences", [])
+        if isinstance(narrative_data, dict)
+        else data.get("sentences", [])
+    )
 
     # Extract context mapping
     papers_map: Dict[str, Dict[str, Any]] = {}
@@ -193,7 +284,9 @@ async def handle_verify(args: argparse.Namespace) -> int:
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(res.model_dump(mode="json"), f, indent=2, ensure_ascii=False)
 
-    print(f"[VERA Verification] Verification completed for {len(res.claims)} claims. Saved to {args.output}")
+    print(
+        f"[VERA Verification] Verification completed for {len(res.claims)} claims. Saved to {args.output}"
+    )
     return 0
 
 

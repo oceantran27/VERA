@@ -2,12 +2,14 @@
 LLM Client wrapper powered by LiteLLM.
 Provides unified text completion and structured JSON/Pydantic generation.
 """
+
 from __future__ import annotations
 
 import json
 import logging
 import re
 from typing import Any, Dict, List, Optional, Type, TypeVar
+
 import litellm
 from pydantic import BaseModel
 

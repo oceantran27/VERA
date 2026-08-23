@@ -1,7 +1,9 @@
 """
 Shared fixtures and mock clients for VERA test suite.
 """
+
 from typing import Any, Dict, List, Optional
+
 import pytest
 
 from vera.embeddings import EmbeddingClient
@@ -18,15 +20,23 @@ class MockLLMClient(LLMClient):
         super().__init__()
         self.response_map = response_map or {}
 
-    def generate(self, prompt: str, system_prompt: Optional[str] = None, **kwargs) -> str:
+    def generate(
+        self, prompt: str, system_prompt: Optional[str] = None, **kwargs
+    ) -> str:
         return "Synthesized scientific prose [P1]."
 
-    def generate_json(self, prompt: str, system_prompt: Optional[str] = None, **kwargs) -> Dict[str, Any]:
+    def generate_json(
+        self, prompt: str, system_prompt: Optional[str] = None, **kwargs
+    ) -> Dict[str, Any]:
         prompt_lower = prompt.lower()
         sys_lower = (system_prompt or "").lower()
 
         # 1. Query decomposition
-        if "decompose" in sys_lower or "academic sub-queries" in sys_lower or "research question:" in prompt_lower:
+        if (
+            "decompose" in sys_lower
+            or "academic sub-queries" in sys_lower
+            or "research question:" in prompt_lower
+        ):
             return {
                 "sub_queries": [
                     "deep learning genomics protein folding",
@@ -39,7 +49,12 @@ class MockLLMClient(LLMClient):
         if "taxonomy" in sys_lower or "representative papers" in prompt_lower:
             return {
                 "cluster_label": "Deep Learning Protein Structure",
-                "cluster_fields": ["architecture", "target_dataset", "accuracy_metric", "optimization"],
+                "cluster_fields": [
+                    "architecture",
+                    "target_dataset",
+                    "accuracy_metric",
+                    "optimization",
+                ],
             }
 
         # 3. Cluster extraction
@@ -116,9 +131,7 @@ class MockLLMClient(LLMClient):
 
         # 8. Explanation builder
         if "explanation" in sys_lower:
-            return {
-                "explanation": "Claim is supported by benchmark results in CASP14."
-            }
+            return {"explanation": "Claim is supported by benchmark results in CASP14."}
 
         return {}
 

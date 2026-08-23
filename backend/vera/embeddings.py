@@ -1,11 +1,13 @@
 """
 Vector embedding client and mathematical similarity utilities for VERA.
 """
+
 from __future__ import annotations
 
 import logging
 import math
 from typing import List, Optional
+
 import litellm
 import numpy as np
 
@@ -58,12 +60,16 @@ class EmbeddingClient:
         try:
             response = litellm.embedding(model=self.model_name, input=input_text)
             if response and hasattr(response, "data") and response.data:
-                embedding = response.data[0].get("embedding") or response.data[0].embedding
+                embedding = (
+                    response.data[0].get("embedding") or response.data[0].embedding
+                )
                 if embedding:
                     return list(embedding)
             return []
         except Exception as e:
-            logger.warning(f"Error generating embedding with model {self.model_name}: {e}")
+            logger.warning(
+                f"Error generating embedding with model {self.model_name}: {e}"
+            )
             return []
 
     def get_embeddings(self, texts: List[str]) -> List[List[float]]:
@@ -88,5 +94,7 @@ class EmbeddingClient:
                 return embeddings
             return [[] for _ in texts]
         except Exception as e:
-            logger.warning(f"Error generating batch embeddings with model {self.model_name}: {e}")
+            logger.warning(
+                f"Error generating batch embeddings with model {self.model_name}: {e}"
+            )
             return [[] for _ in texts]

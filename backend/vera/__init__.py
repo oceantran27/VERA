@@ -1,6 +1,7 @@
 """
 VERA: Evidence-Based Scientific Claim Verification System.
 """
+
 from vera.config import settings
 from vera.discovery import DiscoveryService
 from vera.embeddings import EmbeddingClient, cosine_similarity

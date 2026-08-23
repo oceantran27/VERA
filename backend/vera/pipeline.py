@@ -3,6 +3,7 @@ End-to-end pipeline runner for VERA.
 Coordinates Layer 1 (Discovery) -> Layer 2 (Synthesis) -> Layer 3 (Verification)
 and produces structured JSON reports and Markdown summaries.
 """
+
 from __future__ import annotations
 
 import json
@@ -18,6 +19,7 @@ from vera.llm import LLMClient
 from vera.schemas import (
     PaperInputSchema,
     PipelineRunResult,
+    PipelineRunStatus,
     ProcessContext,
 )
 from vera.synthesis import SynthesisService
@@ -69,7 +71,9 @@ class PipelineService:
             research_question=query,
             max_papers=max_papers,
         )
-        logger.info(f"[{run_id}] Stage 1: Discovery finished with {len(discovery_res.papers)} papers.")
+        logger.info(
+            f"[{run_id}] Stage 1: Discovery finished with {len(discovery_res.papers)} papers."
+        )
 
         # Convert discovery papers to PaperInputSchema
         paper_inputs = [
@@ -86,7 +90,9 @@ class PipelineService:
         ]
 
         # 2. Layer 2: Synthesis
-        logger.info(f"[{run_id}] Stage 2: Starting Synthesis across {len(paper_inputs)} papers...")
+        logger.info(
+            f"[{run_id}] Stage 2: Starting Synthesis across {len(paper_inputs)} papers..."
+        )
         synthesis_res = await self.synthesis_service.run(papers=paper_inputs)
         logger.info(
             f"[{run_id}] Stage 2: Synthesis produced {len(synthesis_res.narrative.sentences)} narrative sentences."
@@ -94,9 +100,15 @@ class PipelineService:
 
         # 3. Layer 3: Verification
         logger.info(f"[{run_id}] Stage 3: Starting Verification...")
-        p_id_map = {f"P{idx}": p.paper_doi for idx, p in enumerate(paper_inputs, start=1)}
+        p_id_map = {
+            f"P{idx}": p.paper_doi for idx, p in enumerate(paper_inputs, start=1)
+        }
         doi_map = {
-            p.paper_doi: {"title": p.title, "abstract": p.abstract, "published_date": p.published_date}
+            p.paper_doi: {
+                "title": p.title,
+                "abstract": p.abstract,
+                "published_date": p.published_date,
+            }
             for p in paper_inputs
         }
         process_context = ProcessContext(
@@ -119,7 +131,7 @@ class PipelineService:
         pipeline_result = PipelineRunResult(
             run_id=run_id,
             query=query,
-            status="COMPLETED",
+            status=PipelineRunStatus.COMPLETED,
             discovery=discovery_res,
             synthesis=synthesis_res,
             verification=verification_res,
@@ -169,33 +181,44 @@ class PipelineService:
         for p in result.discovery.papers:
             lines.append(f"### {p.title}")
             lines.append(f"- **DOI:** [{p.doi}](https://doi.org/{p.doi})")
-            lines.append(f"- **Authors:** {', '.join(p.authors) if p.authors else 'N/A'}")
+            lines.append(
+                f"- **Authors:** {', '.join(p.authors) if p.authors else 'N/A'}"
+            )
             lines.append(f"- **Relevance Score:** `{p.relevance_score}`")
             lines.append(f"- **Abstract:** {p.abstract}\n")
 
-        lines.extend([
-            "---",
-            "\n## 2. Synthesized Literature Review\n",
-        ])
+        lines.extend(
+            [
+                "---",
+                "\n## 2. Synthesized Literature Review\n",
+            ]
+        )
 
         for sec in result.synthesis.narrative.sections:
             lines.append(f"### {sec.get('section_title', 'Thematic Section')}")
             sec_sents = [
-                s.text for s in result.synthesis.narrative.sentences
+                s.text
+                for s in result.synthesis.narrative.sentences
                 if s.section_title == sec.get("section_title")
             ]
             lines.append(" ".join(sec_sents) if sec_sents else sec.get("summary", ""))
             lines.append("")
 
-        lines.extend([
-            "---",
-            "\n## 3. Claim Verification & Audit\n",
-            "| Claim | Verdict | Confidence | Evidence Snippet | Explanation |",
-            "|---|---|---|---|---|",
-        ])
+        lines.extend(
+            [
+                "---",
+                "\n## 3. Claim Verification & Audit\n",
+                "| Claim | Verdict | Confidence | Evidence Snippet | Explanation |",
+                "|---|---|---|---|---|",
+            ]
+        )
 
         for claim in result.verification.claims:
-            snippet = (claim.evidence_snippet or "").replace("\n", " ")[:80] + "..." if claim.evidence_snippet else "N/A"
+            snippet = (
+                (claim.evidence_snippet or "").replace("\n", " ")[:80] + "..."
+                if claim.evidence_snippet
+                else "N/A"
+            )
             explanation = (claim.explanation or "").replace("\n", " ")
             lines.append(
                 f"| {claim.claim_text} | **{claim.label}** | {claim.confidence:.2f} | {snippet} | {explanation} |"

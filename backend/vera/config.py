@@ -2,7 +2,9 @@
 Configuration module containing Pydantic Settings for VERA.
 Manages API keys, model routing, and output directory settings.
 """
+
 from typing import Optional
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 

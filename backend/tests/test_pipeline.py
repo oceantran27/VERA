@@ -1,7 +1,9 @@
 """
 Integration tests for VERA end-to-end pipeline.
 """
+
 import asyncio
+
 from vera.pipeline import PipelineService
 
 

@@ -1,8 +1,10 @@
 """
 Tests for VERA CLI and File I/O operations.
 """
+
 import asyncio
 import json
+
 from vera.cli import build_parser, handle_synthesize
 
 
