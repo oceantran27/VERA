@@ -2,17 +2,19 @@
 Unified data models and schemas for VERA (Discovery, Synthesis, Verification, and Pipeline).
 All schemas are pure Pydantic V2 models without any ORM / Database couplings.
 """
+
 from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Literal, Optional, Tuple
-from pydantic import BaseModel, Field
+from typing import Any, Dict, List, Optional, Tuple
 
+from pydantic import BaseModel, Field
 
 # ---------------------------------------------------------------------------
 # Enums
 # ---------------------------------------------------------------------------
+
 
 class RetrievalMode(str, Enum):
     SEMANTIC_SCHOLAR = "SEMANTIC_SCHOLAR"
@@ -28,17 +30,28 @@ class QueryRetrievalStatus(str, Enum):
     FAILED = "FAILED"
 
 
-class DiscoveryRunStatus(str, Enum):
+class RunStatus(str, Enum):
     PENDING = "PENDING"
     COMPLETED = "COMPLETED"
     COMPLETED_WITH_WARNINGS = "COMPLETED_WITH_WARNINGS"
     FAILED = "FAILED"
 
 
-class SynthesisStatus(str, Enum):
-    COMPLETED = "COMPLETED"
-    COMPLETED_WITH_WARNINGS = "COMPLETED_WITH_WARNINGS"
-    FAILED = "FAILED"
+# Backward-compatible run status aliases
+DiscoveryRunStatus = RunStatus
+SynthesisStatus = RunStatus
+VerificationRunStatus = RunStatus
+PipelineRunStatus = RunStatus
+
+
+class ExtractionConfidence(str, Enum):
+    HIGH = "HIGH"
+    LOW = "LOW"
+
+
+class ClusterSchemaType(str, Enum):
+    CLUSTER_CONDITIONED = "cluster_conditioned"
+    GENERIC = "generic"
 
 
 class EntailmentLabel(str, Enum):
@@ -48,9 +61,20 @@ class EntailmentLabel(str, Enum):
     CONFLICTING = "CONFLICTING"
 
 
+class BibliographicCheckLabel(str, Enum):
+    VALID_CITATION = "VALID_CITATION"
+    INVALID_CITATION = "INVALID_CITATION"
+
+
+class JudgePath(str, Enum):
+    NLI_GATE = "nli_gate"
+    LLM_JUDGE = "llm_judge"
+
+
 # ---------------------------------------------------------------------------
 # Layer 1: Discovery Schemas
 # ---------------------------------------------------------------------------
+
 
 class DiscoveryQueryResponse(BaseModel):
     query_id: str
@@ -104,6 +128,7 @@ class DiscoveryRunResponse(BaseModel):
 # Layer 2: Synthesis Schemas
 # ---------------------------------------------------------------------------
 
+
 class PaperInputSchema(BaseModel):
     paper_doi: str
     title: str
@@ -118,7 +143,7 @@ class DynamicField(BaseModel):
     field_name: str
     field_value: Optional[str] = None
     sentence_id: Optional[str] = None
-    confidence: Optional[str] = "HIGH"
+    confidence: Optional[ExtractionConfidence] = ExtractionConfidence.HIGH
 
 
 class PaperExtraction(BaseModel):
@@ -130,7 +155,7 @@ class PaperExtraction(BaseModel):
     dataset: Optional[str] = None
     method: Optional[str] = None
     dynamic_fields: List[DynamicField] = Field(default_factory=list)
-    extraction_confidence: Literal["HIGH", "LOW"] = "HIGH"
+    extraction_confidence: ExtractionConfidence = ExtractionConfidence.HIGH
     sentence_provenance: Dict[str, str] = Field(default_factory=dict)
 
 
@@ -144,7 +169,7 @@ class ExtractionCluster(BaseModel):
     cluster_id: str
     cluster_label: str
     cluster_fields: List[str] = Field(default_factory=list)
-    schema_used: Literal["cluster_conditioned", "generic"] = "cluster_conditioned"
+    schema_used: ClusterSchemaType = ClusterSchemaType.CLUSTER_CONDITIONED
     members: List[ClusterMember] = Field(default_factory=list)
     is_boundary_case: bool = False
 
@@ -191,7 +216,7 @@ class NarrativeSynthesis(BaseModel):
 
 
 class SynthesisResponse(BaseModel):
-    status: Literal["COMPLETED", "COMPLETED_WITH_WARNINGS", "FAILED"] = "COMPLETED"
+    status: SynthesisStatus = SynthesisStatus.COMPLETED
     extractions: List[PaperExtraction] = Field(default_factory=list)
     clusters: List[ExtractionCluster] = Field(default_factory=list)
     comparison_table: ComparisonTable = Field(default_factory=ComparisonTable)
@@ -204,6 +229,7 @@ class SynthesisResponse(BaseModel):
 # Layer 3: Verification Schemas
 # ---------------------------------------------------------------------------
 
+
 class ProcessContext(BaseModel):
     process_id: str
     p_id_to_doi_map: Dict[str, str] = Field(default_factory=dict)
@@ -215,7 +241,7 @@ class BibliographicCheckResult(BaseModel):
     claim_span_id: str
     p_id: str
     doi: str
-    label: Literal["VALID_CITATION", "INVALID_CITATION"]
+    label: BibliographicCheckLabel
     reason: Optional[str] = None
     retraction_flag: bool = False
 
@@ -244,10 +270,10 @@ class StructuredEvidenceRef(BaseModel):
 
 class EntailmentResult(BaseModel):
     claim_id: str
-    label: Literal["SUPPORTED", "PARTIALLY_SUPPORTED", "UNSUPPORTED", "CONFLICTING"]
+    label: EntailmentLabel
     confidence: float = 1.0
     primary_sentence_id: Optional[str] = None
-    judge_path: Literal["nli_gate", "llm_judge"] = "llm_judge"
+    judge_path: JudgePath = JudgePath.LLM_JUDGE
 
 
 class ConflictFlag(BaseModel):
@@ -259,7 +285,7 @@ class ConflictFlag(BaseModel):
 class VerificationClaimView(BaseModel):
     claim_id: str
     claim_text: str
-    label: str
+    label: EntailmentLabel
     confidence: float = 1.0
     evidence_snippet: Optional[str] = None
     explanation: Optional[str] = None
@@ -269,7 +295,7 @@ class VerificationClaimView(BaseModel):
 
 class VerificationRunResponse(BaseModel):
     process_id: str
-    status: Literal["COMPLETED", "COMPLETED_WITH_WARNINGS", "FAILED"] = "COMPLETED"
+    status: VerificationRunStatus = VerificationRunStatus.COMPLETED
     claims: List[VerificationClaimView] = Field(default_factory=list)
     integrity_warnings: List[BibliographicCheckResult] = Field(default_factory=list)
 
@@ -277,6 +303,7 @@ class VerificationRunResponse(BaseModel):
 # ---------------------------------------------------------------------------
 # End-to-End Pipeline Schemas
 # ---------------------------------------------------------------------------
+
 
 class PipelineRunRequest(BaseModel):
     query: str
@@ -287,7 +314,7 @@ class PipelineRunRequest(BaseModel):
 class PipelineRunResult(BaseModel):
     run_id: str
     query: str
-    status: str = "COMPLETED"
+    status: PipelineRunStatus = PipelineRunStatus.COMPLETED
     discovery: DiscoveryRunResponse
     synthesis: SynthesisResponse
     verification: VerificationRunResponse
