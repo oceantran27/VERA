@@ -81,7 +81,6 @@ async def test_pipeline_service_e2e(sample_papers, mock_embeddings, tmp_path):
     out_file = tmp_path / "report.json"
     result = await pipeline.run(
         query="Impact of deep learning on genomics",
-        max_papers=2,
         output_path=str(out_file),
         status=status_recorder,
     )

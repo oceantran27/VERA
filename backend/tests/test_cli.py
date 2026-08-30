@@ -35,13 +35,13 @@ def test_cli_parser():
     assert args.output == "out.json"
 
     # search command
-    args = parser.parse_args(["search", "-q", "Test Query", "-n", "5"])
+    args = parser.parse_args(["search", "-q", "Test Query", "--output", "papers.json"])
     assert args.command == "search"
     assert args.query == "Test Query"
-    assert args.max_papers == 5
+    assert args.output == "papers.json"
 
     # discover alias command
-    args = parser.parse_args(["discover", "-q", "Test Query", "-n", "5"])
+    args = parser.parse_args(["discover", "-q", "Test Query"])
     assert args.command == "discover"
 
     # extract command

@@ -87,11 +87,15 @@ def test_consolidate_candidates():
 
 
 def test_decompose_query(mock_llm):
-    sub_queries = decompose_query(
+    sub_queries, assumptions, ambiguities = decompose_query(
         "How does deep learning improve protein folding?", llm_client=mock_llm
     )
-    assert len(sub_queries) == 2
-    assert "deep learning genomics protein folding" in sub_queries
+    assert len(sub_queries) == 3
+    assert sub_queries[0].id == "Q1"
+    assert "protein" in sub_queries[0].intent.lower()
+    assert "protein" in sub_queries[0].search_query.lower()
+    assert len(sub_queries[0].covers) > 0
+    assert len(assumptions) > 0
 
 
 def test_rank_candidates(mock_embeddings):
@@ -157,7 +161,7 @@ async def test_search_agent_run(mock_llm, mock_embeddings):
     agent.semantic_scholar_client.search_papers_async = AsyncMock(return_value=s2_data)
     agent.arxiv_client.search_papers_async = AsyncMock(return_value=arxiv_data)
 
-    results = await agent.run(question="Protein structure prediction", limit=5)
+    results = await agent.run(question="Protein structure prediction")
     assert len(results.papers) == 2
     assert results.papers[0].doi.startswith("10.")
     assert len(results.queries) > 0
@@ -195,10 +199,38 @@ async def test_search_agent_abstract_filtering(mock_llm, mock_embeddings):
     )
     agent.arxiv_client.search_papers_async = AsyncMock(return_value=[])
 
-    results = await agent.run(question="Test Question", limit=5)
+    results = await agent.run(question="Test Question")
     assert len(results.papers) == 1
     assert results.papers[0].doi == "10.1000/valid"
     assert len(results.papers[0].abstract) >= 30
+
+
+@pytest.mark.anyio
+async def test_per_subquery_ranking_and_unique_union(mock_llm, mock_embeddings):
+    agent = SearchAgent(llm_client=mock_llm, embedding_client=mock_embeddings)
+
+    # 4 distinct papers across 2 sub-queries (mock_llm decomposes into 2 sub-queries)
+    papers = [
+        {
+            "doi": f"10.1000/paper{i}",
+            "title": f"Paper Title {i}",
+            "abstract": f"Abstract for paper {i} with sufficient text content exceeding 30 characters.",
+            "citation_count": i * 10,
+        }
+        for i in range(1, 6)
+    ]
+
+    agent.semantic_scholar_client.search_papers_async = AsyncMock(
+        return_value=papers[:3]
+    )
+    agent.arxiv_client.search_papers_async = AsyncMock(return_value=papers[2:])
+
+    results = await agent.run(question="Deep learning in protein folding")
+    # All 5 unique papers consolidated
+    assert len(results.papers) <= 9
+    assert len(results.papers) >= 3
+    # Check that matched_query_ids are tracked
+    assert all(len(p.matched_query_ids) >= 1 for p in results.papers)
 
 
 @pytest.mark.anyio

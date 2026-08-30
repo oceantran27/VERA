@@ -45,15 +45,33 @@ class MockLLMClient(LLMClient):
         # Query decomposition
         if (
             "decompose" in sys_lower
-            or "academic sub-queries" in sys_lower
+            or "academic" in sys_lower
+            or "subqueries" in sys_lower
             or "research question:" in prompt_lower
         ):
             return {
-                "sub_queries": [
-                    "deep learning genomics protein folding",
-                    "alphafold structure prediction accuracy",
+                "subqueries": [
+                    {
+                        "id": "Q1",
+                        "intent": "Deep learning architectures for protein structure prediction",
+                        "search_query": "deep learning protein structure prediction alphafold",
+                        "covers": ["Core Architecture", "Deep Learning"],
+                    },
+                    {
+                        "id": "Q2",
+                        "intent": "Accuracy evaluation and verification benchmarks in CASP",
+                        "search_query": "protein structure prediction CASP benchmark accuracy",
+                        "covers": ["Verification", "Benchmarks"],
+                    },
+                    {
+                        "id": "Q3",
+                        "intent": "Comparative performance across generative and evolutionary models",
+                        "search_query": "generative protein sequence structure models comparison",
+                        "covers": ["Comparative Studies", "Limitations"],
+                    },
                 ],
-                "rationale": "High precision decomposition",
+                "assumptions": ["Assumed focus on 3D coordinate prediction"],
+                "ambiguities": ["Resolved ambiguous terms to CASP standards"],
             }
 
         return {}
