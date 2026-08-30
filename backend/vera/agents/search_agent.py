@@ -16,7 +16,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from vera.embeddings import EmbeddingClient, cosine_similarity
 from vera.llm import LLMClient
 from vera.prompts import QUERY_DECOMPOSITION_SYSTEM
-from vera.schemas import Paper, SearchResults, StatusEvent
+from vera.schemas import Paper, SearchResults, StatusEvent, SubQueryItem
 from vera.search import ArxivClient, SemanticScholarClient
 
 logger = logging.getLogger(__name__)
@@ -27,8 +27,9 @@ DOI_PREFIX = "10."
 ARXIV_DOI_PREFIX = "10.48550/arxiv."
 CANDIDATE_LIMIT_PER_SOURCE = 5
 MIN_ABSTRACT_LENGTH = 30
-ARXIV_PACING_DELAY_SECONDS = 2.0
-SEMANTIC_SCHOLAR_PACING_DELAY_SECONDS = 0.5
+PAPERS_PER_SUBQUERY = 3
+ARXIV_PACING_DELAY_SECONDS = 3
+SEMANTIC_SCHOLAR_PACING_DELAY_SECONDS = 1
 
 
 def normalize_doi(
@@ -127,65 +128,125 @@ def consolidate_candidates(candidates: List[Dict[str, Any]]) -> List[Dict[str, A
 
 def decompose_query(
     research_question: str, llm_client: Optional[LLMClient] = None
-) -> List[str]:
+) -> Tuple[List[SubQueryItem], List[str], List[str]]:
     """
-    Decompose a research question into up to 3 sub-queries using LLM.
+    Decompose a research question into exactly 3 orthogonal academic sub-dimensions
+    using an expert academic Chain-of-Thought (CoT) system prompt.
+    Returns (sub_queries, assumptions, ambiguities).
     """
     normalized_q = research_question.strip()
     if not normalized_q:
-        return []
+        return [], [], []
 
     client = llm_client or LLMClient()
     try:
         result = client.generate_json(
-            prompt=f"Research Question: {normalized_q}",
+            prompt=f'Research Question: "{normalized_q}"',
             system_prompt=QUERY_DECOMPOSITION_SYSTEM,
             temperature=0.0,
         )
-        sub_queries = result.get("sub_queries") or []
-        if isinstance(sub_queries, list) and sub_queries:
-            cleaned = [
-                q.strip() for q in sub_queries if isinstance(q, str) and q.strip()
-            ]
-            if cleaned:
-                return cleaned[:3]
+        raw_subqueries = result.get("subqueries") or result.get("sub_queries") or []
+        assumptions = result.get("assumptions") or []
+        ambiguities = result.get("ambiguities") or []
+
+        parsed_items: List[SubQueryItem] = []
+        if isinstance(raw_subqueries, list):
+            for idx, item in enumerate(raw_subqueries, start=1):
+                if isinstance(item, dict):
+                    q_id = item.get("id") or f"Q{idx}"
+                    intent = item.get("intent") or item.get("query") or normalized_q
+                    search_query = (
+                        item.get("search_query") or item.get("query") or intent
+                    )
+                    covers = item.get("covers") or []
+                    parsed_items.append(
+                        SubQueryItem(
+                            id=q_id,
+                            intent=intent.strip(),
+                            search_query=search_query.strip(),
+                            covers=(
+                                covers if isinstance(covers, list) else [str(covers)]
+                            ),
+                        )
+                    )
+                elif isinstance(item, str) and item.strip():
+                    parsed_items.append(
+                        SubQueryItem(
+                            id=f"Q{idx}",
+                            intent=item.strip(),
+                            search_query=item.strip(),
+                            covers=[],
+                        )
+                    )
+
+        if parsed_items:
+            return parsed_items[:3], assumptions, ambiguities
+
     except Exception as e:
         logger.warning(
-            f"Query decomposition failed, falling back to original query: {e}"
+            f"Query decomposition failed, falling back to default 3 orthogonal facets: {e}"
         )
 
-    return [normalized_q][:3]
+    # Fallback to 3 structured orthogonal facets
+    fallback_items = [
+        SubQueryItem(
+            id="Q1",
+            intent=f"System architecture and frameworks for {normalized_q}",
+            search_query=normalized_q,
+            covers=["Core Architecture"],
+        ),
+        SubQueryItem(
+            id="Q2",
+            intent=f"Verification, fact-checking, and evaluation methods for {normalized_q}",
+            search_query=f"{normalized_q} verification methodology",
+            covers=["Verification Methods"],
+        ),
+        SubQueryItem(
+            id="Q3",
+            intent=f"Comparative benchmarks, datasets, and limitations for {normalized_q}",
+            search_query=f"{normalized_q} benchmark evaluation datasets",
+            covers=["Benchmarks"],
+        ),
+    ]
+    return fallback_items, [], []
 
 
 def rank_candidates(
-    research_question: str,
-    candidates: List[Dict[str, Any]],
+    query_text: str = "",
+    candidates: Optional[List[Dict[str, Any]]] = None,
     embedding_client: Optional[EmbeddingClient] = None,
-    max_papers: int = 10,
+    max_papers: int = PAPERS_PER_SUBQUERY,
+    research_question: Optional[str] = None,
 ) -> List[Paper]:
     """
-    Rank candidate papers via a hybrid 3-factor score:
-    Score = 0.6 * SemanticSimilarity + 0.2 * CitationScore + 0.2 * RecencyScore.
+    Rank candidate papers for a specific sub-query via a hybrid 3-factor score:
+    Score = 0.6 * SemanticSimilarity(query_text, doc) + 0.2 * CitationScore + 0.2 * RecencyScore.
     """
-    if not candidates:
+    candidates_list = candidates or []
+    if not candidates_list:
         return []
 
+    effective_query = query_text or research_question or ""
     client = embedding_client or EmbeddingClient()
     current_year = datetime.now(timezone.utc).year
 
-    # 1. Semantic embeddings
-    query_vec = client.get_embedding(research_question, is_query=True)
-    doc_texts = [f"{c.get('title', '')}. {c.get('abstract', '')}" for c in candidates]
+    # 1. Semantic embeddings for this specific sub-query
+    query_vec = client.get_embedding(effective_query, is_query=True)
+    doc_texts = [
+        f"{c.get('title', '')}. {c.get('abstract', '')}" for c in candidates_list
+    ]
     doc_vecs = client.get_embeddings(doc_texts)
 
     # 2. Maximum citations for log-normalization
-    max_citations = max([int(c.get("citation_count") or 0) for c in candidates] or [1])
+    max_citations = max(
+        [int(c.get("citation_count") or 0) for c in candidates_list] or [1]
+    )
     max_citations = max(max_citations, 1)
 
     ranked_items: List[Tuple[float, Paper]] = []
 
-    for idx, candidate in enumerate(candidates):
-        # Semantic Score (Cosine similarity)
+    for idx, candidate in enumerate(candidates_list):
+        # Semantic Score (Cosine similarity with this sub-query)
         doc_vec = doc_vecs[idx] if idx < len(doc_vecs) else []
         s_semantic = (
             max(0.0, cosine_similarity(query_vec, doc_vec))
@@ -234,11 +295,54 @@ def rank_candidates(
     return [p for _, p in ranked_items[:max_papers]]
 
 
+def union_per_query_papers(papers_by_query: List[List[Paper]]) -> List[Paper]:
+    """
+    Consolidate per-subquery Top-K papers into a single unique union list.
+    Preserves highest relevance score and unifies matched query IDs.
+    """
+    by_doi: Dict[str, Paper] = {}
+
+    for paper_list in papers_by_query:
+        for paper in paper_list:
+            doi = paper.doi
+            if doi not in by_doi:
+                by_doi[doi] = paper.model_copy(deep=True)
+            else:
+                existing = by_doi[doi]
+                # Merge matched queries
+                combined_queries = sorted(
+                    list(
+                        set(existing.matched_query_ids).union(
+                            set(paper.matched_query_ids)
+                        )
+                    )
+                )
+                existing.matched_query_ids = combined_queries
+
+                # Keep higher relevance score
+                if paper.relevance_score > existing.relevance_score:
+                    existing.relevance_score = paper.relevance_score
+                    existing.score_input_basis = paper.score_input_basis
+
+                # Keep longer abstract
+                if len(paper.abstract) > len(existing.abstract):
+                    existing.abstract = paper.abstract
+
+                # Keep higher citation count
+                if paper.citation_count > existing.citation_count:
+                    existing.citation_count = paper.citation_count
+
+    # Sort final unique list descending by relevance_score
+    unique_papers = list(by_doi.values())
+    unique_papers.sort(key=lambda p: p.relevance_score, reverse=True)
+    return unique_papers
+
+
 class SearchAgent:
     """
     SearchAgent coordinates academic search APIs (Semantic Scholar, arXiv) in parallel,
     paces requests with rate-limiting queues, filters out papers without abstracts,
-    deduplicates candidate papers, normalizes DOIs, and performs hybrid 3-factor ranking.
+    ranks candidates per sub-query (Top-3 each), and returns the Unique Union of papers.
     """
 
     def __init__(
@@ -258,18 +362,43 @@ class SearchAgent:
     async def run(
         self,
         question: str,
-        limit: int = 10,
+        papers_per_subquery: int = PAPERS_PER_SUBQUERY,
         status: Optional[StatusCallback] = None,
     ) -> SearchResults:
         """
-        Execute full search & ranking workflow.
+        Execute full search & per-subquery ranking workflow with unique union consolidation.
         """
         normalized_q = " ".join((question or "").split()).strip()
         if not normalized_q:
             return SearchResults(warnings=["Search question is empty."])
 
         # 1. Query decomposition
-        sub_queries = decompose_query(normalized_q, llm_client=self.llm_client)
+        sub_queries, assumptions, ambiguities = decompose_query(
+            normalized_q, llm_client=self.llm_client
+        )
+        print(
+            f"\n[VERA SearchAgent] Decomposed into {len(sub_queries)} orthogonal sub-queries:"
+        )
+        for sq in sub_queries:
+            print(f"  [{sq.id}] Intent: {sq.intent}")
+            print(f"       Search Query: '{sq.search_query}'")
+
+        if status:
+            await status(
+                StatusEvent(
+                    event="agent_progress",
+                    agent="SearchAgent",
+                    message=f"Decomposed query into {len(sub_queries)} orthogonal sub-queries.",
+                    data={
+                        "sub_queries": [
+                            sq.model_dump(mode="json") for sq in sub_queries
+                        ],
+                        "assumptions": assumptions,
+                        "ambiguities": ambiguities,
+                    },
+                )
+            )
+
         warnings: List[str] = []
         raw_candidates: List[Dict[str, Any]] = []
 
@@ -281,13 +410,13 @@ class SearchAgent:
                     await asyncio.sleep(SEMANTIC_SCHOLAR_PACING_DELAY_SECONDS)
                 try:
                     resp = await self.semantic_scholar_client.search_papers_async(
-                        sq, limit=CANDIDATE_LIMIT_PER_SOURCE
+                        sq.search_query, limit=CANDIDATE_LIMIT_PER_SOURCE
                     )
                     for item in resp:
-                        item["matched_query_ids"] = [f"Q{idx}"]
+                        item["matched_query_ids"] = [sq.id]
                         s2_batch.append(item)
                 except Exception as e:
-                    msg = f"Semantic Scholar search failed for query '{sq}': {e}"
+                    msg = f"Semantic Scholar search failed for query '{sq.search_query}': {e}"
                     logger.warning(msg)
                     warnings.append(msg)
             return s2_batch
@@ -299,13 +428,13 @@ class SearchAgent:
                     await asyncio.sleep(ARXIV_PACING_DELAY_SECONDS)
                 try:
                     resp = await self.arxiv_client.search_papers_async(
-                        sq, limit=CANDIDATE_LIMIT_PER_SOURCE
+                        sq.search_query, limit=CANDIDATE_LIMIT_PER_SOURCE
                     )
                     for item in resp:
-                        item["matched_query_ids"] = [f"Q{idx}"]
+                        item["matched_query_ids"] = [sq.id]
                         arxiv_batch.append(item)
                 except Exception as e:
-                    msg = f"arXiv search failed for query '{sq}': {e}"
+                    msg = f"arXiv search failed for query '{sq.search_query}': {e}"
                     logger.warning(msg)
                     warnings.append(msg)
             return arxiv_batch
@@ -344,28 +473,56 @@ class SearchAgent:
             ):
                 normalized_candidates.append(cleaned)
 
-        # 4. In-memory Deduplication & Consolidation
-        consolidated = consolidate_candidates(normalized_candidates)
-
-        if not consolidated:
+        if not normalized_candidates:
             warning_msg = (
                 "; ".join(warnings)
                 if warnings
                 else "No papers with valid abstracts found."
             )
             logger.warning(f"SearchAgent found 0 papers: {warning_msg}")
-            return SearchResults(papers=[], warnings=warnings, queries=sub_queries)
+            return SearchResults(
+                papers=[],
+                warnings=warnings,
+                queries=[sq.search_query for sq in sub_queries],
+                sub_queries=sub_queries,
+                assumptions=assumptions,
+                ambiguities=ambiguities,
+            )
 
-        # 5. Hybrid 3-Factor Relevance Ranking (Top-K according to limit)
-        ranked_papers = rank_candidates(
-            research_question=normalized_q,
-            candidates=consolidated,
-            embedding_client=self.embedding_client,
-            max_papers=limit,
-        )
+        # 4. Per-Subquery Ranking & Top-3 Selection
+        top_papers_by_query: List[List[Paper]] = []
+        for sq in sub_queries:
+            q_id = sq.id
+            # Extract candidates retrieved for this specific sub-query
+            candidates_for_q = [
+                c
+                for c in normalized_candidates
+                if q_id in c.get("matched_query_ids", [])
+            ]
+            if not candidates_for_q:
+                # If no candidates matched specifically, use all normalized candidates
+                candidates_for_q = normalized_candidates
+
+            # Consolidate candidates within this subquery pool
+            consolidated_q = consolidate_candidates(candidates_for_q)
+
+            # Rank candidates against the sub-query's rich intent
+            ranked_q = rank_candidates(
+                query_text=sq.intent,
+                candidates=consolidated_q,
+                embedding_client=self.embedding_client,
+                max_papers=papers_per_subquery,
+            )
+            top_papers_by_query.append(ranked_q)
+
+        # 5. Unique Union Consolidation across all Sub-queries (N <= 3 * 3)
+        final_papers = union_per_query_papers(top_papers_by_query)
 
         return SearchResults(
-            papers=ranked_papers,
+            papers=final_papers,
             warnings=warnings,
-            queries=sub_queries,
+            queries=[sq.search_query for sq in sub_queries],
+            sub_queries=sub_queries,
+            assumptions=assumptions,
+            ambiguities=ambiguities,
         )

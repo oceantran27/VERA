@@ -67,7 +67,6 @@ class PipelineService:
     async def run(
         self,
         query: str,
-        max_papers: int = 5,
         output_path: Optional[str] = None,
         status: Optional[StatusCallback] = None,
     ) -> ResearchReport:
@@ -99,7 +98,6 @@ class PipelineService:
             )
             search_results: SearchResults = await self.search_agent.run(
                 question=normalized_q,
-                limit=max_papers,
                 status=cb,
             )
             papers = search_results.papers

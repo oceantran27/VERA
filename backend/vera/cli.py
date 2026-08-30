@@ -62,13 +62,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to text or JSON file containing research question",
     )
     run_parser.add_argument(
-        "--max-papers",
-        "-n",
-        type=int,
-        default=5,
-        help="Max papers to retrieve and rank (default: 5)",
-    )
-    run_parser.add_argument(
         "--output",
         "-o",
         type=str,
@@ -83,13 +76,6 @@ def build_parser() -> argparse.ArgumentParser:
         )
         s_parser.add_argument(
             "--query", "-q", type=str, required=True, help="Research question string"
-        )
-        s_parser.add_argument(
-            "--max-papers",
-            "-n",
-            type=int,
-            default=5,
-            help="Max papers to retrieve (default: 5)",
         )
         s_parser.add_argument(
             "--output",
@@ -291,7 +277,6 @@ async def handle_run(args: argparse.Namespace) -> int:
     pipeline = PipelineService()
     report = await pipeline.run(
         query=query,
-        max_papers=args.max_papers,
         output_path=args.output,
     )
     print(f"[VERA] Pipeline completed successfully. Report saved to {args.output}")
@@ -301,7 +286,7 @@ async def handle_run(args: argparse.Namespace) -> int:
 async def handle_search(args: argparse.Namespace) -> int:
     print(f"\n[VERA SearchAgent] Discovering literature for: '{args.query}'...")
     agent = SearchAgent()
-    results = await agent.run(question=args.query, limit=args.max_papers)
+    results = await agent.run(question=args.query)
 
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)

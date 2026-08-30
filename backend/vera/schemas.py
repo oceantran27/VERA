@@ -89,10 +89,20 @@ DiscoveryPaperResponse = Paper
 PaperInputSchema = Paper
 
 
+class SubQueryItem(BaseModel):
+    id: str  # e.g., "Q1", "Q2", "Q3"
+    intent: str  # Natural language semantic goal
+    search_query: str  # Optimized academic keyword search string for search engines
+    covers: List[str] = Field(default_factory=list)  # Covered dimensions/aspects
+
+
 class SearchResults(BaseModel):
     papers: List[Paper] = Field(default_factory=list)
     warnings: List[str] = Field(default_factory=list)
     queries: List[str] = Field(default_factory=list)
+    sub_queries: List[SubQueryItem] = Field(default_factory=list)
+    assumptions: List[str] = Field(default_factory=list)
+    ambiguities: List[str] = Field(default_factory=list)
 
 
 class SearchOptions(BaseModel):

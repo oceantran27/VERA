@@ -99,15 +99,15 @@ VERA runs directly from the command line with standard file inputs and outputs:
 
 ### 1. End-to-End Multi-Agent Pipeline Run
 ```bash
-poetry run python main.py run --query "How does deep learning improve protein folding?" --max-papers 5 --output outputs/report.json
+poetry run python main.py run --query "How does deep learning improve protein folding?" --output outputs/report.json
 ```
 *(Generates both `outputs/report.json` and a formatted academic `outputs/report.md` with an Evidence-Grounded Audit Table)*
 
 ### 2. Standalone Agent Commands
 
-- **SearchAgent (Search & Rank):**
+- **SearchAgent (Per-Subquery Top 3 & Unique Union):**
   ```bash
-  poetry run python main.py search --query "AlphaFold CASP14 accuracy" --max-papers 5 --output outputs/papers.json
+  poetry run python main.py search --query "AlphaFold CASP14 accuracy" --output outputs/papers.json
   ```
 
 - **ExtractionAgent (Extract Structured Abstract Facts):**
