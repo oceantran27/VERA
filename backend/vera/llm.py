@@ -52,6 +52,21 @@ def _normalized_provider(provider: str) -> str:
     return "anthropic" if provider == "claude" else provider
 
 
+def _sync_env_keys(settings_obj: Optional[Settings] = None) -> None:
+    """Synchronize settings API keys to os.environ so LiteLLM and third-party tools can access them."""
+    cfg = settings_obj or settings
+    for provider, env_var in PROVIDER_ENV_MAP.items():
+        key = _clean_key(getattr(cfg, env_var, None))
+        if key and not os.getenv(env_var):
+            os.environ[env_var] = key
+    if cfg.SEMANTIC_SCHOLAR_API_KEY and not os.getenv("SEMANTIC_SCHOLAR_API_KEY"):
+        os.environ["SEMANTIC_SCHOLAR_API_KEY"] = cfg.SEMANTIC_SCHOLAR_API_KEY
+
+
+# Initial sync on module import
+_sync_env_keys()
+
+
 def resolve_model_string(settings_obj: Settings) -> str:
     model = settings_obj.LLM_MODEL.strip()
     provider = _normalized_provider(settings_obj.LLM_PROVIDER)
@@ -183,6 +198,7 @@ class LLMClient:
         self.default_model = default_model or settings.CHEAP_LLM_MODEL
         self.cheap_model = cheap_model or settings.CHEAP_LLM_MODEL
         self.expensive_model = expensive_model or settings.EXPENSIVE_LLM_MODEL
+        _sync_env_keys()
 
     def generate(
         self,
@@ -198,13 +214,37 @@ class LLMClient:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
 
+        # Resolve explicit API key for target model
+        api_key = _clean_key(settings.LLM_API_KEY)
+        if not api_key:
+            if "openai" in target_model or settings.LLM_PROVIDER == "openai":
+                api_key = _clean_key(settings.OPENAI_API_KEY)
+            elif "gemini" in target_model or settings.LLM_PROVIDER == "gemini":
+                api_key = _clean_key(settings.GEMINI_API_KEY)
+            elif (
+                "claude" in target_model
+                or "anthropic" in target_model
+                or settings.LLM_PROVIDER == "anthropic"
+            ):
+                api_key = _clean_key(settings.ANTHROPIC_API_KEY)
+
+        kwargs: Dict[str, Any] = {
+            "model": target_model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if api_key:
+            kwargs["api_key"] = api_key
+
+        base_url = settings.LLM_BASE_URL or PROVIDER_BASE_URLS.get(
+            _normalized_provider(settings.LLM_PROVIDER)
+        )
+        if base_url:
+            kwargs["api_base"] = base_url
+
         try:
-            response = litellm.completion(
-                model=target_model,
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-            )
+            response = litellm.completion(**kwargs)
             return response.choices[0].message.content or ""
         except Exception as e:
             logger.error(f"LLM generation failed for model {target_model}: {e}")

@@ -215,18 +215,36 @@ class ArxivClient:
                     timeout=self.timeout, follow_redirects=True, headers=headers
                 ) as client:
                     response = await client.get(self.base_url, params=params)
+                    if response.status_code == 429:
+                        if attempt < max_attempts:
+                            await asyncio.sleep(5.0)
+                            continue
+                        logger.warning("arXiv HTTP 429 (Rate limit exceeded).")
+                        return []
                     response.raise_for_status()
 
                 return self._parse_xml_feed(response.content)
             except (httpx.TimeoutException, httpx.NetworkError) as e:
                 if attempt < max_attempts:
-                    await asyncio.sleep(1.0)
+                    await asyncio.sleep(2.0)
                     continue
                 logger.warning(
                     f"arXiv network/timeout error after {attempt} attempts: {e}"
                 )
                 return []
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code == 429:
+                    if attempt < max_attempts:
+                        await asyncio.sleep(5.0)
+                        continue
+                    logger.warning("arXiv HTTP 429 Rate Limit exceeded.")
+                else:
+                    logger.warning(f"arXiv HTTP error: {e}")
+                return []
             except Exception as e:
+                if attempt < max_attempts:
+                    await asyncio.sleep(1.0)
+                    continue
                 logger.warning(f"Error fetching papers from arXiv: {e}")
                 return []
 

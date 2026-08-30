@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import List, Optional
+from typing import Any, List, Optional
 
 import litellm
 import numpy as np
@@ -58,7 +58,13 @@ class EmbeddingClient:
                 input_text = f"{prefix}{input_text}"
 
         try:
-            response = litellm.embedding(model=self.model_name, input=input_text)
+            kwargs: dict[str, Any] = {"model": self.model_name, "input": input_text}
+            if settings.OPENAI_API_KEY and "text-embedding" in self.model_name:
+                kwargs["api_key"] = settings.OPENAI_API_KEY
+            elif settings.LLM_API_KEY:
+                kwargs["api_key"] = settings.LLM_API_KEY
+
+            response = litellm.embedding(**kwargs)
             if response and hasattr(response, "data") and response.data:
                 embedding = (
                     response.data[0].get("embedding") or response.data[0].embedding
@@ -85,7 +91,13 @@ class EmbeddingClient:
             return [[] for _ in texts]
 
         try:
-            response = litellm.embedding(model=self.model_name, input=cleaned_texts)
+            kwargs: dict[str, Any] = {"model": self.model_name, "input": cleaned_texts}
+            if settings.OPENAI_API_KEY and "text-embedding" in self.model_name:
+                kwargs["api_key"] = settings.OPENAI_API_KEY
+            elif settings.LLM_API_KEY:
+                kwargs["api_key"] = settings.LLM_API_KEY
+
+            response = litellm.embedding(**kwargs)
             embeddings: List[List[float]] = []
             if response and hasattr(response, "data"):
                 for item in response.data:

@@ -34,7 +34,9 @@ class Settings(BaseSettings):
     CHEAP_LLM_MODEL: str = "openai/gpt-4o-mini"
     EXPENSIVE_LLM_MODEL: str = "anthropic/claude-3-5-sonnet"
     VERIFICATION_LLM_MODEL: str = "openai/gpt-4o-mini"
-    EMBEDDING_MODEL: str = "ollama/mxbai-embed-large"
+    EMBEDDING_MODEL: str = Field(
+        default="ollama/mxbai-embed-large", alias="EMBEDDING_MODEL"
+    )
 
     # Execution & Output Settings
     OUTPUT_DIR: str = "outputs"
