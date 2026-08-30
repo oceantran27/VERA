@@ -3,8 +3,10 @@ Configuration module containing Pydantic Settings for VERA.
 Manages API keys, model routing, and output directory settings.
 """
 
-from typing import Optional
+from functools import lru_cache
+from typing import Any, Optional
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,22 +15,25 @@ class Settings(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
 
-    # API Keys
-    SEMANTIC_SCHOLAR_API_KEY: str = ""
-    OPENALEX_API_KEY: str = ""
-    CROSSREF_API_KEY: str = ""
-    OPENAI_API_KEY: str = ""
-    ANTHROPIC_API_KEY: str = ""
-    GEMINI_API_KEY: str = ""
+    # API Keys & Provider Settings
+    SEMANTIC_SCHOLAR_API_KEY: str = Field(default="", alias="SEMANTIC_SCHOLAR_API_KEY")
+    OPENALEX_API_KEY: str = Field(default="", alias="OPENALEX_API_KEY")
+    CROSSREF_API_KEY: str = Field(default="", alias="CROSSREF_API_KEY")
+    OPENAI_API_KEY: str = Field(default="", alias="OPENAI_API_KEY")
+    ANTHROPIC_API_KEY: str = Field(default="", alias="ANTHROPIC_API_KEY")
+    GEMINI_API_KEY: str = Field(default="", alias="GEMINI_API_KEY")
 
-    # Model Router Configuration
-    # Layer 1 / Simple tasks (Query decomposition, fast extraction)
+    # DSPy / LLM Settings
+    LLM_PROVIDER: str = Field(default="openai", alias="LLM_PROVIDER")
+    LLM_MODEL: str = Field(default="gpt-4o-mini", alias="LLM_MODEL")
+    LLM_API_KEY: Optional[str] = Field(default=None, alias="LLM_API_KEY")
+    LLM_BASE_URL: Optional[str] = Field(default=None, alias="LLM_BASE_URL")
+    LLM_TEMPERATURE: float = Field(default=0.2, alias="LLM_TEMPERATURE")
+
+    # Model Router Configuration (Legacy & Embedding compatibility)
     CHEAP_LLM_MODEL: str = "openai/gpt-4o-mini"
-    # Layer 2 / Layer 3 / Reasoning tasks (Synthesis, Entailment judging)
     EXPENSIVE_LLM_MODEL: str = "anthropic/claude-3-5-sonnet"
-    # Layer 3 Verification LLM model
     VERIFICATION_LLM_MODEL: str = "openai/gpt-4o-mini"
-    # Embedding Model Config
     EMBEDDING_MODEL: str = "ollama/mxbai-embed-large"
 
     # Execution & Output Settings
@@ -36,4 +41,20 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
 
 
-settings = Settings()
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
+
+
+def apply_runtime_overrides(
+    settings_obj: Settings, overrides: dict[str, Any]
+) -> Settings:
+    cleaned = {
+        key: value
+        for key, value in overrides.items()
+        if value is not None and not (isinstance(value, str) and value.strip() == "")
+    }
+    return settings_obj.model_copy(update=cleaned)
+
+
+settings = get_settings()

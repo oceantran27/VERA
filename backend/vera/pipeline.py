@@ -1,7 +1,7 @@
 """
-End-to-end pipeline runner for VERA.
-Coordinates Layer 1 (Discovery) -> Layer 2 (Synthesis) -> Layer 3 (Verification)
-and produces structured JSON reports and Markdown summaries.
+End-to-end multi-agent pipeline runner for VERA.
+Coordinates SearchAgent -> ExtractionAgent -> SynthesisAgent -> WriterAgent -> VerificationAgent
+and produces structured JSON reports and Markdown summaries with an evidence-grounded audit table.
 """
 
 from __future__ import annotations
@@ -10,144 +10,263 @@ import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 from uuid import uuid4
 
-from vera.discovery import DiscoveryService
-from vera.embeddings import EmbeddingClient
-from vera.llm import LLMClient
+from vera.agents.extraction_agent import ExtractionAgent
+from vera.agents.search_agent import SearchAgent
+from vera.agents.synthesis_agent import SynthesisAgent
+from vera.agents.verification_agent import VerificationAgent
+from vera.agents.writer_agent import WriterAgent, build_report_references
+from vera.config import Settings, settings
+from vera.llm import dspy_context
 from vera.schemas import (
-    PaperInputSchema,
-    PipelineRunResult,
-    PipelineRunStatus,
-    ProcessContext,
+    Paper,
+    PaperExtraction,
+    RelatedWorkDraft,
+    ResearchReport,
+    RunStatus,
+    SearchResults,
+    StatusEvent,
+    SynthesisOutput,
+    VerificationReport,
 )
-from vera.synthesis import SynthesisService
-from vera.verification import VerificationService
 
 logger = logging.getLogger(__name__)
+
+StatusCallback = Callable[[StatusEvent], Awaitable[None]]
+
+
+async def default_status_callback(event: StatusEvent) -> None:
+    """Default logger-based status callback."""
+    agent_info = f"[{event.agent}] " if event.agent else ""
+    logger.info(f"[Pipeline Event: {event.event}] {agent_info}{event.message}")
 
 
 class PipelineService:
     """
-    End-to-End Scientific Claim Verification Pipeline Orchestrator.
+    Multi-Agent Literature Review, Synthesis, and Claim Verification Orchestrator.
     """
 
     def __init__(
         self,
-        llm_client: Optional[LLMClient] = None,
-        embedding_client: Optional[EmbeddingClient] = None,
+        settings_obj: Optional[Settings] = None,
+        search_agent: Optional[SearchAgent] = None,
+        extraction_agent: Optional[ExtractionAgent] = None,
+        synthesis_agent: Optional[SynthesisAgent] = None,
+        writer_agent: Optional[WriterAgent] = None,
+        verification_agent: Optional[VerificationAgent] = None,
     ) -> None:
-        self.llm_client = llm_client or LLMClient()
-        self.embedding_client = embedding_client or EmbeddingClient()
-        self.discovery_service = DiscoveryService(
-            llm_client=self.llm_client,
-            embedding_client=self.embedding_client,
-        )
-        self.synthesis_service = SynthesisService(
-            llm_client=self.llm_client,
-            embedding_client=self.embedding_client,
-        )
-        self.verification_service = VerificationService(
-            llm_client=self.llm_client,
-            embedding_client=self.embedding_client,
-        )
+        self.settings = settings_obj or settings
+        self.search_agent = search_agent or SearchAgent()
+        self.extraction_agent = extraction_agent or ExtractionAgent()
+        self.synthesis_agent = synthesis_agent or SynthesisAgent()
+        self.writer_agent = writer_agent or WriterAgent()
+        self.verification_agent = verification_agent or VerificationAgent()
 
     async def run(
         self,
         query: str,
-        max_papers: int = 3,
+        max_papers: int = 5,
         output_path: Optional[str] = None,
-    ) -> PipelineRunResult:
+        status: Optional[StatusCallback] = None,
+    ) -> ResearchReport:
         """
-        Execute full pipeline: Discovery -> Synthesis -> Verification.
+        Execute full multi-agent pipeline: Search -> Extract -> Synthesize -> Write -> Verify.
         """
-        run_id = f"RUN-{uuid4().hex[:8].upper()}"
+        cb = status or default_status_callback
+        report_id = f"REP-{uuid4().hex[:8].upper()}"
         start_time = datetime.now(timezone.utc)
+        normalized_q = " ".join((query or "").split()).strip()
 
-        # 1. Layer 1: Discovery
-        logger.info(f"[{run_id}] Stage 1: Starting Discovery for '{query}'...")
-        discovery_res = await self.discovery_service.run(
-            research_question=query,
-            max_papers=max_papers,
-        )
-        logger.info(
-            f"[{run_id}] Stage 1: Discovery finished with {len(discovery_res.papers)} papers."
-        )
-
-        # Convert discovery papers to PaperInputSchema
-        paper_inputs = [
-            PaperInputSchema(
-                paper_doi=p.doi,
-                title=p.title,
-                abstract=p.abstract,
-                published_date=p.published_date,
-                citation_count=p.citation_count,
-                rank_position=idx,
-                relevance_score=p.relevance_score,
+        with dspy_context(self.settings):
+            await cb(
+                StatusEvent(
+                    event="queued",
+                    message="Research pipeline initialized.",
+                    report_id=report_id,
+                )
             )
-            for idx, p in enumerate(discovery_res.papers, start=1)
-        ]
 
-        # 2. Layer 2: Synthesis
-        logger.info(
-            f"[{run_id}] Stage 2: Starting Synthesis across {len(paper_inputs)} papers..."
-        )
-        synthesis_res = await self.synthesis_service.run(papers=paper_inputs)
-        logger.info(
-            f"[{run_id}] Stage 2: Synthesis produced {len(synthesis_res.narrative.sentences)} narrative sentences."
-        )
+            # 1. SearchAgent
+            await cb(
+                StatusEvent(
+                    event="agent_started",
+                    agent="SearchAgent",
+                    message=f"Searching literature for: '{normalized_q}'...",
+                    report_id=report_id,
+                )
+            )
+            search_results: SearchResults = await self.search_agent.run(
+                question=normalized_q,
+                limit=max_papers,
+                status=cb,
+            )
+            papers = search_results.papers
+            warnings = list(search_results.warnings)
 
-        # 3. Layer 3: Verification
-        logger.info(f"[{run_id}] Stage 3: Starting Verification...")
-        p_id_map = {
-            f"P{idx}": p.paper_doi for idx, p in enumerate(paper_inputs, start=1)
-        }
-        doi_map = {
-            p.paper_doi: {
-                "title": p.title,
-                "abstract": p.abstract,
-                "published_date": p.published_date,
-            }
-            for p in paper_inputs
-        }
-        process_context = ProcessContext(
-            process_id=run_id,
-            p_id_to_doi_map=p_id_map,
-            doi_to_paper_map=doi_map,
-        )
+            await cb(
+                StatusEvent(
+                    event="agent_completed",
+                    agent="SearchAgent",
+                    message=f"Collected {len(papers)} candidate papers.",
+                    report_id=report_id,
+                    data={"paper_count": len(papers), "warnings": warnings},
+                )
+            )
 
-        verification_res = await self.verification_service.run(
-            process_context=process_context,
-            narrative_sentences=synthesis_res.narrative.sentences,
-            section_relink_map=synthesis_res.section_relink_map,
-            comparison_table=synthesis_res.comparison_table,
-        )
-        logger.info(
-            f"[{run_id}] Stage 3: Verification evaluated {len(verification_res.claims)} claims."
-        )
+            # 2. ExtractionAgent
+            await cb(
+                StatusEvent(
+                    event="agent_started",
+                    agent="ExtractionAgent",
+                    message=f"Extracting findings from {len(papers)} abstracts...",
+                    report_id=report_id,
+                )
+            )
+            extractions: List[PaperExtraction] = []
+            for idx, paper in enumerate(papers, start=1):
+                await cb(
+                    StatusEvent(
+                        event="agent_progress",
+                        agent="ExtractionAgent",
+                        message=f"Extracting {idx}/{len(papers)}: {paper.title[:50]}...",
+                        report_id=report_id,
+                        data={"index": idx, "total": len(papers), "paper_id": paper.id},
+                    )
+                )
+                extraction = self.extraction_agent(normalized_q, paper)
+                extractions.append(extraction)
 
-        completed_time = datetime.now(timezone.utc)
-        pipeline_result = PipelineRunResult(
-            run_id=run_id,
-            query=query,
-            status=PipelineRunStatus.COMPLETED,
-            discovery=discovery_res,
-            synthesis=synthesis_res,
-            verification=verification_res,
-            created_at=start_time,
-            completed_at=completed_time,
-        )
+            await cb(
+                StatusEvent(
+                    event="agent_completed",
+                    agent="ExtractionAgent",
+                    message=f"Structured extraction completed for {len(extractions)} papers.",
+                    report_id=report_id,
+                )
+            )
 
-        # Save to output file if specified
-        if output_path:
-            self.save_result(pipeline_result, output_path)
+            # 3. SynthesisAgent
+            await cb(
+                StatusEvent(
+                    event="agent_started",
+                    agent="SynthesisAgent",
+                    message="Performing thematic clustering and cross-paper synthesis...",
+                    report_id=report_id,
+                )
+            )
+            synthesis: SynthesisOutput = self.synthesis_agent(
+                question=normalized_q,
+                extractions=extractions,
+                papers=papers,
+            )
+            await cb(
+                StatusEvent(
+                    event="agent_completed",
+                    agent="SynthesisAgent",
+                    message=f"Cross-paper synthesis generated ({len(synthesis.clusters)} thematic clusters).",
+                    report_id=report_id,
+                )
+            )
 
-        return pipeline_result
+            # 4. WriterAgent
+            await cb(
+                StatusEvent(
+                    event="agent_started",
+                    agent="WriterAgent",
+                    message="Drafting academic Related Work review...",
+                    report_id=report_id,
+                )
+            )
+            draft: RelatedWorkDraft = self.writer_agent(
+                question=normalized_q,
+                synthesis=synthesis,
+                papers=papers,
+            )
+            await cb(
+                StatusEvent(
+                    event="agent_completed",
+                    agent="WriterAgent",
+                    message="Related Work section drafted successfully.",
+                    report_id=report_id,
+                )
+            )
 
-    def save_result(self, result: PipelineRunResult, output_path: str) -> None:
+            # 5. VerificationAgent
+            references = build_report_references(papers)
+            await cb(
+                StatusEvent(
+                    event="agent_started",
+                    agent="VerificationAgent",
+                    message="Verifying drafted claims against literature and structured evidence...",
+                    report_id=report_id,
+                )
+            )
+            verification: VerificationReport = self.verification_agent(
+                question=normalized_q,
+                draft_markdown=draft.markdown,
+                papers=papers,
+                references=references,
+                extractions=extractions,
+            )
+            await cb(
+                StatusEvent(
+                    event="agent_completed",
+                    agent="VerificationAgent",
+                    message=f"Claim verification finished (Faithfulness: {verification.faithfulness_score}%).",
+                    report_id=report_id,
+                    data={
+                        "faithfulness_score": verification.faithfulness_score,
+                        "total_claims": verification.total_claims,
+                        "supported_claims": verification.supported_claims,
+                        "warnings": len(verification.integrity_warnings),
+                    },
+                )
+            )
+
+            # 6. Build Final ResearchReport
+            completed_time = datetime.now(timezone.utc)
+
+            report = ResearchReport(
+                id=report_id,
+                question=normalized_q,
+                papers=papers,
+                extractions=extractions,
+                synthesis=synthesis,
+                related_work_markdown=draft.markdown,
+                references=references,
+                verification=verification,
+                warnings=warnings,
+                status=(
+                    RunStatus.COMPLETED if papers else RunStatus.COMPLETED_WITH_WARNINGS
+                ),
+                created_at=start_time,
+                completed_at=completed_time,
+            )
+
+            # Save to output file if requested
+            if output_path:
+                self.save_result(report, output_path)
+
+            await cb(
+                StatusEvent(
+                    event="done",
+                    message="Research pipeline finished.",
+                    report_id=report_id,
+                    data={
+                        "report_id": report.id,
+                        "paper_count": len(papers),
+                        "faithfulness_score": verification.faithfulness_score,
+                    },
+                )
+            )
+
+            return report
+
+    def save_result(self, report: ResearchReport, output_path: str) -> None:
         """
-        Save result to file as JSON and/or Markdown based on file extension.
+        Save result to file as JSON and Markdown.
         """
         path = Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -155,30 +274,30 @@ class PipelineService:
         # Save JSON
         json_path = path if path.suffix == ".json" else path.with_suffix(".json")
         with open(json_path, "w", encoding="utf-8") as f:
-            json.dump(result.model_dump(mode="json"), f, indent=2, ensure_ascii=False)
+            json.dump(report.model_dump(mode="json"), f, indent=2, ensure_ascii=False)
         logger.info(f"Saved pipeline JSON result to {json_path}")
 
-        # Also generate Markdown report
+        # Save Markdown
         md_path = path.with_suffix(".md")
-        md_content = self.generate_markdown_report(result)
+        md_content = self.generate_markdown_report(report)
         with open(md_path, "w", encoding="utf-8") as f:
             f.write(md_content)
         logger.info(f"Saved pipeline Markdown report to {md_path}")
 
-    def generate_markdown_report(self, result: PipelineRunResult) -> str:
+    def generate_markdown_report(self, report: ResearchReport) -> str:
         """
-        Generate a human-readable Markdown summary report.
+        Generate a human-readable Markdown summary report including verification audit.
         """
         lines = [
-            f"# VERA Research Report: {result.query}",
-            f"\n- **Run ID:** `{result.run_id}`",
-            f"- **Timestamp:** {result.created_at.strftime('%Y-%m-%d %H:%M:%S UTC')}",
-            f"- **Status:** `{result.status}`\n",
+            f"# VERA Research Report: {report.question}",
+            f"\n- **Report ID:** `{report.id}`",
+            f"- **Created At:** {report.created_at.strftime('%Y-%m-%d %H:%M:%S UTC')}",
+            f"- **Status:** `{report.status}`\n",
             "---",
             "\n## 1. Discovered Literature\n",
         ]
 
-        for p in result.discovery.papers:
+        for p in report.papers:
             lines.append(f"### {p.title}")
             lines.append(f"- **DOI:** [{p.doi}](https://doi.org/{p.doi})")
             lines.append(
@@ -190,38 +309,76 @@ class PipelineService:
         lines.extend(
             [
                 "---",
-                "\n## 2. Synthesized Literature Review\n",
+                "\n## 2. Cross-Paper Synthesis\n",
+                "### Consensus",
             ]
         )
+        for c in report.synthesis.consensus:
+            lines.append(f"- {c}")
 
-        for sec in result.synthesis.narrative.sections:
-            lines.append(f"### {sec.get('section_title', 'Thematic Section')}")
-            sec_sents = [
-                s.text
-                for s in result.synthesis.narrative.sentences
-                if s.section_title == sec.get("section_title")
-            ]
-            lines.append(" ".join(sec_sents) if sec_sents else sec.get("summary", ""))
-            lines.append("")
+        lines.append("\n### Contradictions")
+        for c in report.synthesis.contradictions:
+            lines.append(f"- {c}")
+
+        lines.append("\n### Open Research Gaps")
+        for g in report.synthesis.open_gaps:
+            lines.append(f"- {g}")
 
         lines.extend(
             [
-                "---",
-                "\n## 3. Claim Verification & Audit\n",
-                "| Claim | Verdict | Confidence | Evidence Snippet | Explanation |",
-                "|---|---|---|---|---|",
+                "\n---",
+                "\n## 3. Related Work Review\n",
+                report.related_work_markdown,
             ]
         )
 
-        for claim in result.verification.claims:
-            snippet = (
-                (claim.evidence_snippet or "").replace("\n", " ")[:80] + "..."
-                if claim.evidence_snippet
-                else "N/A"
-            )
-            explanation = (claim.explanation or "").replace("\n", " ")
-            lines.append(
-                f"| {claim.claim_text} | **{claim.label}** | {claim.confidence:.2f} | {snippet} | {explanation} |"
+        # 4. Verification & Audit Section
+        if report.verification:
+            v = report.verification
+            lines.extend(
+                [
+                    "\n---",
+                    "\n## 4. Scientific Claim Verification & Audit View\n",
+                    f"- **Faithfulness Score:** `{v.faithfulness_score}%` ({v.supported_claims}/{v.total_claims} claims supported)",
+                ]
             )
 
+            if v.integrity_warnings:
+                lines.append("\n### ⚠️ Bibliographic Integrity Warnings")
+                for w in v.integrity_warnings:
+                    lines.append(f"- {w}")
+
+            if v.conflict_flags:
+                lines.append("\n### ⚠️ Cross-Paper Conflict Flags")
+                for cf in v.conflict_flags:
+                    lines.append(f"- {cf}")
+
+            lines.extend(
+                [
+                    "\n### Claim Entailment Audit Table\n",
+                    "| Claim | Cited Papers | Verdict | Confidence | Evidence Snippet | Explanation |",
+                    "|---|---|---|---|---|---|",
+                ]
+            )
+
+            for claim in v.claims:
+                refs = (
+                    ", ".join(f"[{r}]" for r in claim.cited_references)
+                    if claim.cited_references
+                    else "N/A"
+                )
+                snippet = (
+                    claim.evidence_snippets[0].replace("\n", " ")[:90] + "..."
+                    if claim.evidence_snippets
+                    else "N/A"
+                )
+                exp = claim.explanation.replace("\n", " ")
+                lines.append(
+                    f"| {claim.claim_text} | {refs} | **{claim.label}** | `{claim.confidence:.2f}` | {snippet} | {exp} |"
+                )
+
         return "\n".join(lines)
+
+
+# Backward-compatible alias
+ResearchPipeline = PipelineService

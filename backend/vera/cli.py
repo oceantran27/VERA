@@ -1,10 +1,11 @@
 """
-Command-Line Interface (CLI) for VERA.
-Supports standalone and sequential subcommands for research operations:
-- run: End-to-end claim verification pipeline
-- discover: Layer 1 paper retrieval and ranking
-- synthesize: Layer 2 clustering, extraction, and narrative generation
-- verify: Layer 3 bibliographic check, entailment judging, and audit
+Command-Line Interface (CLI) for VERA Multi-Agent Architecture.
+Supports standalone and sequential agent subcommands:
+- run: End-to-end research review pipeline
+- search (alias discover): SearchAgent literature discovery and ranking
+- extract: ExtractionAgent structured abstract extraction
+- synthesize: SynthesisAgent thematic clustering and cross-paper synthesis
+- write: WriterAgent academic Related Work drafting
 """
 
 from __future__ import annotations
@@ -17,12 +18,21 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from vera.agents.extraction_agent import ExtractionAgent
+from vera.agents.search_agent import SearchAgent
+from vera.agents.synthesis_agent import SynthesisAgent
+from vera.agents.verification_agent import VerificationAgent
+from vera.agents.writer_agent import WriterAgent
 from vera.config import settings
-from vera.discovery import DiscoveryService
 from vera.pipeline import PipelineService
-from vera.schemas import PaperInputSchema, ProcessContext
-from vera.synthesis import SynthesisService
-from vera.verification import VerificationService
+from vera.schemas import (
+    Paper,
+    PaperExtraction,
+    RelatedWorkDraft,
+    ReportReference,
+    SynthesisOutput,
+    VerificationReport,
+)
 
 logging.basicConfig(
     level=getattr(logging, settings.LOG_LEVEL, logging.INFO),
@@ -34,29 +44,29 @@ logger = logging.getLogger("vera.cli")
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vera",
-        description="VERA: Evidence-Based Scientific Claim Verification System CLI",
+        description="VERA: Multi-Agent Scientific Literature Synthesis System CLI",
     )
     subparsers = parser.add_subparsers(dest="command", help="Available subcommands")
 
-    # Command: run (End-to-End Pipeline)
+    # Command: run (End-to-End Multi-Agent Pipeline)
     run_parser = subparsers.add_parser(
-        "run", help="Execute the complete end-to-end VERA pipeline"
+        "run", help="Execute the complete multi-agent VERA pipeline"
     )
     run_parser.add_argument(
-        "--query", "-q", type=str, help="Research question / claim string"
+        "--query", "-q", type=str, help="Research question / topic string"
     )
     run_parser.add_argument(
         "--input-file",
         "-i",
         type=str,
-        help="Path to text or JSON file containing query",
+        help="Path to text or JSON file containing research question",
     )
     run_parser.add_argument(
         "--max-papers",
         "-n",
         type=int,
-        default=3,
-        help="Max papers to retrieve and rank (default: 3)",
+        default=5,
+        help="Max papers to retrieve and rank (default: 5)",
     )
     run_parser.add_argument(
         "--output",
@@ -66,38 +76,78 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output file path (default: outputs/report.json)",
     )
 
-    # Command: discover (Layer 1)
-    disc_parser = subparsers.add_parser(
-        "discover", help="Execute Layer 1 literature discovery"
+    # Command: search (SearchAgent, alias: discover)
+    for cmd in ["search", "discover"]:
+        s_parser = subparsers.add_parser(
+            cmd, help="Execute SearchAgent literature discovery and ranking"
+        )
+        s_parser.add_argument(
+            "--query", "-q", type=str, required=True, help="Research question string"
+        )
+        s_parser.add_argument(
+            "--max-papers",
+            "-n",
+            type=int,
+            default=5,
+            help="Max papers to retrieve (default: 5)",
+        )
+        s_parser.add_argument(
+            "--output",
+            "-o",
+            type=str,
+            default="outputs/papers.json",
+            help="Output JSON path",
+        )
+
+    # Command: extract (ExtractionAgent)
+    ext_parser = subparsers.add_parser(
+        "extract", help="Execute ExtractionAgent structured abstract extraction"
     )
-    disc_parser.add_argument(
-        "--query", "-q", type=str, required=True, help="Research question string"
+    ext_parser.add_argument(
+        "--input",
+        "-i",
+        type=str,
+        required=True,
+        help="Path to input JSON containing papers list (or SearchResults payload)",
     )
-    disc_parser.add_argument(
-        "--max-papers",
-        "-n",
-        type=int,
-        default=3,
-        help="Max papers to retrieve (default: 3)",
+    ext_parser.add_argument(
+        "--query",
+        "-q",
+        type=str,
+        default="Scientific literature summary",
+        help="Research question context for extraction",
     )
-    disc_parser.add_argument(
+    ext_parser.add_argument(
         "--output",
         "-o",
         type=str,
-        default="outputs/discovery.json",
-        help="Output JSON path",
+        default="outputs/extractions.json",
+        help="Output extractions JSON path",
     )
 
-    # Command: synthesize (Layer 2)
+    # Command: synthesize (SynthesisAgent)
     synth_parser = subparsers.add_parser(
-        "synthesize", help="Execute Layer 2 cross-paper synthesis"
+        "synthesize", help="Execute SynthesisAgent clustering and synthesis"
     )
     synth_parser.add_argument(
         "--input",
         "-i",
         type=str,
         required=True,
-        help="Path to input JSON containing papers list",
+        help="Path to input JSON containing extractions (or papers)",
+    )
+    synth_parser.add_argument(
+        "--papers",
+        "-p",
+        type=str,
+        help="Optional path to input papers JSON (if not embedded in input)",
+    )
+    synth_parser.add_argument(
+        "--query",
+        "-q",
+        type=str,
+        default="Scientific literature synthesis",
+        help="Research question context",
     )
     synth_parser.add_argument(
         "--output",
@@ -107,32 +157,111 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output synthesis JSON path",
     )
 
-    # Command: verify (Layer 3)
-    verif_parser = subparsers.add_parser(
-        "verify", help="Execute Layer 3 claim verification"
+    # Command: write (WriterAgent)
+    write_parser = subparsers.add_parser(
+        "write", help="Execute WriterAgent Related Work drafting"
     )
-    verif_parser.add_argument(
+    write_parser.add_argument(
         "--input",
         "-i",
         type=str,
         required=True,
-        help="Path to input JSON containing synthesis response or narrative sentences",
+        help="Path to input JSON containing synthesis output",
     )
-    verif_parser.add_argument(
+    write_parser.add_argument(
         "--papers",
         "-p",
         type=str,
-        help="Path to input JSON containing source papers mapping (optional if included in input)",
+        required=True,
+        help="Path to input JSON containing papers list for bibliography mapping",
     )
-    verif_parser.add_argument(
+    write_parser.add_argument(
+        "--query",
+        "-q",
+        type=str,
+        default="Scientific literature review",
+        help="Research question context",
+    )
+    write_parser.add_argument(
+        "--output",
+        "-o",
+        type=str,
+        default="outputs/related_work.md",
+        help="Output markdown file path",
+    )
+
+    # Command: verify (VerificationAgent)
+    verify_parser = subparsers.add_parser(
+        "verify", help="Execute VerificationAgent scientific claim verification"
+    )
+    verify_parser.add_argument(
+        "--draft",
+        "-d",
+        type=str,
+        help="Path to input markdown file containing Related Work draft (or JSON report)",
+    )
+    verify_parser.add_argument(
+        "--input",
+        "-i",
+        type=str,
+        help="Alias for --draft (or path to full research report JSON)",
+    )
+    verify_parser.add_argument(
+        "--papers",
+        "-p",
+        type=str,
+        help="Path to input papers JSON (optional if input is full report JSON)",
+    )
+    verify_parser.add_argument(
+        "--extractions",
+        "-e",
+        type=str,
+        help="Optional path to structured extractions JSON",
+    )
+    verify_parser.add_argument(
+        "--query",
+        "-q",
+        type=str,
+        default="Scientific claim verification",
+        help="Research question context",
+    )
+    verify_parser.add_argument(
         "--output",
         "-o",
         type=str,
         default="outputs/verification.json",
-        help="Output verification JSON path",
+        help="Output verification report JSON path",
     )
 
     return parser
+
+
+def _load_papers_from_payload(data: Any) -> List[Paper]:
+    """Helper to parse a list of Paper objects from diverse JSON structures."""
+    raw_list = data.get("papers", data) if isinstance(data, dict) else data
+    if not isinstance(raw_list, list):
+        return []
+    papers = []
+    for idx, item in enumerate(raw_list, start=1):
+        if isinstance(item, dict):
+            doi = item.get("doi") or item.get("paper_doi") or f"10.0000/paper.{idx}"
+            p = Paper(
+                id=str(item.get("id") or item.get("paper_id") or doi.replace("/", "_")),
+                doi=doi,
+                title=item.get("title", "Untitled"),
+                abstract=item.get("abstract") or "",
+                source=item.get("source", "semantic_scholar"),
+                url=item.get("url") or item.get("entry_url"),
+                year=item.get("year"),
+                published_date=item.get("published_date"),
+                authors=item.get("authors") or [],
+                citation_count=item.get("citation_count", 0),
+                relevance_score=item.get("relevance_score", 0.0),
+                score_input_basis=item.get("score_input_basis", {}),
+                matched_query_ids=item.get("matched_query_ids", []),
+            )
+            papers.append(p)
+    return papers
 
 
 async def handle_run(args: argparse.Namespace) -> int:
@@ -148,7 +277,7 @@ async def handle_run(args: argparse.Namespace) -> int:
         content = input_path.read_text(encoding="utf-8").strip()
         try:
             parsed = json.loads(content)
-            query = parsed.get("query") or parsed.get("research_question") or content
+            query = parsed.get("query") or parsed.get("question") or content
         except Exception:
             query = content
 
@@ -158,31 +287,63 @@ async def handle_run(args: argparse.Namespace) -> int:
         )
         return 1
 
-    print(f"\n[VERA] Starting end-to-end research run for query: '{query}'...")
+    print(f"\n[VERA] Starting multi-agent research run for: '{query}'...")
     pipeline = PipelineService()
-    result = await pipeline.run(
+    report = await pipeline.run(
         query=query,
         max_papers=args.max_papers,
         output_path=args.output,
     )
-    print(f"[VERA] Pipeline completed successfully. Output saved to {args.output}")
+    print(f"[VERA] Pipeline completed successfully. Report saved to {args.output}")
     return 0
 
 
-async def handle_discover(args: argparse.Namespace) -> int:
-    print(
-        f"\n[VERA Discovery] Searching literature for: '{args.query}' (max {args.max_papers} papers)..."
-    )
-    service = DiscoveryService()
-    res = await service.run(research_question=args.query, max_papers=args.max_papers)
+async def handle_search(args: argparse.Namespace) -> int:
+    print(f"\n[VERA SearchAgent] Discovering literature for: '{args.query}'...")
+    agent = SearchAgent()
+    results = await agent.run(question=args.query, limit=args.max_papers)
 
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(res.model_dump(mode="json"), f, indent=2, ensure_ascii=False)
+        json.dump(results.model_dump(mode="json"), f, indent=2, ensure_ascii=False)
 
     print(
-        f"[VERA Discovery] Found {len(res.papers)} papers. Results saved to {args.output}"
+        f"[VERA SearchAgent] Found {len(results.papers)} papers. Saved to {args.output}"
+    )
+    return 0
+
+
+async def handle_extract(args: argparse.Namespace) -> int:
+    input_path = Path(args.input)
+    if not input_path.exists():
+        print(f"Error: Input file '{args.input}' does not exist.", file=sys.stderr)
+        return 1
+
+    with open(input_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    papers = _load_papers_from_payload(data)
+    if not papers:
+        print("Error: No papers found in input JSON.", file=sys.stderr)
+        return 1
+
+    print(f"\n[VERA ExtractionAgent] Extracting findings from {len(papers)} papers...")
+    agent = ExtractionAgent()
+    extractions: List[PaperExtraction] = [agent(args.query, p) for p in papers]
+
+    out_path = Path(args.output)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(
+            [e.model_dump(mode="json") for e in extractions],
+            f,
+            indent=2,
+            ensure_ascii=False,
+        )
+
+    print(
+        f"[VERA ExtractionAgent] Extracted {len(extractions)} summaries. Saved to {args.output}"
     )
     return 0
 
@@ -196,96 +357,145 @@ async def handle_synthesize(args: argparse.Namespace) -> int:
     with open(input_path, "r", encoding="utf-8") as f:
         data = json.load(f)
 
-    # Extract paper list from raw list or DiscoveryRunResponse payload
-    raw_papers = (
-        data.get("papers") if isinstance(data, dict) and "papers" in data else data
+    # Load extractions
+    raw_extractions = data.get("extractions", data) if isinstance(data, dict) else data
+    extractions = []
+    if isinstance(raw_extractions, list):
+        for item in raw_extractions:
+            if isinstance(item, dict) and "claims" in item:
+                extractions.append(PaperExtraction.model_validate(item))
+
+    # Load papers
+    papers = []
+    if args.papers and Path(args.papers).exists():
+        with open(args.papers, "r", encoding="utf-8") as pf:
+            papers = _load_papers_from_payload(json.load(pf))
+    elif isinstance(data, dict) and "papers" in data:
+        papers = _load_papers_from_payload(data["papers"])
+
+    print(
+        f"\n[VERA SynthesisAgent] Synthesizing {len(extractions)} extractions across {len(papers)} papers..."
     )
-    if not isinstance(raw_papers, list):
-        print(
-            "Error: Input JSON must contain a list of papers under 'papers' or as top-level array.",
-            file=sys.stderr,
-        )
-        return 1
-
-    paper_inputs = []
-    for idx, p in enumerate(raw_papers, start=1):
-        paper_inputs.append(
-            PaperInputSchema(
-                paper_doi=p.get("paper_doi") or p.get("doi") or f"10.0000/paper.{idx}",
-                title=p.get("title", "Untitled"),
-                abstract=p.get("abstract"),
-                published_date=p.get("published_date"),
-                citation_count=p.get("citation_count", 0),
-                rank_position=p.get("rank_position", idx),
-                relevance_score=p.get("relevance_score", 0.0),
-            )
-        )
-
-    print(f"\n[VERA Synthesis] Synthesizing {len(paper_inputs)} papers...")
-    service = SynthesisService()
-    res = await service.run(papers=paper_inputs)
+    agent = SynthesisAgent()
+    synthesis = agent(question=args.query, extractions=extractions, papers=papers)
 
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(res.model_dump(mode="json"), f, indent=2, ensure_ascii=False)
+        json.dump(synthesis.model_dump(mode="json"), f, indent=2, ensure_ascii=False)
 
-    print(
-        f"[VERA Synthesis] Synthesis completed. Generated {len(res.narrative.sentences)} sentences. Saved to {args.output}"
-    )
+    print(f"[VERA SynthesisAgent] Synthesis completed. Saved to {args.output}")
+    return 0
+
+
+async def handle_write(args: argparse.Namespace) -> int:
+    input_path = Path(args.input)
+    papers_path = Path(args.papers)
+    if not input_path.exists() or not papers_path.exists():
+        print("Error: Input synthesis or papers file does not exist.", file=sys.stderr)
+        return 1
+
+    with open(input_path, "r", encoding="utf-8") as f:
+        synth_data = json.load(f)
+    with open(papers_path, "r", encoding="utf-8") as pf:
+        papers_data = json.load(pf)
+
+    synthesis = SynthesisOutput.model_validate(synth_data)
+    papers = _load_papers_from_payload(papers_data)
+
+    print(f"\n[VERA WriterAgent] Drafting Related Work for '{args.query}'...")
+    agent = WriterAgent()
+    draft = agent(question=args.query, synthesis=synthesis, papers=papers)
+
+    out_path = Path(args.output)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(draft.markdown, encoding="utf-8")
+
+    print(f"[VERA WriterAgent] Draft completed. Saved to {args.output}")
     return 0
 
 
 async def handle_verify(args: argparse.Namespace) -> int:
-    input_path = Path(args.input)
-    if not input_path.exists():
-        print(f"Error: Input file '{args.input}' does not exist.", file=sys.stderr)
+    draft_or_input = args.draft or args.input
+    if not draft_or_input:
+        print("Error: Either --draft or --input must be provided.", file=sys.stderr)
         return 1
 
-    with open(input_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+    in_path = Path(draft_or_input)
+    if not in_path.exists():
+        print(f"Error: Input file '{draft_or_input}' does not exist.", file=sys.stderr)
+        return 1
 
-    # Extract narrative sentences
-    narrative_data = data.get("narrative", {}) if isinstance(data, dict) else {}
-    raw_sentences = (
-        narrative_data.get("sentences", [])
-        if isinstance(narrative_data, dict)
-        else data.get("sentences", [])
-    )
+    draft_markdown = ""
+    papers = []
+    extractions = []
+    references = []
 
-    # Extract context mapping
-    papers_map: Dict[str, Dict[str, Any]] = {}
-    p_id_map: Dict[str, str] = {}
+    if in_path.suffix == ".json":
+        with open(in_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            draft_markdown = data.get("related_work_markdown", "")
+            papers = _load_papers_from_payload(data.get("papers", []))
+            if "extractions" in data and isinstance(data["extractions"], list):
+                extractions = [
+                    PaperExtraction.model_validate(e)
+                    for e in data["extractions"]
+                    if isinstance(e, dict) and "claims" in e
+                ]
+            if "references" in data and isinstance(data["references"], list):
+                references = [
+                    ReportReference.model_validate(r)
+                    for r in data["references"]
+                    if isinstance(r, dict)
+                ]
+    else:
+        draft_markdown = in_path.read_text(encoding="utf-8")
 
     if args.papers and Path(args.papers).exists():
         with open(args.papers, "r", encoding="utf-8") as pf:
-            pdata = json.load(pf)
-            plist = pdata.get("papers", pdata) if isinstance(pdata, dict) else pdata
-            for idx, p in enumerate(plist, start=1):
-                doi = p.get("doi") or p.get("paper_doi") or f"10.0000/paper.{idx}"
-                p_id_map[f"P{idx}"] = doi
-                papers_map[doi] = p
+            papers = _load_papers_from_payload(json.load(pf))
 
-    process_context = ProcessContext(
-        process_id="CLI-VERIFY",
-        p_id_to_doi_map=p_id_map,
-        doi_to_paper_map=papers_map,
+    if args.extractions and Path(args.extractions).exists():
+        with open(args.extractions, "r", encoding="utf-8") as ef:
+            e_data = json.load(ef)
+            if isinstance(e_data, list):
+                extractions = [
+                    PaperExtraction.model_validate(e)
+                    for e in e_data
+                    if isinstance(e, dict) and "claims" in e
+                ]
+
+    if not references and papers:
+        from vera.agents.writer_agent import build_report_references
+
+        references = build_report_references(papers)
+
+    if not draft_markdown:
+        print("Error: No draft markdown found to verify.", file=sys.stderr)
+        return 1
+
+    print(
+        f"\n[VERA VerificationAgent] Verifying claims in draft against {len(papers)} papers..."
     )
+    from vera.agents.verification_agent import VerificationAgent
 
-    print(f"\n[VERA Verification] Verifying claims from synthesis input...")
-    service = VerificationService()
-    res = await service.run(
-        process_context=process_context,
-        narrative_sentences=raw_sentences,
+    agent = VerificationAgent()
+    verification = agent(
+        question=args.query,
+        draft_markdown=draft_markdown,
+        papers=papers,
+        references=references,
+        extractions=extractions,
     )
 
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(res.model_dump(mode="json"), f, indent=2, ensure_ascii=False)
+        json.dump(verification.model_dump(mode="json"), f, indent=2, ensure_ascii=False)
 
     print(
-        f"[VERA Verification] Verification completed for {len(res.claims)} claims. Saved to {args.output}"
+        f"[VERA VerificationAgent] Verification completed (Faithfulness Score: {verification.faithfulness_score}%). Saved to {args.output}"
     )
     return 0
 
@@ -305,10 +515,14 @@ def main() -> None:
     try:
         if args.command == "run":
             exit_code = loop.run_until_complete(handle_run(args))
-        elif args.command == "discover":
-            exit_code = loop.run_until_complete(handle_discover(args))
+        elif args.command in ["search", "discover"]:
+            exit_code = loop.run_until_complete(handle_search(args))
+        elif args.command == "extract":
+            exit_code = loop.run_until_complete(handle_extract(args))
         elif args.command == "synthesize":
             exit_code = loop.run_until_complete(handle_synthesize(args))
+        elif args.command == "write":
+            exit_code = loop.run_until_complete(handle_write(args))
         elif args.command == "verify":
             exit_code = loop.run_until_complete(handle_verify(args))
     except KeyboardInterrupt:

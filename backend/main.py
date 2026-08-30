@@ -1,10 +1,11 @@
 """
-Root CLI entry point for VERA.
+Root CLI entry point for VERA Multi-Agent System.
 Usage:
     python main.py run --query "..." --output outputs/report.json
-    python main.py discover --query "..." --output outputs/discovery.json
-    python main.py synthesize --input outputs/discovery.json --output outputs/synthesis.json
-    python main.py verify --input outputs/synthesis.json --output outputs/verification.json
+    python main.py search --query "..." --output outputs/papers.json
+    python main.py extract --input outputs/papers.json --output outputs/extractions.json
+    python main.py synthesize --input outputs/extractions.json --papers outputs/papers.json --output outputs/synthesis.json
+    python main.py write --input outputs/synthesis.json --papers outputs/papers.json --output outputs/related_work.md
 """
 import sys
 from vera.cli import main

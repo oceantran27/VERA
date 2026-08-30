@@ -1,29 +1,177 @@
-"""
-LLM Client wrapper powered by LiteLLM.
-Provides unified text completion and structured JSON/Pydantic generation.
-"""
-
 from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+from contextlib import AbstractContextManager
 from typing import Any, Dict, List, Optional, Type, TypeVar
 
+import dspy
 import litellm
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
-from vera.config import settings
+from vera.config import Settings, settings
 
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
 
+PROVIDER_ENV_MAP = {
+    "openai": "OPENAI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+    "claude": "ANTHROPIC_API_KEY",
+    "gemini": "GEMINI_API_KEY",
+    "groq": "GROQ_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
+}
+
+PROVIDER_BASE_URLS = {
+    "groq": "https://api.groq.com/openai/v1",
+    "openrouter": "https://openrouter.ai/api/v1",
+}
+
+
+def _clean_key(val: Optional[str]) -> Optional[str]:
+    """Return clean API key string or None if empty/placeholder."""
+    if not val:
+        return None
+    val = val.strip()
+    if (
+        not val
+        or val.startswith("your_")
+        or "placeholder" in val.lower()
+        or val.endswith("_here")
+    ):
+        return None
+    return val
+
+
+def _normalized_provider(provider: str) -> str:
+    provider = provider.strip().lower()
+    return "anthropic" if provider == "claude" else provider
+
+
+def resolve_model_string(settings_obj: Settings) -> str:
+    model = settings_obj.LLM_MODEL.strip()
+    provider = _normalized_provider(settings_obj.LLM_PROVIDER)
+    if "/" in model:
+        return model
+    return f"{provider}/{model}"
+
+
+def _build_lm(settings_obj: Settings) -> dspy.LM:
+    provider = _normalized_provider(settings_obj.LLM_PROVIDER)
+    openai_key = _clean_key(settings_obj.OPENAI_API_KEY)
+    gemini_key = _clean_key(settings_obj.GEMINI_API_KEY)
+    anthropic_key = _clean_key(settings_obj.ANTHROPIC_API_KEY)
+    explicit_key = _clean_key(settings_obj.LLM_API_KEY)
+
+    # Auto-detect provider if default is openai but only gemini or anthropic key was supplied
+    if provider == "openai" and not openai_key and not explicit_key:
+        if gemini_key:
+            provider = "gemini"
+            settings_obj = settings_obj.model_copy(
+                update={
+                    "LLM_PROVIDER": "gemini",
+                    "LLM_MODEL": (
+                        "gemini/gemini-2.5-flash"
+                        if settings_obj.LLM_MODEL == "gpt-4o-mini"
+                        else settings_obj.LLM_MODEL
+                    ),
+                }
+            )
+        elif anthropic_key:
+            provider = "anthropic"
+            settings_obj = settings_obj.model_copy(
+                update={
+                    "LLM_PROVIDER": "anthropic",
+                    "LLM_MODEL": (
+                        "claude-3-5-sonnet-20241022"
+                        if settings_obj.LLM_MODEL == "gpt-4o-mini"
+                        else settings_obj.LLM_MODEL
+                    ),
+                }
+            )
+
+    api_key = explicit_key
+    if not api_key:
+        if provider == "openai":
+            api_key = openai_key
+        elif provider == "anthropic":
+            api_key = anthropic_key
+        elif provider == "gemini":
+            api_key = gemini_key
+
+    env_var = PROVIDER_ENV_MAP.get(provider)
+    if env_var and api_key and not os.getenv(env_var):
+        os.environ[env_var] = api_key
+
+    kwargs: dict[str, Any] = {
+        "model": resolve_model_string(settings_obj),
+        "temperature": settings_obj.LLM_TEMPERATURE,
+        "cache": False,
+    }
+    if api_key:
+        kwargs["api_key"] = api_key
+
+    base_url = settings_obj.LLM_BASE_URL or PROVIDER_BASE_URLS.get(provider)
+    if base_url:
+        kwargs["api_base"] = base_url
+
+    return dspy.LM(**kwargs)
+
+
+def configure_dspy(settings_obj: Optional[Settings] = None) -> None:
+    cfg = settings_obj or settings
+    dspy.settings.configure(lm=_build_lm(cfg))
+
+
+def dspy_context(settings_obj: Optional[Settings] = None) -> AbstractContextManager:
+    cfg = settings_obj or settings
+    return dspy.context(lm=_build_lm(cfg))
+
+
+def parse_json_payload(raw_text: str, schema: Optional[Type[Any]] = None) -> Any:
+    """
+    Extract outermost JSON payload from model output and optionally validate against schema.
+    """
+    text = str(raw_text).strip()
+    if "```json" in text:
+        match = re.search(r"```json\s*(.*?)\s*```", text, re.DOTALL)
+        if match:
+            text = match.group(1).strip()
+    elif "```" in text:
+        match = re.search(r"```\s*(.*?)\s*```", text, re.DOTALL)
+        if match:
+            text = match.group(1).strip()
+
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end == -1 or end < start:
+        raise ValueError(f"Model output did not contain valid JSON object: {raw_text}")
+
+    json_str = text[start : end + 1]
+    try:
+        payload = json.loads(json_str)
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"Failed to decode JSON payload: {exc}\nText: {json_str}"
+        ) from exc
+
+    if schema is None or schema is dict:
+        return payload
+
+    try:
+        return schema.model_validate(payload)
+    except ValidationError as exc:
+        raise ValueError(f"Model output failed schema validation: {exc}") from exc
+
 
 class LLMClient:
     """
     Unified LLM Client providing synchronous and asynchronous generation
-    with robust structured output parsing.
+    with robust structured output parsing (for legacy/utility usage).
     """
 
     def __init__(
@@ -44,9 +192,6 @@ class LLMClient:
         temperature: float = 0.0,
         max_tokens: Optional[int] = None,
     ) -> str:
-        """
-        Generate raw text response from the specified LLM.
-        """
         target_model = model or self.default_model
         messages: List[Dict[str, str]] = []
         if system_prompt:
@@ -73,9 +218,6 @@ class LLMClient:
         response_schema: Optional[Type[T]] = None,
         temperature: float = 0.0,
     ) -> Dict[str, Any]:
-        """
-        Generate JSON response and parse into a dictionary or Pydantic model.
-        """
         target_model = model or self.default_model
         raw_text = self.generate(
             prompt=prompt,
@@ -85,30 +227,8 @@ class LLMClient:
         )
         return self._parse_json(raw_text)
 
-    def generate_structured(
-        self,
-        prompt: str,
-        response_model: Type[T],
-        system_prompt: Optional[str] = None,
-        model: Optional[str] = None,
-        temperature: float = 0.0,
-    ) -> T:
-        """
-        Generate structured output validated directly by a Pydantic model.
-        """
-        data = self.generate_json(
-            prompt=prompt,
-            system_prompt=system_prompt,
-            model=model,
-            temperature=temperature,
-        )
-        return response_model.model_validate(data)
-
     @staticmethod
     def _parse_json(text: str) -> Dict[str, Any]:
-        """
-        Extract and parse JSON from LLM output, stripping markdown formatting if present.
-        """
         cleaned = text.strip()
         if "```json" in cleaned:
             match = re.search(r"```json\s*(.*?)\s*```", cleaned, re.DOTALL)
@@ -123,7 +243,6 @@ class LLMClient:
         try:
             return json.loads(cleaned)
         except json.JSONDecodeError:
-            # Fallback: attempt to find first '{' and last '}'
             start = cleaned.find("{")
             end = cleaned.rfind("}")
             if start != -1 and end != -1 and end > start:

@@ -1,47 +1,58 @@
 """
-VERA: Evidence-Based Scientific Claim Verification System.
+VERA: Multi-Agent Scientific Literature Synthesis & Verification System.
 """
 
-from vera.config import settings
-from vera.discovery import DiscoveryService
-from vera.embeddings import EmbeddingClient, cosine_similarity
-from vera.llm import LLMClient
-from vera.pipeline import PipelineService
-from vera.schemas import (
-    AtomicClaim,
-    DiscoveryPaperResponse,
-    DiscoveryRunRequest,
-    DiscoveryRunResponse,
-    ExtractionCluster,
-    PaperExtraction,
-    PaperInputSchema,
-    PipelineRunResult,
-    ProcessContext,
-    SynthesisResponse,
-    VerificationClaimView,
-    VerificationRunResponse,
+from vera.agents import (
+    ExtractionAgent,
+    SearchAgent,
+    SynthesisAgent,
+    VerificationAgent,
+    WriterAgent,
 )
-from vera.synthesis import SynthesisService
-from vera.verification import VerificationService
+from vera.config import settings
+from vera.embeddings import EmbeddingClient, cosine_similarity
+from vera.llm import LLMClient, configure_dspy, dspy_context
+from vera.pipeline import PipelineService, ResearchPipeline
+from vera.schemas import (
+    EntailmentLabel,
+    Paper,
+    PaperExtraction,
+    RelatedWorkDraft,
+    ReportReference,
+    ResearchReport,
+    SearchResults,
+    StatusEvent,
+    SynthesisOutput,
+    ThematicCluster,
+    VerificationReport,
+    VerifiedClaim,
+)
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __all__ = [
     "settings",
-    "DiscoveryService",
-    "SynthesisService",
-    "VerificationService",
+    "SearchAgent",
+    "ExtractionAgent",
+    "SynthesisAgent",
+    "WriterAgent",
+    "VerificationAgent",
     "PipelineService",
+    "ResearchPipeline",
     "LLMClient",
     "EmbeddingClient",
     "cosine_similarity",
-    "PaperInputSchema",
-    "DiscoveryRunResponse",
-    "SynthesisResponse",
-    "VerificationRunResponse",
-    "PipelineRunResult",
-    "ProcessContext",
-    "AtomicClaim",
+    "configure_dspy",
+    "dspy_context",
+    "Paper",
+    "SearchResults",
     "PaperExtraction",
-    "ExtractionCluster",
-    "VerificationClaimView",
+    "ThematicCluster",
+    "SynthesisOutput",
+    "RelatedWorkDraft",
+    "ReportReference",
+    "EntailmentLabel",
+    "VerifiedClaim",
+    "VerificationReport",
+    "ResearchReport",
+    "StatusEvent",
 ]
