@@ -3,12 +3,23 @@ Shared fixtures and mock clients for VERA test suite.
 """
 
 from typing import Any, Dict, List, Optional
+from unittest.mock import MagicMock
 
+import dspy
 import pytest
 
 from vera.embeddings import EmbeddingClient
 from vera.llm import LLMClient
-from vera.schemas import PaperInputSchema
+from vera.schemas import (
+    Paper,
+    PaperExtraction,
+    RelatedWorkDraft,
+    ReportReference,
+    ResearchReport,
+    SearchResults,
+    SynthesisOutput,
+    ThematicCluster,
+)
 
 
 class MockLLMClient(LLMClient):
@@ -23,7 +34,7 @@ class MockLLMClient(LLMClient):
     def generate(
         self, prompt: str, system_prompt: Optional[str] = None, **kwargs
     ) -> str:
-        return "Synthesized scientific prose [P1]."
+        return "Synthesized scientific prose [R1]."
 
     def generate_json(
         self, prompt: str, system_prompt: Optional[str] = None, **kwargs
@@ -31,7 +42,7 @@ class MockLLMClient(LLMClient):
         prompt_lower = prompt.lower()
         sys_lower = (system_prompt or "").lower()
 
-        # 1. Query decomposition
+        # Query decomposition
         if (
             "decompose" in sys_lower
             or "academic sub-queries" in sys_lower
@@ -44,94 +55,6 @@ class MockLLMClient(LLMClient):
                 ],
                 "rationale": "High precision decomposition",
             }
-
-        # 2. Cluster schema generation
-        if "taxonomy" in sys_lower or "representative papers" in prompt_lower:
-            return {
-                "cluster_label": "Deep Learning Protein Structure",
-                "cluster_fields": [
-                    "architecture",
-                    "target_dataset",
-                    "accuracy_metric",
-                    "optimization",
-                ],
-            }
-
-        # 3. Cluster extraction
-        if "extractor" in sys_lower or "target cluster fields" in prompt_lower:
-            return {
-                "finding": "Achieved 92.4% accuracy on CASP14 targets",
-                "metric_name": "accuracy",
-                "metric_value": "92.4%",
-                "dataset": "CASP14",
-                "method": "Evoformer Attention",
-                "dynamic_fields": [
-                    {
-                        "field_name": "architecture",
-                        "field_value": "Evoformer",
-                        "sentence_id": "S1",
-                        "confidence": "HIGH",
-                    },
-                    {
-                        "field_name": "accuracy_metric",
-                        "field_value": "92.4%",
-                        "sentence_id": "S2",
-                        "confidence": "HIGH",
-                    },
-                ],
-                "extraction_confidence": "HIGH",
-            }
-
-        # 4. Narrative synthesis
-        if "synthesizer" in sys_lower or "section:" in prompt_lower:
-            return {
-                "section_title": "Deep Learning Protein Structure",
-                "summary": "Recent deep learning models significantly improve protein structure prediction accuracy.",
-                "sentences": [
-                    {
-                        "sentence_id": "S1",
-                        "text": "AlphaFold achieves 92.4% accuracy on CASP14 targets [P1].",
-                        "cited_paper_dois": ["10.1038/s41586-021-03819-2"],
-                    },
-                    {
-                        "sentence_id": "S2",
-                        "text": "ESM-2 scales language modeling to 15B parameters for zero-shot variant effect prediction [P2].",
-                        "cited_paper_dois": ["10.1101/2022.07.20.500902"],
-                    },
-                ],
-            }
-
-        # 5. Claim decontextualization
-        if "claim analyzer" in sys_lower or "narrative sentence:" in prompt_lower:
-            return {
-                "claims": [
-                    {
-                        "claim_id": "C1",
-                        "text": "AlphaFold achieves 92.4% accuracy on CASP14 benchmark.",
-                        "p_ids": ["P1"],
-                    }
-                ]
-            }
-
-        # 6. Entailment judge
-        if "judge" in sys_lower or "factual claim to verify" in prompt_lower:
-            return {
-                "label": "SUPPORTED",
-                "confidence": 0.95,
-                "primary_sentence_id": "S1",
-                "reasoning": "Evidence directly confirms the benchmark metric.",
-            }
-
-        # 7. Conflict detection
-        if "conflict" in sys_lower or "contradiction" in sys_lower:
-            return {
-                "conflict_intensity": 0,
-                "conflict_description": None,
-            }
-
-        # 8. Explanation builder
-        if "explanation" in sys_lower:
-            return {"explanation": "Claim is supported by benchmark results in CASP14."}
 
         return {}
 
@@ -168,33 +91,82 @@ def mock_embeddings():
 
 
 @pytest.fixture
-def sample_paper_inputs():
+def sample_papers():
     return [
-        PaperInputSchema(
-            paper_doi="10.1038/s41586-021-03819-2",
+        Paper(
+            id="paper_1",
+            doi="10.1038/s41586-021-03819-2",
             title="Highly accurate protein structure prediction with AlphaFold",
             abstract="Proteins are essential to life. Here we demonstrate AlphaFold, which predicts 3D coordinates with atomic accuracy.",
+            source="semantic_scholar",
             published_date="2021-07-15",
+            year=2021,
+            authors=["John Jumper", "Demis Hassabis"],
             citation_count=12000,
-            rank_position=1,
             relevance_score=0.95,
+            matched_query_ids=["Q1"],
         ),
-        PaperInputSchema(
-            paper_doi="10.1101/2022.07.20.500902",
+        Paper(
+            id="paper_2",
+            doi="10.1101/2022.07.20.500902",
             title="Language models of protein sequences at scale",
             abstract="Large language models trained on evolutionary sequences learn atomic-level structural properties directly.",
+            source="arxiv",
             published_date="2022-07-20",
+            year=2022,
+            authors=["Alexander Rives"],
             citation_count=850,
-            rank_position=2,
             relevance_score=0.88,
+            matched_query_ids=["Q1", "Q2"],
         ),
-        PaperInputSchema(
-            paper_doi="10.1126/science.abm4075",
+        Paper(
+            id="paper_3",
+            doi="10.1126/science.abm4075",
             title="Accurate prediction of protein-protein interactions",
             abstract="RoseTTAFold enables simultaneous structure prediction for macromolecular complexes.",
+            source="semantic_scholar",
             published_date="2022-08-05",
+            year=2022,
+            authors=["Minkyung Baek", "David Baker"],
             citation_count=1400,
-            rank_position=3,
             relevance_score=0.82,
+            matched_query_ids=["Q2"],
         ),
     ]
+
+
+@pytest.fixture
+def sample_extractions(sample_papers):
+    return [
+        PaperExtraction(
+            paper_id=p.id,
+            doi=p.doi,
+            title=p.title,
+            claims=[f"Claim for {p.title}"],
+            methods=["Deep Neural Network"],
+            datasets=["CASP14"],
+            results=["Achieved high accuracy"],
+            limitations=["Requires high compute"],
+        )
+        for p in sample_papers
+    ]
+
+
+@pytest.fixture
+def sample_synthesis(sample_papers):
+    return SynthesisOutput(
+        clusters=[
+            ThematicCluster(
+                cluster_id="cluster_1",
+                cluster_label="Structural Biology & Deep Learning",
+                paper_ids=[p.id for p in sample_papers],
+            )
+        ],
+        consensus=[
+            "Deep learning and attention mechanisms substantially improve 3D macromolecular structure prediction accuracy."
+        ],
+        contradictions=[],
+        open_gaps=[
+            "Predicting dynamics and conformational changes in intrinsically disordered proteins remains challenging."
+        ],
+    )
