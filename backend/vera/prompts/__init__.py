@@ -1,16 +1,8 @@
 """
 Prompts package for VERA.
-Re-exports all system and user prompts across Discovery, Synthesis, and Verification.
+Re-exports all system and user prompts across Agent Discovery, Synthesis, and Verification.
 """
 
-from vera.prompts.claim_decontextualization import (
-    CLAIM_DECONTEXTUALIZATION_SYSTEM,
-    CLAIM_DECONTEXTUALIZATION_SYSTEM_PROMPT,
-    CLAIM_DECONTEXTUALIZATION_USER,
-    CLAIM_DECONTEXTUALIZATION_USER_PROMPT,
-    DECONTEXTUALIZATION_SYSTEM_PROMPT,
-    DECONTEXTUALIZATION_USER_PROMPT,
-)
 from vera.prompts.cluster_extraction import (
     CLUSTER_CONDITIONED_EXTRACTION_SYSTEM_PROMPT,
     CLUSTER_CONDITIONED_EXTRACTION_USER_PROMPT,

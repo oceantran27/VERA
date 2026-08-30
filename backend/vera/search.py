@@ -4,7 +4,9 @@ External academic search clients for Semantic Scholar and arXiv.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional
 
@@ -15,7 +17,7 @@ from vera.config import settings
 logger = logging.getLogger(__name__)
 
 DEFAULT_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    "User-Agent": "VERA/0.2.0 (Scientific Literature Synthesis Assistant; mailto:contact@vera-research.org)",
     "Accept": "application/json",
 }
 
@@ -30,21 +32,23 @@ class SemanticScholarClient:
     Search and retrieve scientific papers via the Semantic Scholar Graph API.
     """
 
-    def __init__(self, api_key: Optional[str] = None, timeout: float = 12.0) -> None:
+    def __init__(self, api_key: Optional[str] = None, timeout: float = 15.0) -> None:
         raw_key = api_key if api_key is not None else settings.SEMANTIC_SCHOLAR_API_KEY
         if raw_key and (
-            raw_key.startswith("your_") or "placeholder" in raw_key.lower()
+            raw_key.startswith("your_")
+            or "placeholder" in raw_key.lower()
+            or raw_key.endswith("_here")
         ):
             self.api_key = ""
         else:
-            self.api_key = raw_key
+            self.api_key = raw_key.strip() if raw_key else ""
         self.timeout = timeout
 
     async def search_papers_async(
         self, query: str, limit: int = 10
     ) -> List[Dict[str, Any]]:
         """
-        Asynchronously search for papers matching a query.
+        Asynchronously search for papers matching a query with 429 retry support.
         """
         cleaned = query.strip()
         if not cleaned:
@@ -60,53 +64,78 @@ class SemanticScholarClient:
         if self.api_key:
             headers["x-api-key"] = self.api_key
 
-        try:
-            async with httpx.AsyncClient(
-                timeout=self.timeout, follow_redirects=True, headers=headers
-            ) as client:
-                response = await client.get(url, params=params)
-                response.raise_for_status()
-                data = response.json()
+        max_attempts = 2
+        for attempt in range(1, max_attempts + 1):
+            try:
+                async with httpx.AsyncClient(
+                    timeout=self.timeout, follow_redirects=True, headers=headers
+                ) as client:
+                    response = await client.get(url, params=params)
+                    if response.status_code == 429:
+                        if attempt < max_attempts:
+                            await asyncio.sleep(1.5)
+                            continue
+                        logger.warning(
+                            "Semantic Scholar HTTP 429 (Rate limit exceeded). "
+                            "Consider setting SEMANTIC_SCHOLAR_API_KEY in .env for higher rate limits."
+                        )
+                        return []
+                    response.raise_for_status()
+                    data = response.json()
 
-            papers: List[Dict[str, Any]] = []
-            for paper in data.get("data", []):
-                external_ids = paper.get("externalIds") or {}
-                doi = external_ids.get("DOI")
-                arxiv_id = external_ids.get("ArXiv")
+                papers: List[Dict[str, Any]] = []
+                for paper in data.get("data", []):
+                    external_ids = paper.get("externalIds") or {}
+                    doi = external_ids.get("DOI")
+                    arxiv_id = external_ids.get("ArXiv")
 
-                authors = [
-                    auth.get("name").strip()
-                    for auth in paper.get("authors", [])
-                    if auth.get("name") and auth.get("name").strip()
-                ]
+                    authors = [
+                        auth.get("name").strip()
+                        for auth in paper.get("authors", [])
+                        if auth.get("name") and auth.get("name").strip()
+                    ]
 
-                pub_date = paper.get("publicationDate")
-                if not pub_date and paper.get("year"):
-                    pub_date = f"{paper.get('year')}-01-01"
+                    pub_date = paper.get("publicationDate")
+                    if not pub_date and paper.get("year"):
+                        pub_date = f"{paper.get('year')}-01-01"
 
-                papers.append(
-                    {
-                        "id": paper.get("paperId"),
-                        "doi": doi,
-                        "explicit_doi": doi,
-                        "arxiv_id": arxiv_id,
-                        "title": paper.get("title") or "Untitled",
-                        "authors": authors,
-                        "abstract": paper.get("abstract") or "",
-                        "venue": "Semantic Scholar",
-                        "published_date": pub_date,
-                        "entry_url": paper.get("url"),
-                        "citation_count": paper.get("citationCount") or 0,
-                        "source": "semantic_scholar",
-                        "retrieval_mode": "SEMANTIC_SCHOLAR",
-                        "source_record_reference": f"semantic_scholar:{paper.get('paperId')}",
-                    }
-                )
+                    papers.append(
+                        {
+                            "id": paper.get("paperId"),
+                            "doi": doi,
+                            "explicit_doi": doi,
+                            "arxiv_id": arxiv_id,
+                            "title": paper.get("title") or "Untitled",
+                            "authors": authors,
+                            "abstract": paper.get("abstract") or "",
+                            "venue": "Semantic Scholar",
+                            "published_date": pub_date,
+                            "entry_url": paper.get("url"),
+                            "citation_count": paper.get("citationCount") or 0,
+                            "source": "semantic_scholar",
+                            "retrieval_mode": "SEMANTIC_SCHOLAR",
+                            "source_record_reference": f"semantic_scholar:{paper.get('paperId')}",
+                        }
+                    )
 
-            return papers
-        except Exception as e:
-            logger.warning(f"Error fetching papers from Semantic Scholar: {e}")
-            return []
+                return papers
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code == 429:
+                    logger.warning(
+                        "Semantic Scholar HTTP 429 Rate Limit. "
+                        "Add SEMANTIC_SCHOLAR_API_KEY in .env to increase quota."
+                    )
+                else:
+                    logger.warning(f"Semantic Scholar HTTP error: {e}")
+                return []
+            except Exception as e:
+                if attempt < max_attempts:
+                    await asyncio.sleep(1.0)
+                    continue
+                logger.warning(f"Error fetching papers from Semantic Scholar: {e}")
+                return []
+
+        return []
 
 
 class ArxivClient:
@@ -117,7 +146,7 @@ class ArxivClient:
     def __init__(
         self,
         base_url: str = "https://export.arxiv.org/api/query",
-        timeout: float = 12.0,
+        timeout: float = 15.0,
     ) -> None:
         self.base_url = base_url
         self.timeout = timeout
@@ -126,9 +155,10 @@ class ArxivClient:
         self, query: str, limit: int = 10
     ) -> List[Dict[str, Any]]:
         """
-        Asynchronously search for preprint papers on arXiv.
+        Asynchronously search for preprint papers on arXiv with query sanitization.
         """
-        cleaned_query = query.replace('"', "").strip()
+        # Clean punctuation and extra symbols
+        cleaned_query = re.sub(r"[^\w\s-]", " ", query).strip()
         if not cleaned_query:
             return []
 
@@ -152,6 +182,10 @@ class ArxivClient:
             "that",
             "this",
             "it",
+            "than",
+            "better",
+            "versus",
+            "vs",
         }
         words = [
             w
@@ -159,7 +193,7 @@ class ArxivClient:
             if w.lower() not in stop_words and len(w) > 2
         ]
         formatted_query = (
-            " AND ".join(f"all:{w}" for w in words[:3])
+            " AND ".join(f"all:{w}" for w in words[:4])
             if words
             else f"all:{cleaned_query}"
         )
@@ -174,17 +208,29 @@ class ArxivClient:
             "Accept": "application/atom+xml,application/xml",
         }
 
-        try:
-            async with httpx.AsyncClient(
-                timeout=self.timeout, follow_redirects=True, headers=headers
-            ) as client:
-                response = await client.get(self.base_url, params=params)
-                response.raise_for_status()
+        max_attempts = 2
+        for attempt in range(1, max_attempts + 1):
+            try:
+                async with httpx.AsyncClient(
+                    timeout=self.timeout, follow_redirects=True, headers=headers
+                ) as client:
+                    response = await client.get(self.base_url, params=params)
+                    response.raise_for_status()
 
-            return self._parse_xml_feed(response.content)
-        except Exception as e:
-            logger.warning(f"Error fetching papers from arXiv: {e}")
-            return []
+                return self._parse_xml_feed(response.content)
+            except (httpx.TimeoutException, httpx.NetworkError) as e:
+                if attempt < max_attempts:
+                    await asyncio.sleep(1.0)
+                    continue
+                logger.warning(
+                    f"arXiv network/timeout error after {attempt} attempts: {e}"
+                )
+                return []
+            except Exception as e:
+                logger.warning(f"Error fetching papers from arXiv: {e}")
+                return []
+
+        return []
 
     def _parse_xml_feed(self, xml_content: bytes) -> List[Dict[str, Any]]:
         root = ET.fromstring(xml_content)
