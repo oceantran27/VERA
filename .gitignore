@@ -1,88 +1,19 @@
-# ==============================================================================
-# 1. SYSTEM & IDE CONFIGURATIONS (Global)
-# ==============================================================================
-# OS metadata
 .DS_Store
-Thumbs.db
-*.log
-*.local
-
-# IDEs and editors
-.vscode/
-.idea/
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.swp
-
-# ==============================================================================
-# 2. BACKEND (FastAPI / Python Sub-folder)
-# ==============================================================================
-# Byte-compiled / optimized / DLL files
-**/__pycache__/
-**/*.py[cod]
-**/*$py.class
-**/*.pyc
-
-
-# Virtual environments
-backend/.venv/
-backend/venv/
-backend/ENV/
-backend/env/
-
-# FastAPI / Uvicorn / Gunicorn runtime files
-backend/celerybeat-schedule
-backend/*.pid
-
-# Testing & Coverage
-backend/.pytest_cache/
-backend/.coverage
-backend/htmlcov/
-backend/.noserc
-backend/nosetests.xml
-
-# Environment variables and credentials (Strictly ignored)
-backend/.env
-backend/.env.[a-zA-Z]*
-!backend/.env.example
-
-# SQLite databases
-backend/*.sqlite3
-backend/*.db
-
-# ==============================================================================
-# 3. FRONTEND (Next.js / Node.js Sub-folder)
-# ==============================================================================
-# Dependency directories
-frontend/node_modules/
-frontend/jspm_packages/
-
-# Next.js build output
-frontend/.next/
-frontend/out/
-frontend/build/
-
-# Package manager logs
-frontend/npm-debug.log*
-frontend/yarn-debug.log*
-frontend/yarn-error.log*
-frontend/pnpm-debug.log*
-
-# Testing
-frontend/.jest/
-frontend/coverage/
-frontend/.lighthouseci/
-
-# Vercel deployment configurations
-frontend/.vercel
-
-# Environment variables and credentials (Strictly ignored)
-frontend/.env
-frontend/.env.[a-zA-Z]*
-frontend/.env.local
-frontend/.env.development.local
-frontend/.env.test.local
-frontend/.env.production.local
-!frontend/.env.example
+.env
+.env.local
+.env.*
+!.env.example
+!**/.env.example
+.pytest_cache/
+.venv/
+__pycache__/
+*.pyc
+*.db
+*.sqlite
+.next/
+coverage/
+node_modules/
+backend/data/
+paper/
+CLAUDE.md
+.claude/
