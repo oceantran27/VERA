@@ -1,111 +1,38 @@
-"""
-Integration tests for VERA multi-agent pipeline.
-"""
+from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
-import dspy
 import pytest
 
-from vera.agents import (
-    ExtractionAgent,
-    SearchAgent,
-    SynthesisAgent,
-    VerificationAgent,
-    WriterAgent,
-)
-from vera.pipeline import PipelineService
-from vera.schemas import (
-    RelatedWorkDraft,
-    SearchResults,
-    StatusEvent,
-    SynthesisOutput,
-    ThematicCluster,
-)
+from app.models import Paper
+from app.services.search import SearchAgent
+
+
+def test_dedupe_prefers_unique_title_or_doi() -> None:
+    papers = [
+        Paper(id="1", title="Paper A", abstract="A", source="semantic_scholar", doi="10.1000/xyz"),
+        Paper(id="2", title="Paper A Duplicate", abstract="A2", source="arxiv", doi="10.1000/xyz"),
+        Paper(id="3", title="Paper B", abstract="B", source="arxiv"),
+        Paper(id="4", title="Paper B", abstract="B2", source="semantic_scholar"),
+    ]
+
+    deduped = SearchAgent._dedupe_and_limit(papers, limit=10)
+
+    assert [paper.id for paper in deduped] == ["1", "3"]
 
 
 @pytest.mark.anyio
-async def test_pipeline_service_e2e(sample_papers, mock_embeddings, tmp_path):
-    # Mock agents
-    search_agent = SearchAgent()
-    search_agent.run = AsyncMock(
-        return_value=SearchResults(
-            papers=sample_papers[:2], queries=["deep learning genomics"]
-        )
-    )
+async def test_search_agent_returns_partial_results_when_one_source_fails() -> None:
+    agent = SearchAgent()
+    semantic_papers = [
+        Paper(id="1", title="Paper A", abstract="A", source="semantic_scholar"),
+        Paper(id="2", title="Paper B", abstract="B", source="semantic_scholar"),
+    ]
 
-    extraction_agent = ExtractionAgent()
-    extraction_agent.predictor = MagicMock(
-        return_value=dspy.Prediction(
-            extraction_json='{"claims": ["Foundational finding"], "methods": ["Deep Learning"], "datasets": ["CASP"], "results": ["90%"], "limitations": ["Compute"]}'
-        )
-    )
+    agent._search_semantic_scholar = AsyncMock(return_value=semantic_papers)
+    agent._search_arxiv = AsyncMock(side_effect=RuntimeError("rate limited"))
 
-    synthesis_agent = SynthesisAgent(embedding_client=mock_embeddings)
-    synthesis_agent.predictor = MagicMock(
-        return_value=dspy.Prediction(
-            synthesis_json='{"consensus": ["Consensus finding"], "contradictions": [], "open_gaps": ["Open challenge"]}'
-        )
-    )
+    results = await agent.run("test question", limit=10)
 
-    writer_agent = WriterAgent()
-    writer_agent.predictor = MagicMock(
-        return_value=dspy.Prediction(
-            markdown="# Related Work\n\nSynthesized review with citations [R1] and [R2].\n\n## References\n- [R1] Paper 1\n- [R2] Paper 2"
-        )
-    )
-
-    verification_agent = VerificationAgent(embedding_client=mock_embeddings)
-    verification_agent.decontextualizer = MagicMock(
-        return_value=dspy.Prediction(claims_json='{"claims": ["Claim 1"]}')
-    )
-    verification_agent.entailment_judge = MagicMock(
-        return_value=dspy.Prediction(
-            verdict_json='{"label": "SUPPORTED", "confidence": 0.95, "primary_evidence": "Snippets", "explanation": "Confirmed."}'
-        )
-    )
-
-    pipeline = PipelineService(
-        search_agent=search_agent,
-        extraction_agent=extraction_agent,
-        synthesis_agent=synthesis_agent,
-        writer_agent=writer_agent,
-        verification_agent=verification_agent,
-    )
-
-    events = []
-
-    async def status_recorder(event: StatusEvent):
-        events.append(event)
-
-    out_file = tmp_path / "report.json"
-    result = await pipeline.run(
-        query="Impact of deep learning on genomics",
-        output_path=str(out_file),
-        status=status_recorder,
-    )
-
-    assert result.status == "COMPLETED"
-    assert result.id.startswith("REP-")
-    assert len(result.papers) == 2
-    assert len(result.extractions) == 2
-    assert len(result.synthesis.consensus) == 1
-    assert "[R1]" in result.related_work_markdown
-    assert len(result.references) == 2
-    assert result.verification is not None
-    assert result.verification.faithfulness_score == 100.0
-
-    # Verify event stream
-    event_types = [e.event for e in events]
-    assert "queued" in event_types
-    assert "agent_started" in event_types
-    assert "agent_progress" in event_types
-    assert "agent_completed" in event_types
-    assert "done" in event_types
-
-    assert out_file.exists()
-    md_file = tmp_path / "report.md"
-    assert md_file.exists()
-    md_text = md_file.read_text(encoding="utf-8")
-    assert "## 4. Scientific Claim Verification & Audit View" in md_text
-    assert "Faithfulness Score" in md_text
+    assert [paper.id for paper in results.papers] == ["1", "2"]
+    assert results.warnings == ["arXiv search failed: rate limited"]
