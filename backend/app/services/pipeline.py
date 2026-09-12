@@ -7,6 +7,7 @@ from typing import Awaitable, Callable, Optional
 
 os.environ.setdefault("DSPY_CACHEDIR", os.path.join(tempfile.gettempdir(), "researchpilot-dspy-cache"))
 
+import numpy  # Must be imported before dspy to prevent lazy_import circular dependency
 import dspy
 
 from app.config import Settings

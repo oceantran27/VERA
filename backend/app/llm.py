@@ -5,7 +5,11 @@ import os
 from contextlib import AbstractContextManager
 from typing import Any
 
-import dspy
+try:
+    import numpy  # Must be imported before dspy to prevent lazy_import circular dependency
+    import dspy
+except ImportError:
+    dspy = None  # type: ignore[assignment]
 from pydantic import BaseModel, ValidationError
 
 from app.config import Settings
@@ -39,11 +43,15 @@ def resolve_model_string(settings: Settings) -> str:
 
 
 def configure_dspy(settings: Settings) -> None:
+    if dspy is None:
+        raise RuntimeError("dspy is not installed. Install dspy-ai to use DSPy LM features.")
     _build_lm(settings)
     dspy.settings.configure(lm=_build_lm(settings))
 
 
-def _build_lm(settings: Settings) -> dspy.LM:
+def _build_lm(settings: Settings) -> Any:
+    if dspy is None:
+        raise RuntimeError("dspy is not installed. Install dspy-ai to use DSPy LM features.")
     provider = _normalized_provider(settings.llm_provider)
     api_key = settings.llm_api_key
     env_var = PROVIDER_ENV_MAP.get(provider)

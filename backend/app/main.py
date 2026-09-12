@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import numpy  # Must be imported before dspy to prevent lazy_import circular dependency
+
 import asyncio
 import json
 from contextlib import asynccontextmanager

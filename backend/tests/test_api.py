@@ -100,7 +100,7 @@ def make_report(report_id: str, question: str) -> ResearchReport:
 
 
 def test_research_stream_and_report_lookup() -> None:
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         main_module.report_store = SQLiteReportStore(f"{tmpdir}/reports.db")
         main_module.app.state.pipeline_factory = lambda *_args, **_kwargs: FakePipeline()
         client = TestClient(main_module.app)
@@ -120,7 +120,7 @@ def test_research_stream_and_report_lookup() -> None:
 
 
 def test_missing_report_returns_404() -> None:
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         main_module.report_store = SQLiteReportStore(f"{tmpdir}/reports.db")
         client = TestClient(main_module.app)
         response = client.get("/report/missing")
@@ -139,7 +139,7 @@ def test_research_streams_setup_failures_as_error_events() -> None:
 
 
 def test_list_reports_returns_recent_history() -> None:
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         main_module.report_store = SQLiteReportStore(f"{tmpdir}/reports.db")
         main_module.report_store.save(make_report("r1", "Question one"))
         main_module.report_store.save(make_report("r2", "Question two"))
@@ -154,7 +154,7 @@ def test_list_reports_returns_recent_history() -> None:
 
 
 def test_search_reports_falls_back_to_question_matching() -> None:
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         main_module.report_store = SQLiteReportStore(f"{tmpdir}/reports.db")
         main_module.report_store.save(make_report("r1", "Graph neural networks for molecules"))
         main_module.report_store.save(make_report("r2", "Retrieval augmented generation methods"))

@@ -26,3 +26,6 @@ dev = [
 where = ["."]
 include = ["app*"]
 
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
