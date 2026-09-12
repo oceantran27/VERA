@@ -14,6 +14,12 @@ __pycache__/
 coverage/
 node_modules/
 backend/data/
+logs/
+backend/logs/
 paper/
 CLAUDE.md
 .claude/
+Claude outputs/
+**/Claude outputs/
+backend/app/evaluation/data/
+**/evaluation/data/
