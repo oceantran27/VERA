@@ -5,7 +5,7 @@ import tempfile
 from fastapi.testclient import TestClient
 
 import app.main as main_module
-from app.models import Paper, PaperExtraction, ResearchReport, StatusEvent, SynthesisOutput
+from app.models import Claim, OpenGapCandidate, Paper, ResearchReport, RhetoricalType, StatusEvent, SynthesisOutput
 from app.store import SQLiteReportStore
 
 
@@ -30,20 +30,14 @@ class FakePipeline:
                 )
             ],
             extractions=[
-                PaperExtraction(
+                Claim(
                     paper_id="paper-1",
-                    title="Test Paper",
-                    claims=["Claim"],
-                    methods=["Method"],
-                    datasets=["Dataset"],
-                    results=["Result"],
-                    limitations=["Limitation"],
+                    text="Claim",
+                    rhetorical_type=RhetoricalType.OWN_FINDING,
                 )
             ],
             synthesis=SynthesisOutput(
-                consensus=["Consensus"],
-                contradictions=["Contradiction"],
-                open_gaps=["Gap"],
+                open_gaps=[OpenGapCandidate(text="Gap")],
             ),
             related_work_markdown="## Related Work\n\nTest output.",
             warnings=[],
@@ -78,20 +72,14 @@ def make_report(report_id: str, question: str) -> ResearchReport:
             )
         ],
         extractions=[
-            PaperExtraction(
+            Claim(
                 paper_id="paper-1",
-                title="Test Paper",
-                claims=["Claim"],
-                methods=["Method"],
-                datasets=["Dataset"],
-                results=["Result"],
-                limitations=["Limitation"],
+                text="Claim",
+                rhetorical_type=RhetoricalType.OWN_FINDING,
             )
         ],
         synthesis=SynthesisOutput(
-            consensus=["Consensus"],
-            contradictions=["Contradiction"],
-            open_gaps=["Gap"],
+            open_gaps=[OpenGapCandidate(text="Gap")],
         ),
         related_work_markdown="## Related Work\n\nTest output.",
         warnings=[],

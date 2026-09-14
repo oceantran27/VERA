@@ -9,7 +9,7 @@ from app.evaluation.eval_models import (
     SingleCitationAttribution,
     StructuralIntegrityScores,
 )
-from app.evaluation.exemplar_store import VectorExemplarStore
+from app.evaluation.exemplar_store import FixedExemplarStore
 from app.evaluation.integrity_checker import (
     evaluate_markdown_integrity,
     evaluate_structural_integrity,
@@ -28,7 +28,7 @@ __all__ = [
     "SentenceAttributionEval",
     "SemanticReliabilityScores",
     "FullCitationEvaluationReport",
-    "VectorExemplarStore",
+    "FixedExemplarStore",
     "ContextValidatorEngine",
     "evaluate_structural_integrity",
     "evaluate_markdown_integrity",

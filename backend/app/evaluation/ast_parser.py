@@ -9,7 +9,7 @@ from app.evaluation.eval_models import (
     ParsedMarkdownReport,
     ParsedReferenceEntry,
 )
-from app.evaluation.sentence_tokenizer import (
+from app.utils.sentence_tokenizer import (
     extract_citation_labels,
     split_scientific_sentences,
 )

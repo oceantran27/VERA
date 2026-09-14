@@ -3,14 +3,7 @@ from __future__ import annotations
 from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 
-
-class ParsedSentence(BaseModel):
-    sentence_id: int
-    text: str
-    clean_text: str
-    citation_labels: list[str] = Field(default_factory=list)
-    start_char: int = 0
-    end_char: int = 0
+from app.utils.sentence_tokenizer import ParsedSentence
 
 
 class ParsedReferenceEntry(BaseModel):
@@ -88,7 +81,7 @@ class FullCitationEvaluationReport(BaseModel):
     """Báo cáo đánh giá tổng hợp cả 2 Tầng cho 1 ResearchReport."""
     report_id: str
     question: str
-    evaluator_model: str = "gpt-4.1-mini"
+    evaluator_model: str = "gemini/gemini-2.5-flash"
     structural_scores: StructuralIntegrityScores
     semantic_scores: SemanticReliabilityScores
     sentence_evaluations: list[SentenceAttributionEval] = Field(default_factory=list)

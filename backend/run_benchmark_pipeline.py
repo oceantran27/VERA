@@ -30,15 +30,8 @@ class BenchmarkProgressLogger:
         self.start_time = time.time()
 
     async def on_status(self, event: StatusEvent) -> None:
-        elapsed = time.time() - self.start_time
-        if event.event == "agent_started":
-            print(f"    [{elapsed:4.1f}s] Starting {event.agent}...")
-        elif event.event == "agent_completed":
-            print(f"    [{elapsed:4.1f}s] ✓ Completed {event.agent}: {event.message}")
-        elif event.event == "agent_progress" and event.data.get("warning"):
-            print(f"    [{elapsed:4.1f}s] ⚠️  Warning: {event.message}")
-        elif event.event == "error":
-            print(f"    [{elapsed:4.1f}s] ✗ Error: {event.message}")
+        # ResearchPipeline now handles formatted console logging and writes detailed Markdown logs.
+        pass
 
 
 async def process_single_question(

@@ -16,11 +16,7 @@ from app.evaluation.eval_models import (
     SentenceAttributionEval,
     SingleCitationAttribution,
 )
-from app.evaluation.exemplar_store import (
-    ExemplarItem,
-    VectorExemplarStore,
-    _cosine_similarity,
-)
+from app.evaluation.exemplar_store import ExemplarItem, FixedExemplarStore
 from app.evaluation.semantic_checker import (
     _evaluate_single_sentence,
     evaluate_full_report,
@@ -29,23 +25,15 @@ from app.evaluation.semantic_checker import (
 from app.models import Paper, ReportReference, ResearchReport, SynthesisOutput
 
 
-def test_cosine_similarity_computation():
-    """Test cosine similarity calculation with known vectors."""
-    assert _cosine_similarity([1.0, 0.0], [1.0, 0.0]) == 1.0
-    assert _cosine_similarity([1.0, 0.0], [0.0, 1.0]) == 0.0
-    assert abs(_cosine_similarity([1.0, 1.0], [1.0, 0.0]) - 0.7071) < 0.001
-    assert _cosine_similarity([], []) == 0.0
-
-
-def test_exemplar_store_load():
-    """Test that exemplar store loads JSON data files correctly."""
-    store = VectorExemplarStore()
+def test_exemplar_store_load_is_cs_domain_only():
+    """Fixed Few-Shot pool (OI-1 checklist item 2) is restricted to domain == 'cs' —
+    the Tier 2 gold set is CS-only (Global Constraints), so biomed exemplars from
+    mismatched_exemplars.json must not leak into the judge prompt."""
+    store = FixedExemplarStore()
     items = store.load_exemplars()
-    assert len(items) >= 12  # 6 CS + 6 Biomed
-    cs_items = [i for i in items if i.domain == "cs"]
-    biomed_items = [i for i in items if i.domain == "biomed"]
-    assert len(cs_items) >= 6
-    assert len(biomed_items) >= 6
+
+    assert items
+    assert all(i.domain == "cs" for i in items)
 
     # Verify verdicts are present
     verdicts = {i.verdict for i in items}
@@ -54,27 +42,27 @@ def test_exemplar_store_load():
     assert "NEUTRAL" in verdicts
 
 
-@pytest.mark.anyio
-async def test_exemplar_store_retrieval_mocked():
-    """Test top-k exemplar retrieval with mocked embeddings."""
-    mock_embedder = MagicMock()
-    # 2 exemplars, vectors [1, 0] and [0, 1]
-    mock_embedder.embed_texts = AsyncMock(
-        side_effect=[
-            [[1.0, 0.0], [0.0, 1.0]],  # initialization
-            [[0.9, 0.1]],              # query
-        ]
-    )
+def test_exemplar_store_caps_per_verdict():
+    """per_verdict caps how many exemplars of a single verdict label are kept,
+    regardless of how many are available in the underlying data files."""
+    store = FixedExemplarStore(per_verdict=1)
+    items = store.load_exemplars()
 
-    store = VectorExemplarStore(embedder=mock_embedder)
-    store.exemplars = [
-        ExemplarItem(id="1", domain="cs", premise="p1", hypothesis="h1", verdict="SUPPORTS", reasoning="r1"),
-        ExemplarItem(id="2", domain="cs", premise="p2", hypothesis="h2", verdict="NEUTRAL", reasoning="r2"),
-    ]
+    counts: dict[str, int] = {}
+    for item in items:
+        counts[item.verdict] = counts.get(item.verdict, 0) + 1
+    assert all(count <= 1 for count in counts.values())
 
-    top_k = await store.get_top_k_exemplars("query", k=1)
-    assert len(top_k) == 1
-    assert top_k[0].id == "1"
+
+def test_exemplar_store_returns_deterministic_fixed_set():
+    """Fixed Few-Shot means query-independent: repeated calls return the same set,
+    unlike the retrieval-augmented approach this replaces."""
+    store = FixedExemplarStore()
+    first = store.get_exemplars(k=3)
+    second = store.get_exemplars(k=3)
+
+    assert [i.id for i in first] == [i.id for i in second]
+    assert len(first) <= 3
 
 
 def test_build_verification_prompt():
@@ -212,6 +200,42 @@ async def test_context_validator_low_confidence_triggers_majority_voting():
         assert mock_call.call_count == 4
 
 
+def test_default_judge_model_is_different_family_from_generation_model():
+    """OI-1 (rq1_spec.md §10 principle 4): the judge model must default to a
+    different model family than the generation model (Settings.llm_model default
+    gpt-4.1-mini), to avoid self-preference bias."""
+    validator = ContextValidatorEngine()
+    assert validator.model == "gemini/gemini-2.5-flash"
+
+
+@pytest.mark.anyio
+async def test_bare_model_name_defaults_to_openai_prefix():
+    """A bare model name with no provider (e.g. the "gpt-4.1-mini" default) keeps the
+    historical openai/ default — unchanged behavior for existing callers."""
+    validator = ContextValidatorEngine(model="gpt-4.1-mini", request_delay=0.0)
+    fake_response = MagicMock()
+    fake_response.choices = [MagicMock(message=MagicMock(content='{"verdict": "SUPPORTS", "confidence": 0.9}'))]
+
+    with patch("litellm.acompletion", new_callable=AsyncMock, return_value=fake_response) as mock_call:
+        await validator._execute_single_call("test prompt")
+
+    assert mock_call.call_args.kwargs["model"] == "openai/gpt-4.1-mini"
+
+
+@pytest.mark.anyio
+async def test_provider_qualified_model_is_respected_as_is():
+    """OI-1 (rq1_spec.md): a caller-qualified model like gemini/gemini-2.5-flash must
+    NOT be force-prefixed with openai/ — that was the exact bug OI-1 flagged."""
+    validator = ContextValidatorEngine(model="gemini/gemini-2.5-flash", request_delay=0.0)
+    fake_response = MagicMock()
+    fake_response.choices = [MagicMock(message=MagicMock(content='{"verdict": "SUPPORTS", "confidence": 0.9}'))]
+
+    with patch("litellm.acompletion", new_callable=AsyncMock, return_value=fake_response) as mock_call:
+        await validator._execute_single_call("test prompt")
+
+    assert mock_call.call_args.kwargs["model"] == "gemini/gemini-2.5-flash"
+
+
 @pytest.mark.anyio
 async def test_exception_crash_behavior():
     """Test that ContextValidatorEngine raises an exception immediately on API error."""
@@ -254,12 +278,12 @@ async def test_multi_label_sentence_cr_and_cp_rules():
         related_work_markdown="body",
         papers=papers,
         extractions=[],
-        synthesis=SynthesisOutput(consensus=[], contradictions=[], open_gaps=[]),
+        synthesis=SynthesisOutput(open_gaps=[]),
         references=references,
     )
 
     mock_store = MagicMock()
-    mock_store.get_top_k_exemplars = AsyncMock(return_value=[])
+    mock_store.get_exemplars = MagicMock(return_value=[])
 
     mock_validator = MagicMock()
     mock_validator.verify_claim = AsyncMock(
@@ -333,12 +357,12 @@ However, traditional BM25 remains competitive in zero-shot setups [R2].
         related_work_markdown=markdown,
         papers=papers,
         extractions=[],
-        synthesis=SynthesisOutput(consensus=[], contradictions=[], open_gaps=[]),
+        synthesis=SynthesisOutput(open_gaps=[]),
         references=references,
     )
 
     mock_store = MagicMock()
-    mock_store.get_top_k_exemplars = AsyncMock(return_value=[])
+    mock_store.get_exemplars = MagicMock(return_value=[])
 
     mock_validator = MagicMock()
     # Sentence 1: R1 -> SUPPORTS
@@ -392,12 +416,12 @@ async def test_evaluate_full_report():
         related_work_markdown=markdown,
         papers=papers,
         extractions=[],
-        synthesis=SynthesisOutput(consensus=[], contradictions=[], open_gaps=[]),
+        synthesis=SynthesisOutput(open_gaps=[]),
         references=references,
     )
 
     mock_store = MagicMock()
-    mock_store.get_top_k_exemplars = AsyncMock(return_value=[])
+    mock_store.get_exemplars = MagicMock(return_value=[])
     mock_validator = MagicMock()
     mock_validator.model = "gpt-4.1-mini"
     mock_validator.verify_claim = AsyncMock(

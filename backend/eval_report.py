@@ -13,7 +13,6 @@ from app.evaluation import (
     ContextValidatorEngine,
     ParsedMarkdownReport,
     StructuralIntegrityScores,
-    VectorExemplarStore,
     evaluate_full_report,
     evaluate_structural_integrity,
 )
@@ -159,7 +158,7 @@ async def evaluate_and_print(
         output = format_report_evaluation(report, scores, parsed, verbose=verbose)
         print(output)
     else:
-        print("[INFO] Đang khởi chạy Tầng 2 Semantic Reliability (OpenAI gpt-4.1-mini)...")
+        print("[INFO] Đang khởi chạy Tầng 2 Semantic Reliability (gemini/gemini-2.5-flash)...")
         full_eval: FullCitationEvaluationReport = await evaluate_full_report(report)
         scores = full_eval.structural_scores
         parsed = ParsedMarkdownReport(body_text="", sentences=[])

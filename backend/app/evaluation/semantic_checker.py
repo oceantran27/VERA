@@ -13,7 +13,7 @@ from app.evaluation.eval_models import (
     SentenceAttributionEval,
     SingleCitationAttribution,
 )
-from app.evaluation.exemplar_store import VectorExemplarStore
+from app.evaluation.exemplar_store import FixedExemplarStore
 from app.evaluation.integrity_checker import evaluate_structural_integrity
 from app.models import Paper, ResearchReport
 
@@ -45,16 +45,14 @@ def _find_paper_for_label(
 async def _evaluate_single_sentence(
     sentence: ParsedSentence,
     report: ResearchReport,
-    exemplar_store: VectorExemplarStore,
+    exemplar_store: FixedExemplarStore,
     validator: ContextValidatorEngine,
 ) -> SentenceAttributionEval:
     """Evaluate all citations within a single sentence."""
     attributions: list[SingleCitationAttribution] = []
 
-    # Get dynamic few-shot exemplars based on sentence hypothesis
-    exemplars = await exemplar_store.get_top_k_exemplars(
-        sentence.clean_text, k=3
-    )
+    # Fixed Few-Shot exemplars (query-independent, rq1_spec.md §1 / OI-1)
+    exemplars = exemplar_store.get_exemplars(k=3)
 
     for label in sentence.citation_labels:
         paper = _find_paper_for_label(label, report)
@@ -117,7 +115,7 @@ async def _evaluate_single_sentence(
 async def evaluate_semantic_reliability(
     report: ResearchReport,
     parsed: Optional[ParsedMarkdownReport] = None,
-    exemplar_store: Optional[VectorExemplarStore] = None,
+    exemplar_store: Optional[FixedExemplarStore] = None,
     validator_engine: Optional[ContextValidatorEngine] = None,
 ) -> tuple[SemanticReliabilityScores, list[SentenceAttributionEval]]:
     """Evaluate Tier 2 Semantic Reliability (CP & CR) for a research report."""
@@ -125,7 +123,7 @@ async def evaluate_semantic_reliability(
         parsed = parse_markdown_report(report.related_work_markdown, report.references)
 
     if exemplar_store is None:
-        exemplar_store = VectorExemplarStore()
+        exemplar_store = FixedExemplarStore()
     if validator_engine is None:
         validator_engine = ContextValidatorEngine()
 
@@ -193,7 +191,7 @@ async def evaluate_semantic_reliability(
 
 async def evaluate_full_report(
     report: ResearchReport,
-    exemplar_store: Optional[VectorExemplarStore] = None,
+    exemplar_store: Optional[FixedExemplarStore] = None,
     validator_engine: Optional[ContextValidatorEngine] = None,
 ) -> FullCitationEvaluationReport:
     """Run both Tier 1 (Structural Integrity) and Tier 2 (Semantic Reliability)."""
@@ -205,7 +203,7 @@ async def evaluate_full_report(
         validator_engine=validator_engine,
     )
 
-    model_name = validator_engine.model if validator_engine else "gpt-4.1-mini"
+    model_name = validator_engine.model if validator_engine else "gemini/gemini-2.5-flash"
 
     return FullCitationEvaluationReport(
         report_id=report.id,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from collections import Counter
 from typing import Literal, Optional
 
@@ -92,6 +93,11 @@ def _clean_and_parse_cot_json(raw_text: str) -> VeriFactCoTOutput:
     import json
     import re
 
+    try:
+        import json_repair
+    except ImportError:
+        json_repair = None
+
     text = raw_text.strip()
     # Strip markdown code fences if present
     if "```" in text:
@@ -106,13 +112,22 @@ def _clean_and_parse_cot_json(raw_text: str) -> VeriFactCoTOutput:
 
     json_str = text[start : end + 1]
 
+    payload = None
     try:
-        payload = json.loads(json_str)
+        payload = json.loads(json_str, strict=False)
     except Exception:
-        # Fallback: clean trailing commas or invalid escape sequences
-        cleaned = re.sub(r",\s*}", "}", json_str)
-        cleaned = re.sub(r",\s*]", "]", cleaned)
-        payload = json.loads(cleaned)
+        if json_repair is not None:
+            try:
+                payload = json_repair.loads(json_str)
+            except Exception:
+                payload = None
+
+        if payload is None:
+            # Fallback: clean invalid escape sequences and trailing commas
+            cleaned = re.sub(r'\\(?![/"\\bfnrt]|u[0-9a-fA-F]{4})', r'\\\\', json_str)
+            cleaned = re.sub(r",\s*}", "}", cleaned)
+            cleaned = re.sub(r",\s*]", "]", cleaned)
+            payload = json.loads(cleaned, strict=False)
 
     # Normalize string fields (convert None or non-string values to string)
     for str_field in ["step1_claim_breakdown", "step2_evidence_extraction", "step3_entailment_reasoning", "evidence_snippet"]:
@@ -145,19 +160,32 @@ def _clean_and_parse_cot_json(raw_text: str) -> VeriFactCoTOutput:
 
 
 class ContextValidatorEngine:
-    """VeriFact-CoT Context Validator utilizing OpenAI gpt-4.1-mini with bounded concurrency."""
+    """VeriFact-CoT Context Validator with bounded concurrency.
+
+    Default judge model is gemini/gemini-2.5-flash (rq1_spec.md §10 principle 4 /
+    OI-1): the judge must be a different model family from the generation model
+    (Settings.llm_model default gpt-4.1-mini) to avoid self-preference bias.
+    """
 
     def __init__(
         self,
         settings: Optional[Settings] = None,
-        model: str = "gpt-4.1-mini",
+        model: str = "gemini/gemini-2.5-flash",
         concurrency_limit: int = 5,
         request_delay: float = 0.2,
     ) -> None:
         self.settings = settings or Settings()
         self.model = model
-        self.api_key = self.settings.llm_api_key
-        self.api_base = self.settings.llm_base_url
+        if "gemini" in self.model:
+            self.api_key = (
+                self.settings.gemini_api_key
+                or os.getenv("GEMINI_API_KEY")
+                or self.settings.llm_api_key
+            )
+            self.api_base = None
+        else:
+            self.api_key = self.settings.llm_api_key
+            self.api_base = self.settings.llm_base_url
         self.semaphore = asyncio.Semaphore(concurrency_limit)
         self.request_delay = request_delay
 
@@ -170,9 +198,12 @@ class ContextValidatorEngine:
             if self.request_delay > 0:
                 await asyncio.sleep(self.request_delay)
             try:
-                # Direct call to litellm with OpenAI gpt-4.1-mini
+                # Direct call to litellm. Only default to the openai/ provider prefix
+                # when the caller passed a bare model name with no provider of its own
+                # (e.g. "gpt-4.1-mini") — a caller-qualified model string like
+                # "gemini/gemini-2.5-flash" must be respected as-is (OI-1, rq1_spec.md).
                 model_str = self.model
-                if not model_str.startswith("openai/"):
+                if "/" not in model_str:
                     model_str = f"openai/{model_str}"
 
                 response = await litellm.acompletion(

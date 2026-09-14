@@ -13,12 +13,12 @@ from app.evaluation.integrity_checker import (
     evaluate_structural_integrity,
     verify_reference_parity,
 )
-from app.evaluation.sentence_tokenizer import (
+from app.utils.sentence_tokenizer import (
     clean_citation_tags,
     extract_citation_labels,
     split_scientific_sentences,
 )
-from app.models import Paper, PaperExtraction, ReportReference, ResearchReport, SynthesisOutput
+from app.models import Claim, OpenGapCandidate, Paper, ReportReference, ResearchReport, RhetoricalType, SynthesisOutput
 
 
 @pytest.fixture
@@ -222,13 +222,11 @@ def test_research_report_integration(sample_references: list[ReportReference]):
         for i in range(1, 11)
     ]
     extractions = [
-        PaperExtraction(paper_id=p.id, title=p.title, claims=[f"Claim from {p.id}"])
+        Claim(paper_id=p.id, text=f"Claim from {p.id}", rhetorical_type=RhetoricalType.OWN_FINDING)
         for p in papers
     ]
     synthesis = SynthesisOutput(
-        consensus=["Consensus 1"],
-        contradictions=[],
-        open_gaps=["Gap 1"],
+        open_gaps=[OpenGapCandidate(text="Gap 1")],
     )
     report = ResearchReport(
         question="What are recent advances in NLP?",

@@ -12,7 +12,7 @@ from typing import Any, Optional
 
 from app.config import Settings, get_settings
 from app.evaluation.context_validator import ContextValidatorEngine
-from app.evaluation.exemplar_store import VectorExemplarStore
+from app.evaluation.exemplar_store import FixedExemplarStore
 from app.evaluation.semantic_checker import evaluate_full_report
 from app.models import ResearchReport
 from app.store import SQLiteReportStore
@@ -54,7 +54,7 @@ def save_detailed_evaluation_log(
     detailed_eval_records: list[dict[str, Any]],
     overall_metrics: dict[str, Any],
     domain_breakdown: dict[str, dict[str, Any]],
-    evaluator_model: str = "gpt-4.1-mini",
+    evaluator_model: str = "gemini/gemini-2.5-flash",
     log_dir: str = "logs",
 ) -> Path:
     """Save full hierarchical sentence-level and paper-level evaluation trace to JSON."""
@@ -138,13 +138,13 @@ async def run_benchmark(
     print(f"Matched reports:     {len(matched_pairs)} / {len(questions)}")
     print(f"Database source:     {db_path}")
     print(f"Output target:       {output_file}")
-    print(f"Evaluator LLM:       gpt-4.1-mini (VeriFact-CoT)")
+    print(f"Evaluator LLM:       gemini/gemini-2.5-flash (VeriFact-CoT)")
     print("=" * 75)
 
-    print("\n[INFO] Initializing Vector Exemplar Store (BAAI/bge-small-en-v1.5)...")
-    exemplar_store = VectorExemplarStore()
-    await exemplar_store.initialize()
-    validator = ContextValidatorEngine(model="gpt-4.1-mini")
+    print("\n[INFO] Loading Fixed Few-Shot Exemplar Store (CS-domain only)...")
+    exemplar_store = FixedExemplarStore()
+    exemplar_store.load_exemplars()
+    validator = ContextValidatorEngine()
 
     reports_evaluated: list[dict[str, Any]] = []
     detailed_eval_records: list[dict[str, Any]] = []
@@ -281,7 +281,7 @@ async def run_benchmark(
     # 3. Final Summary Structure
     summary = {
         "benchmark_timestamp": datetime.now(timezone.utc).isoformat(),
-        "evaluator_model": "gpt-4.1-mini",
+        "evaluator_model": "gemini/gemini-2.5-flash",
         "sample_count": len(reports_evaluated),
         "overall_metrics": overall_metrics,
         "domain_breakdown": domain_breakdown,
@@ -306,7 +306,7 @@ async def run_benchmark(
         detailed_eval_records=detailed_eval_records,
         overall_metrics=overall_metrics,
         domain_breakdown=domain_breakdown,
-        evaluator_model="gpt-4.1-mini",
+        evaluator_model="gemini/gemini-2.5-flash",
         log_dir=log_dir,
     )
 
