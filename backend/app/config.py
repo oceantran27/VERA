@@ -21,8 +21,10 @@ class Settings(BaseSettings):
     embedding_model: Optional[str] = Field(default=None, alias="EMBEDDING_MODEL")
     local_embedding_model: str = Field(default="BAAI/bge-small-en-v1.5", alias="LOCAL_EMBEDDING_MODEL")
     semantic_scholar_api_key: Optional[str] = Field(default=None, alias="SEMANTIC_SCHOLAR_API_KEY")
+    gemini_api_key: Optional[str] = Field(default=None, alias="GEMINI_API_KEY")
     qdrant_url: str = Field(default="http://localhost:6333", alias="QDRANT_URL")
     report_db_path: str = Field(default="data/researchpilot.db", alias="REPORT_DB_PATH")
+    pipeline_log_dir: str = Field(default="logs/full-pipeline", alias="PIPELINE_LOG_DIR")
 
     @property
     def cors_origins(self) -> list[str]:

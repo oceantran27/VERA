@@ -1,6 +1,6 @@
-from __future__ import annotations
-
+import json
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Optional, Protocol
@@ -97,18 +97,42 @@ class SQLiteReportStore:
         with self._lock:
             with self._connect() as connection:
                 rows = connection.execute("SELECT payload FROM reports").fetchall()
-        reports = [ResearchReport.model_validate_json(row[0]) for row in rows]
-        reports.sort(key=lambda item: item.created_at, reverse=True)
-        return [
-            ReportSummary(
-                id=report.id,
-                question=report.question,
-                created_at=report.created_at,
-                paper_count=len(report.papers),
-                warning_count=len(report.warnings),
-            )
-            for report in reports[:limit]
-        ]
+        summaries: list[ReportSummary] = []
+        for row in rows:
+            try:
+                report = ResearchReport.model_validate_json(row[0])
+                summaries.append(
+                    ReportSummary(
+                        id=report.id,
+                        question=report.question,
+                        created_at=report.created_at,
+                        paper_count=len(report.papers),
+                        warning_count=len(report.warnings),
+                    )
+                )
+            except Exception:
+                try:
+                    data = json.loads(row[0])
+                    created_at_val = data.get("created_at")
+                    if isinstance(created_at_val, str):
+                        created_at_dt = datetime.fromisoformat(
+                            created_at_val.replace("Z", "+00:00")
+                        )
+                    else:
+                        created_at_dt = datetime.now(timezone.utc)
+                    summaries.append(
+                        ReportSummary(
+                            id=data.get("id", ""),
+                            question=data.get("question", ""),
+                            created_at=created_at_dt,
+                            paper_count=len(data.get("papers", [])),
+                            warning_count=len(data.get("warnings", [])),
+                        )
+                    )
+                except Exception:
+                    continue
+        summaries.sort(key=lambda item: item.created_at, reverse=True)
+        return summaries[:limit]
 
     def clear(self) -> None:
         with self._lock:

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import re
-from app.evaluation.eval_models import ParsedSentence
+
+from pydantic import BaseModel, Field
 
 # Known abbreviations in academic / scientific text
 ACADEMIC_ABBREVIATIONS = [
@@ -42,6 +43,15 @@ CITATION_TAG_PATTERN = re.compile(r"\[R(\d+)\]")
 
 # Placeholder for protected periods
 PERIOD_PLACEHOLDER = "___PERIOD_PLACEHOLDER___"
+
+
+class ParsedSentence(BaseModel):
+    sentence_id: int
+    text: str
+    clean_text: str
+    citation_labels: list[str] = Field(default_factory=list)
+    start_char: int = 0
+    end_char: int = 0
 
 
 def extract_citation_labels(text: str) -> list[str]:
@@ -88,7 +98,7 @@ def split_scientific_sentences(text: str) -> list[ParsedSentence]:
 
     # First, split by double newlines (paragraphs) to respect paragraph boundaries
     paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
-    
+
     parsed_sentences: list[ParsedSentence] = []
     sentence_id = 1
     current_char_offset = 0

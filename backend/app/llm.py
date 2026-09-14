@@ -83,12 +83,42 @@ def dspy_context(settings: Settings) -> AbstractContextManager:
 
 
 def parse_json_payload(raw_text: str, schema: type[BaseModel]) -> BaseModel:
+    import re
+
+    try:
+        import json_repair
+    except ImportError:
+        json_repair = None
+
     text = raw_text.strip()
+    if "```" in text:
+        match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
+        if match:
+            text = match.group(1).strip()
+
     start = text.find("{")
     end = text.rfind("}")
     if start == -1 or end == -1 or end < start:
         raise ValueError(f"Model output did not contain JSON: {raw_text}")
-    payload = json.loads(text[start : end + 1])
+
+    json_str = text[start : end + 1]
+
+    payload = None
+    try:
+        payload = json.loads(json_str, strict=False)
+    except Exception:
+        if json_repair is not None:
+            try:
+                payload = json_repair.loads(json_str)
+            except Exception:
+                payload = None
+
+        if payload is None:
+            cleaned = re.sub(r'\\(?![/"\\bfnrt]|u[0-9a-fA-F]{4})', r'\\\\', json_str)
+            cleaned = re.sub(r",\s*}", "}", cleaned)
+            cleaned = re.sub(r",\s*]", "]", cleaned)
+            payload = json.loads(cleaned, strict=False)
+
     try:
         return schema.model_validate(payload)
     except ValidationError as exc:

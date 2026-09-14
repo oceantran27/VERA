@@ -7,7 +7,7 @@ from qdrant_client import QdrantClient
 from qdrant_client.http.models import Distance, PointStruct, VectorParams
 
 from app.embeddings import EmbeddingService
-from app.models import Paper, PaperExtraction, ReportSearchHit, ReportSummary, ResearchReport
+from app.models import Claim, Paper, ReportSearchHit, ReportSummary, ResearchReport
 
 
 class QdrantArtifactStore:
@@ -37,9 +37,7 @@ class QdrantArtifactStore:
             text = "\n\n".join(
                 [
                     report.question,
-                    "\n".join(report.synthesis.consensus),
-                    "\n".join(report.synthesis.contradictions),
-                    "\n".join(report.synthesis.open_gaps),
+                    "\n".join(gap.text for gap in report.synthesis.open_gaps),
                     report.related_work_markdown,
                 ]
             )
@@ -50,15 +48,17 @@ class QdrantArtifactStore:
         self,
         report_id: str,
         papers: list[Paper],
-        extractions: list[PaperExtraction],
+        extractions: list[Claim],
     ) -> None:
         vectors = await self._paper_vectors(papers)
         vector_size = len(vectors[0]) if vectors else 1
         self._ensure_collection(self.papers_collection, vector_size)
-        extraction_lookup = {item.paper_id: item for item in extractions}
+        claims_by_paper: dict[str, list[Claim]] = {}
+        for claim in extractions:
+            claims_by_paper.setdefault(claim.paper_id, []).append(claim)
         points = []
         for paper, vector in zip(papers, vectors):
-            extraction = extraction_lookup.get(paper.id)
+            claims = claims_by_paper.get(paper.id, [])
             points.append(
                 PointStruct(
                     id=self._stable_uuid(report_id, paper.id),
@@ -66,7 +66,7 @@ class QdrantArtifactStore:
                     payload={
                         "report_id": report_id,
                         "paper": paper.model_dump(mode="json"),
-                        "extraction": extraction.model_dump(mode="json") if extraction else None,
+                        "claims": [claim.model_dump(mode="json") for claim in claims],
                     },
                 )
             )
