@@ -17,8 +17,7 @@ backend/data/
 logs/
 backend/logs/
 paper/
-CLAUDE.md
-.claude/
+.claude/settings.local.json
 Claude outputs/
 **/Claude outputs/
 backend/app/evaluation/data/
