@@ -111,13 +111,13 @@ class SearchAgent:
     ARXIV_CATEGORY = "cs.*"
     MAX_TERMS = 12
     ARXIV_STRICT_TERMS = 5
-    ARXIV_REQUEST_GAP_SECONDS = 3.0  # arXiv API manual: "incorporate a 3 second delay" between repeated calls
-    # Conservative placeholder between sequential Semantic Scholar queries; the real limit with a key is
-    # unverified (unauthenticated calls returned HTTP 429 in testing). Tune after a live run.
-    S2_REQUEST_GAP_SECONDS = 1.0
-    # Waits before re-sending a Semantic Scholar request that got HTTP 429 (a numeric Retry-After header wins).
-    # Placeholder values, unverified against Semantic Scholar's documented limits.
-    S2_RETRY_DELAYS = (2.0, 5.0)
+    # Gaps between any two HTTP requests of one source, retries included (DEC-ARCH-14). arXiv manual asks for 3 s;
+    # both values are the user's choice and unverified against the providers' documented limits.
+    ARXIV_REQUEST_GAP_SECONDS = 3.5
+    S2_REQUEST_GAP_SECONDS = 1.5
+    # Wait before the single re-send of a Semantic Scholar request that got HTTP 429 (a numeric Retry-After wins).
+    # Placeholder value, unverified.
+    S2_RETRY_DELAY_SECONDS = 2.0
 
     _STOP_WORDS = frozenset({
         "what", "how", "do", "does", "did", "are", "is", "was", "were", "the",
@@ -132,13 +132,11 @@ class SearchAgent:
     def __init__(
         self,
         semantic_scholar_api_key: Optional[str] = None,
-        restrict_to_cs: bool = True,
         settings: Optional[Settings] = None,
         embedder: Optional["EmbeddingService"] = None,
         planner: Optional[Callable[[str], Awaitable[QueryPlan]]] = None,
     ) -> None:
         self.semantic_scholar_api_key = semantic_scholar_api_key
-        self.restrict_to_cs = restrict_to_cs
         self.settings = settings
         self.embedder = embedder
         # Planning is opt-in: a bare SearchAgent() keeps the single deterministic query (DEC-ARCH-12).
@@ -148,14 +146,18 @@ class SearchAgent:
 
         self.planner = planner
         self._next_arxiv_slot = 0.0
+        self._next_s2_slot = 0.0
 
     @classmethod
-    def _extract_terms(cls, question: str) -> list[tuple[str, bool]]:
-        """Return (term, is_priority) in question order, at most MAX_TERMS.
+    def _extract_terms(
+        cls, question: str, use_case: bool = False, max_terms: Optional[int] = None
+    ) -> list[tuple[str, bool]]:
+        """Return (term, is_priority) in question order, truncated to `max_terms` when given.
 
-        Priority terms (compounds, acronyms/camel-case names, digits, capitalised
-        words after the first) are what a keyword engine must not lose, so they
-        survive truncation first.
+        Priority terms (compounds, digits and, with `use_case`, acronyms/camel-case names and
+        capitalised words after the first) are what a keyword engine must not lose, so they
+        survive truncation first. `use_case` is for text a person typed (the question); planner
+        queries are lowercase keyword phrases, so their priority never depends on case (DEC-ARCH-14).
         """
         seen: set[str] = set()
         terms: list[tuple[str, bool]] = []
@@ -168,21 +170,24 @@ class SearchAgent:
             if key in seen:
                 continue
             seen.add(key)
-            priority = (
-                compound
-                or any(ch.isupper() for ch in term[1:])
-                or any(ch.isdigit() for ch in term)
-                or (index > 0 and term[0].isupper())
-            )
+            priority = compound or any(ch.isdigit() for ch in term)
+            if use_case:
+                priority = priority or any(ch.isupper() for ch in term[1:]) or (index > 0 and term[0].isupper())
             terms.append((term, priority))
-        if len(terms) > cls.MAX_TERMS:
-            keep = set([i for i, (_, pri) in enumerate(terms) if pri][: cls.MAX_TERMS])
+        if max_terms is not None and len(terms) > max_terms:
+            keep = set([i for i, (_, pri) in enumerate(terms) if pri][:max_terms])
             for i in range(len(terms)):
-                if len(keep) >= cls.MAX_TERMS:
+                if len(keep) >= max_terms:
                     break
                 keep.add(i)
             terms = [terms[i] for i in sorted(keep)]
         return terms
+
+    @classmethod
+    def _fallback_query(cls, question: str) -> str:
+        """Keyword form of a raw question, used only when the planner failed; capped so the arXiv OR query stays small."""
+        terms = [term for term, _ in cls._extract_terms(question, use_case=True, max_terms=cls.MAX_TERMS)]
+        return " ".join(terms) if terms else question
 
     @classmethod
     def _clean_query(cls, question: str) -> str:
@@ -191,7 +196,7 @@ class SearchAgent:
         return " ".join(terms) if terms else question
 
     @classmethod
-    def _arxiv_query(cls, question: str, strict: bool, restrict_to_cs: bool = True) -> Optional[str]:
+    def _arxiv_query(cls, question: str, strict: bool) -> Optional[str]:
         """Fielded arXiv query: strict = AND of the most distinctive terms, else OR of all."""
         terms = cls._extract_terms(question)
         if not terms:
@@ -209,15 +214,14 @@ class SearchAgent:
             f'all:"{t.replace("-", " ")}"' if ("-" in t or "'" in t) else f"all:{t}"
             for t in chosen
         ]
-        body = f"({joiner.join(rendered)})"
-        return f"{body} AND cat:{cls.ARXIV_CATEGORY}" if restrict_to_cs else body
+        return f"({joiner.join(rendered)}) AND cat:{cls.ARXIV_CATEGORY}"
 
     def _repair_plan(self, question: str, plan: QueryPlan) -> QueryPlan:
         """Append priority terms of the question (compounds, acronyms, names) the LLM dropped to the normalized query."""
         union = " ".join(plan.queries).lower().replace("-", " ")
         missing = [
             term
-            for term, priority in self._extract_terms(question)
+            for term, priority in self._extract_terms(question, use_case=True)
             if priority and term.lower().replace("-", " ") not in union
         ]
         if not missing:
@@ -259,14 +263,14 @@ class SearchAgent:
         queries: list[str],
         limit: int,
         source_name: str,
-        gap_seconds: float,
     ) -> tuple[list[list[Paper]], list[str]]:
-        """Run every query against one source sequentially; a failing query is a warning, not a crash."""
+        """Run every query against one source sequentially; a failing query is a warning, not a crash.
+
+        The gap between requests is enforced per HTTP request inside `search` (`_s2_throttle`, `_arxiv_throttle`).
+        """
         batches: list[list[Paper]] = []
         errors: list[str] = []
-        for index, query in enumerate(queries):
-            if index and gap_seconds:
-                await asyncio.sleep(gap_seconds)
+        for query in queries:
             try:
                 batches.append(await search(client, query, limit))
             except Exception as exc:
@@ -282,76 +286,54 @@ class SearchAgent:
     async def run(self, question: str, limit: int = 10) -> SearchResults:
         warnings: list[str] = []
         plan = await self._plan(question, warnings)
-        queries = plan.queries if plan else [question]
+        # A planner failure falls back to one keyword query; ranking still uses the raw question.
+        queries = plan.queries if plan else [self._fallback_query(question)]
+        rank_query = plan.normalized_query if plan else question
         async with httpx.AsyncClient(
             timeout=30.0,
             follow_redirects=True,
             headers={"User-Agent": self.USER_AGENT},
         ) as client:
             (semantic_batches, semantic_warnings), (arxiv_batches, arxiv_warnings) = await asyncio.gather(
-                self._search_queries(
-                    self._search_semantic_scholar, client, queries, limit, "Semantic Scholar", self.S2_REQUEST_GAP_SECONDS
-                ),
-                self._search_queries(self._search_arxiv, client, queries, limit, "arXiv", 0.0),
+                self._search_queries(self._search_semantic_scholar, client, queries, limit, "Semantic Scholar"),
+                self._search_queries(self._search_arxiv, client, queries, limit, "arXiv"),
             )
         warnings += semantic_warnings + arxiv_warnings
         per_query = [semantic_batches[i] + arxiv_batches[i] for i in range(len(queries))]
 
-        if plan is None:
-            papers = self._dedupe_and_limit([paper for batch in per_query for paper in batch], limit)
-        else:
-            papers = await self._select_papers(plan, per_query, limit, warnings)
+        papers = await self._rank_papers(rank_query, per_query, limit, warnings)
         if not papers:
-            warning_text = "; ".join(warnings) if warnings else "No papers with abstracts were found."
-            raise RuntimeError(f"SearchAgent could not retrieve papers. {warning_text}")
+            message = "No papers found within the system scope (Computer Science)."
+            raise RuntimeError(" ".join([message, *warnings]))
         return SearchResults(papers=papers, warnings=warnings, query_plan=plan)
 
-    async def _select_papers(
+    async def _rank_papers(
         self,
-        plan: QueryPlan,
+        rank_query: str,
         per_query: list[list[Paper]],
         limit: int,
         warnings: list[str],
     ) -> list[Paper]:
-        """Pick `limit` papers: cosine to the normalized query, with one guaranteed slot per sub-query."""
-        candidates: dict[str, Paper] = {}
-        found_by: dict[str, set[int]] = {}
-        canonical: dict[str, str] = {}  # any dedupe key of a paper -> the key of the candidate kept
-        for index, batch in enumerate(per_query):
-            for paper in batch:
-                keys = self._dedupe_keys(paper)
-                kept = next((canonical[key] for key in keys if key in canonical), keys[0])
-                candidates.setdefault(kept, paper)
-                for key in keys:
-                    canonical.setdefault(key, kept)
-                found_by.setdefault(kept, set()).add(index)
-        if len(candidates) <= limit:
-            return list(candidates.values())
+        """Merge every query's papers, drop duplicates, and keep at most `limit` by cosine(query, abstract) (DEC-ARCH-14).
 
-        keys = list(candidates)
-        scores = await self._cosine_scores(plan.normalized_query, [candidates[key] for key in keys], warnings)
+        The sub-queries only widen the candidate pool; a paper's score does not depend on which query found it.
+        """
+        flat = [paper for batch in per_query for paper in batch if paper.abstract.strip()]
+        candidates = self._dedupe_and_limit(flat, len(flat))
+        if len(candidates) <= limit:
+            return candidates
+        scores = await self._cosine_scores(rank_query, candidates, warnings)
         if scores is None:
             return self._round_robin(per_query, limit)
-        score = dict(zip(keys, scores))
-
-        chosen: list[str] = []
-        for sub_index in (1, 2):  # query 0 is the normalized query; 1 and 2 are the sub-queries
-            if len(chosen) >= limit:
-                break
-            pool = [key for key in keys if sub_index in found_by[key] and key not in chosen]
-            if pool:
-                chosen.append(max(pool, key=score.__getitem__))
-        remaining = sorted((key for key in keys if key not in chosen), key=score.__getitem__, reverse=True)
-        chosen += remaining[: limit - len(chosen)]
-        chosen.sort(key=score.__getitem__, reverse=True)
-        return [candidates[key] for key in chosen]
+        order = sorted(range(len(candidates)), key=scores.__getitem__, reverse=True)
+        return [candidates[i] for i in order[:limit]]
 
     async def _cosine_scores(self, query: str, papers: list[Paper], warnings: list[str]) -> Optional[list[float]]:
         if self.embedder is None:
             warnings.append("No embedder available; merging candidates round-robin instead of by cosine.")
             return None
         try:
-            vectors = await self.embedder.embed_texts([query] + [f"{p.title}. {p.abstract}" for p in papers])
+            vectors = await self.embedder.embed_texts([query] + [paper.abstract for paper in papers])
         except Exception as exc:
             warnings.append(f"Embedding failed ({exc}); merging candidates round-robin instead of by cosine.")
             return None
@@ -371,6 +353,14 @@ class SearchAgent:
         if slot > now:
             await asyncio.sleep(slot - now)
 
+    async def _s2_throttle(self) -> None:
+        """Keep S2_REQUEST_GAP_SECONDS between any two Semantic Scholar requests of this agent, retries included."""
+        now = time.monotonic()
+        slot = max(now, self._next_s2_slot)
+        self._next_s2_slot = slot + self.S2_REQUEST_GAP_SECONDS
+        if slot > now:
+            await asyncio.sleep(slot - now)
+
     async def _search_semantic_scholar(
         self,
         client: httpx.AsyncClient,
@@ -381,61 +371,50 @@ class SearchAgent:
         if self.semantic_scholar_api_key:
             headers["x-api-key"] = self.semantic_scholar_api_key
 
+        # Always restricted to Computer Science, with no unfiltered retry (DEC-ARCH-14). Only an empty result
+        # (no hit, or hits without abstract) tries the raw question once more; a failed request is raised at once.
         cleaned = self._clean_query(question)
-        field = self.S2_FIELD_OF_STUDY if self.restrict_to_cs else None
-        attempts: list[tuple[str, Optional[str]]] = [(cleaned, field)]
-        if question != cleaned:
-            attempts.append((question, field))
-        if field:
-            attempts.append((cleaned, None))
+        queries = [cleaned] if question == cleaned else [cleaned, question]
         results: list[Paper] = []
 
-        for query_text, fos in attempts:
-            try:
-                params = {
-                    "query": query_text,
-                    "limit": limit,
-                    "fields": "paperId,title,abstract,url,year,authors,externalIds",
-                }
-                if fos:
-                    params["fieldsOfStudy"] = fos
-                response = await self._get_semantic_scholar(client, params, headers)
-                response.raise_for_status()
-                payload = response.json()
-                data = payload.get("data", [])
-
-                for item in data:
-                    abstract = (item.get("abstract") or "").strip()
-                    if not abstract:
-                        continue
-                    results.append(
-                        Paper(
-                            id=item["paperId"],
-                            title=item.get("title", "Untitled"),
-                            abstract=abstract,
-                            source="semantic_scholar",
-                            url=item.get("url"),
-                            year=item.get("year"),
-                            authors=[author.get("name", "") for author in item.get("authors", []) if author.get("name")],
-                            doi=(item.get("externalIds") or {}).get("DOI"),
-                        )
+        for query_text in queries:
+            params = {
+                "query": query_text,
+                "limit": limit,
+                "fields": "paperId,title,abstract,url,year,authors,externalIds",
+                "fieldsOfStudy": self.S2_FIELD_OF_STUDY,
+            }
+            response = await self._get_semantic_scholar(client, params, headers)
+            response.raise_for_status()
+            for item in response.json().get("data", []):
+                abstract = (item.get("abstract") or "").strip()
+                if not abstract:
+                    continue
+                results.append(
+                    Paper(
+                        id=item["paperId"],
+                        title=item.get("title", "Untitled"),
+                        abstract=abstract,
+                        source="semantic_scholar",
+                        url=item.get("url"),
+                        year=item.get("year"),
+                        authors=[author.get("name", "") for author in item.get("authors", []) if author.get("name")],
+                        doi=(item.get("externalIds") or {}).get("DOI"),
                     )
-                if results:
-                    break
-            except Exception as exc:
-                if (query_text, fos) == attempts[-1]:
-                    raise exc
+                )
+            if results:
+                break
 
         return results
 
     async def _get_semantic_scholar(self, client: httpx.AsyncClient, params: dict, headers: dict):
-        """GET with a short back-off on HTTP 429; any other status is returned for the caller to judge."""
+        """GET; on HTTP 429 wait once and re-send once. Any other status is returned for the caller to judge."""
+        await self._s2_throttle()
         response = await client.get(self.SEMANTIC_SCHOLAR_URL, params=params, headers=headers)
-        for delay in self.S2_RETRY_DELAYS:
-            if getattr(response, "status_code", None) != 429:
-                break
+        if getattr(response, "status_code", None) == 429:
             retry_after = response.headers.get("Retry-After", "")
-            await asyncio.sleep(float(retry_after) if retry_after.isdigit() else delay)
+            await asyncio.sleep(float(retry_after) if retry_after.isdigit() else self.S2_RETRY_DELAY_SECONDS)
+            await self._s2_throttle()
             response = await client.get(self.SEMANTIC_SCHOLAR_URL, params=params, headers=headers)
         return response
 
@@ -445,12 +424,12 @@ class SearchAgent:
         question: str,
         limit: int,
     ) -> list[Paper]:
-        strict_q = self._arxiv_query(question, strict=True, restrict_to_cs=self.restrict_to_cs)
+        strict_q = self._arxiv_query(question, strict=True)
         if strict_q is None:
-            strict_q = f"all:{question}"
+            strict_q = f"all:{question} AND cat:{self.ARXIV_CATEGORY}"
             loose_q = None
         else:
-            loose_q = self._arxiv_query(question, strict=False, restrict_to_cs=self.restrict_to_cs)
+            loose_q = self._arxiv_query(question, strict=False)
 
         papers = await self._fetch_arxiv(client, strict_q, limit)
         if len(papers) < limit and loose_q and loose_q != strict_q:
@@ -506,10 +485,8 @@ class SearchAgent:
                     )
                 return results
 
-            except Exception as exc:
+            except Exception as exc:  # one re-send for any failure; `_arxiv_throttle` spaces it from the first try
                 last_exception = exc
-                if attempt < max_attempts:
-                    await asyncio.sleep(2.0)
 
         if last_exception:
             raise last_exception

@@ -71,35 +71,64 @@ def test_arxiv_query_quotes_compounds_and_filters_to_cs() -> None:
 
     assert 'all:"top k"' in strict and strict.endswith("AND cat:cs.*")
     assert " OR " in loose and "all:generation" in loose
-    assert "cat:" not in SearchAgent._arxiv_query(BEAM_Q, strict=True, restrict_to_cs=False)
+    assert loose.endswith("AND cat:cs.*")
 
 
 @pytest.mark.anyio
-async def test_semantic_scholar_sends_field_filter_and_falls_back_without_it() -> None:
+async def test_semantic_scholar_always_filters_to_cs_and_retries_the_raw_question_once_when_empty() -> None:
     calls: list[dict] = []
 
     class FakeResponse:
-        def __init__(self, data):
-            self._data = data
-
         def raise_for_status(self) -> None:
             return None
 
         def json(self):
-            return {"data": self._data}
+            return {"data": []}
 
     class FakeClient:
         async def get(self, url, params=None, headers=None):
             calls.append(params)
-            if "fieldsOfStudy" in params:
-                return FakeResponse([])
-            return FakeResponse([{"paperId": "p1", "title": "T", "abstract": "A"}])
+            return FakeResponse()
 
-    papers = await SearchAgent()._search_semantic_scholar(FakeClient(), BEAM_Q, 10)
+    agent = SearchAgent()
+    agent.S2_REQUEST_GAP_SECONDS = 0
+    papers = await agent._search_semantic_scholar(FakeClient(), BEAM_Q, 10)
 
-    assert [p.id for p in papers] == ["p1"]
-    assert calls[0]["fieldsOfStudy"] == "Computer Science"
-    assert "fieldsOfStudy" not in calls[-1]
+    assert papers == []
+    assert [call["query"] for call in calls] == [SearchAgent._clean_query(BEAM_Q), BEAM_Q]
+    assert all(call["fieldsOfStudy"] == "Computer Science" for call in calls)
+
+
+def test_request_gaps_and_scope_defaults() -> None:
+    assert SearchAgent.S2_REQUEST_GAP_SECONDS == 1.5
+    assert SearchAgent.ARXIV_REQUEST_GAP_SECONDS == 3.5
+    assert "restrict_to_cs" not in SearchAgent.__init__.__code__.co_varnames
+
+
+def test_extract_terms_does_not_truncate_unless_asked_and_keeps_priority_terms() -> None:
+    question = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi top-k"
+
+    assert len(SearchAgent._extract_terms(question)) == 17
+    capped = SearchAgent._extract_terms(question, max_terms=12)
+    assert len(capped) == 12 and ("top-k", True) in capped
+
+
+def test_extract_terms_detects_names_by_case_only_when_asked() -> None:
+    question = "How does AlexNet compare with ResNet on ImageNet in 2015"
+
+    by_case = dict(SearchAgent._extract_terms(question, use_case=True))
+    without_case = dict(SearchAgent._extract_terms(question))
+
+    assert by_case["AlexNet"] and by_case["ResNet"] and by_case["2015"]
+    assert not without_case["AlexNet"] and without_case["2015"]
+
+
+def test_fallback_query_is_capped_and_keeps_named_entities() -> None:
+    long_question = "What is " + " ".join(f"w{chr(97 + i) * 2}" for i in range(20)) + " AlexNet"
+
+    terms = SearchAgent._fallback_query(long_question).split()
+
+    assert len(terms) == SearchAgent.MAX_TERMS and "AlexNet" in terms
 
 
 # --- Query planner (DEC-ARCH-13) ---
@@ -243,61 +272,94 @@ async def test_plan_is_cached_per_question_and_model(tmp_path) -> None:
     assert calls == ["question"]
 
 
+def _scored(name: str, source: str = "semantic_scholar") -> Paper:
+    """A paper whose abstract is its name, so `_FakeEmbedder` can look the score up."""
+    return Paper(id=f"{source}-{name}", title=f"Title of {name}", abstract=name, source=source)
+
+
 class _FakeEmbedder:
-    """Query vector [1, 0]; a paper whose title maps to score s gets [s, sqrt(1 - s^2)] so cosine == s."""
+    """Query vector [1, 0]; a paper whose abstract maps to score s gets [s, sqrt(1 - s^2)] so cosine == s."""
 
     def __init__(self, scores: dict[str, float]) -> None:
         self.scores = scores
+        self.texts: list[str] = []
 
     async def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        self.texts = texts
         vectors = [[1.0, 0.0]]
         for text in texts[1:]:
-            score = self.scores[text.split(".")[0]]
+            score = self.scores[text]
             vectors.append([score, (1 - score * score) ** 0.5])
         return vectors
 
 
 @pytest.mark.anyio
-async def test_select_papers_reserves_one_slot_per_sub_query_then_fills_by_cosine() -> None:
-    plan = QueryPlan(normalized_query="norm q", sub_queries=["sub one", "sub two"])
-    a, b, c, d, e = (_paper(name) for name in "ABCDE")
-    per_query = [[a, b, c], [d], [e]]
+async def test_rank_papers_keeps_top_by_cosine_on_abstract_regardless_of_which_query_found_them() -> None:
+    per_query = [[_scored("A"), _scored("B"), _scored("C")], [_scored("D")], [_scored("E")]]
     embedder = _FakeEmbedder({"A": 0.9, "B": 0.8, "C": 0.7, "D": 0.1, "E": 0.2})
     agent = SearchAgent(embedder=embedder)
 
-    papers = await agent._select_papers(plan, per_query, limit=3, warnings=[])
+    papers = await agent._rank_papers("norm q", per_query, limit=3, warnings=[])
 
-    assert [p.title for p in papers] == ["A", "E", "D"]
+    assert [p.abstract for p in papers] == ["A", "B", "C"]  # no slot is reserved for the sub-queries' papers
+    assert embedder.texts == ["norm q", "A", "B", "C", "D", "E"]  # abstract only, no title
 
 
 @pytest.mark.anyio
-async def test_select_papers_returns_everything_without_embedding_when_few_candidates() -> None:
+async def test_rank_papers_returns_everything_without_embedding_when_few_candidates() -> None:
     class ExplodingEmbedder:
         async def embed_texts(self, texts):
             raise AssertionError("not needed")
 
-    plan = QueryPlan(normalized_query="norm q", sub_queries=["sub one", "sub two"])
     agent = SearchAgent(embedder=ExplodingEmbedder())
 
-    papers = await agent._select_papers(plan, [[_paper("A")], [_paper("B")], [_paper("A")]], limit=10, warnings=[])
+    papers = await agent._rank_papers("q", [[_paper("A")], [_paper("B")], [_paper("A")]], limit=10, warnings=[])
 
     assert [p.title for p in papers] == ["A", "B"]
 
 
 @pytest.mark.anyio
-async def test_select_papers_round_robins_when_embedding_fails() -> None:
+async def test_rank_papers_round_robins_when_embedding_fails() -> None:
     class BrokenEmbedder:
         async def embed_texts(self, texts):
             raise RuntimeError("no model")
 
-    plan = QueryPlan(normalized_query="norm q", sub_queries=["sub one", "sub two"])
     per_query = [[_paper("A"), _paper("B")], [_paper("C"), _paper("D")], [_paper("E"), _paper("F")]]
     warnings: list[str] = []
 
-    papers = await SearchAgent(embedder=BrokenEmbedder())._select_papers(plan, per_query, limit=4, warnings=warnings)
+    papers = await SearchAgent(embedder=BrokenEmbedder())._rank_papers("q", per_query, limit=4, warnings=warnings)
 
     assert [p.title for p in papers] == ["A", "C", "E", "B"]
     assert warnings == ["Embedding failed (no model); merging candidates round-robin instead of by cosine."]
+
+
+@pytest.mark.anyio
+async def test_run_ranks_by_the_raw_question_when_the_planner_failed() -> None:
+    async def planner(question: str) -> QueryPlan:
+        raise RuntimeError("no api key")
+
+    async def fake_s2(client, query, limit):
+        return [_scored(name) for name in "ABC"]
+
+    embedder = _FakeEmbedder({"A": 0.1, "B": 0.9, "C": 0.5})
+    agent = SearchAgent(planner=planner, embedder=embedder)
+    agent._search_semantic_scholar = fake_s2
+    agent._search_arxiv = AsyncMock(return_value=[])
+
+    results = await agent.run("my question", limit=2)
+
+    assert [p.abstract for p in results.papers] == ["B", "C"]
+    assert embedder.texts[0] == "my question"
+
+
+@pytest.mark.anyio
+async def test_run_raises_a_scope_message_when_no_paper_is_found() -> None:
+    agent = SearchAgent()
+    agent._search_semantic_scholar = AsyncMock(return_value=[])
+    agent._search_arxiv = AsyncMock(return_value=[])
+
+    with pytest.raises(RuntimeError, match="within the system scope"):
+        await agent.run("question", limit=10)
 
 
 @pytest.mark.anyio
@@ -324,20 +386,18 @@ def test_dedupe_collapses_the_same_paper_across_sources_despite_title_markup() -
 
 
 @pytest.mark.anyio
-async def test_select_papers_does_not_spend_slots_on_cross_source_duplicates() -> None:
-    plan = QueryPlan(normalized_query="norm q", sub_queries=["sub one", "sub two"])
+async def test_rank_papers_does_not_spend_slots_on_cross_source_duplicates() -> None:
     s2 = Paper(id="s2", title="Same Paper", abstract="x", source="semantic_scholar", doi="10.1/x")
     ax = Paper(id="ax", title="Same  Paper", abstract="x", source="arxiv")
     per_query = [[s2, ax], [_paper("B")], [_paper("C")]]
-    agent = SearchAgent(embedder=_FakeEmbedder({"Same Paper": 0.9, "Same  Paper": 0.9, "B": 0.5, "C": 0.4}))
 
-    papers = await agent._select_papers(plan, per_query, limit=10, warnings=[])
+    papers = await SearchAgent()._rank_papers("norm q", per_query, limit=10, warnings=[])
 
-    assert [p.id for p in papers] == ["s2", f"semantic_scholar-B", f"semantic_scholar-C"]
+    assert [p.id for p in papers] == ["s2", "semantic_scholar-B", "semantic_scholar-C"]
 
 
 @pytest.mark.anyio
-async def test_semantic_scholar_retries_after_http_429() -> None:
+async def test_semantic_scholar_retries_once_after_http_429() -> None:
     class FakeResponse:
         def __init__(self, status_code: int, data=None) -> None:
             self.status_code = status_code
@@ -360,9 +420,49 @@ async def test_semantic_scholar_retries_after_http_429() -> None:
             return responses[len(calls) - 1]
 
     agent = SearchAgent()
-    agent.S2_RETRY_DELAYS = (0.0, 0.0)
+    agent.S2_RETRY_DELAY_SECONDS = 0.0
+    agent.S2_REQUEST_GAP_SECONDS = 0
 
     papers = await agent._search_semantic_scholar(FakeClient(), BEAM_Q, 10)
 
     assert [p.id for p in papers] == ["p1"]
     assert len(calls) == 2
+
+
+@pytest.mark.anyio
+async def test_semantic_scholar_gives_up_after_a_second_http_429() -> None:
+    class FakeResponse:
+        status_code = 429
+        headers: dict = {}
+
+        def raise_for_status(self) -> None:
+            raise RuntimeError("HTTP 429")
+
+    calls: list[dict] = []
+
+    class FakeClient:
+        async def get(self, url, params=None, headers=None):
+            calls.append(params)
+            return FakeResponse()
+
+    agent = SearchAgent()
+    agent.S2_RETRY_DELAY_SECONDS = 0.0
+    agent.S2_REQUEST_GAP_SECONDS = 0
+
+    with pytest.raises(RuntimeError, match="HTTP 429"):
+        await agent._search_semantic_scholar(FakeClient(), BEAM_Q, 10)
+
+    assert len(calls) == 2  # one send, one re-send; no retry with the raw question
+
+
+@pytest.mark.anyio
+async def test_semantic_scholar_requests_are_spaced_by_the_configured_gap() -> None:
+    agent = SearchAgent()
+    agent.S2_REQUEST_GAP_SECONDS = 0.05
+
+    started = time.perf_counter()
+    for _ in range(3):
+        await agent._s2_throttle()
+    elapsed = time.perf_counter() - started
+
+    assert elapsed >= 0.09
