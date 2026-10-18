@@ -16,20 +16,92 @@ class SearchAgent:
 
     USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
-    def __init__(self, semantic_scholar_api_key: Optional[str] = None) -> None:
-        self.semantic_scholar_api_key = semantic_scholar_api_key
+    S2_FIELD_OF_STUDY = "Computer Science"
+    ARXIV_CATEGORY = "cs.*"
+    MAX_TERMS = 12
+    ARXIV_STRICT_TERMS = 5
+    ARXIV_REQUEST_GAP_SECONDS = 3.0
 
-    @staticmethod
-    def _clean_query(question: str) -> str:
-        """Extract main search keywords from a natural language research question."""
-        stop_words = {
-            "what", "how", "do", "does", "did", "are", "is", "was", "were", "the",
-            "a", "an", "and", "or", "to", "in", "of", "for", "with", "on", "at",
-            "by", "from", "compare", "compared", "which", "between", "their", "its"
-        }
-        cleaned = re.sub(r"[^\w\s]", " ", question)
-        words = [w for w in cleaned.split() if w.lower() not in stop_words and len(w) > 1]
-        return " ".join(words[:8]) if words else question
+    _STOP_WORDS = frozenset({
+        "what", "how", "do", "does", "did", "are", "is", "was", "were", "the",
+        "a", "an", "and", "or", "to", "in", "of", "for", "with", "on", "at",
+        "by", "from", "compare", "compared", "which", "between", "their", "its",
+        "have", "has", "had", "been", "be", "can", "could", "should", "would",
+        "will", "these", "those", "that", "this", "than", "into", "across",
+    })
+    # A term is a word or a hyphenated/apostrophed compound ("top-k", "state-of-the-art").
+    _TERM_RE = re.compile(r"[^\W_]+(?:[-'][^\W_]+)*")
+
+    def __init__(
+        self,
+        semantic_scholar_api_key: Optional[str] = None,
+        restrict_to_cs: bool = True,
+    ) -> None:
+        self.semantic_scholar_api_key = semantic_scholar_api_key
+        self.restrict_to_cs = restrict_to_cs
+
+    @classmethod
+    def _extract_terms(cls, question: str) -> list[tuple[str, bool]]:
+        """Return (term, is_priority) in question order, at most MAX_TERMS.
+
+        Priority terms (compounds, acronyms/camel-case names, digits, capitalised
+        words after the first) are what a keyword engine must not lose, so they
+        survive truncation first.
+        """
+        seen: set[str] = set()
+        terms: list[tuple[str, bool]] = []
+        for index, match in enumerate(cls._TERM_RE.finditer(question)):
+            term = match.group()
+            key = term.lower()
+            compound = "-" in term or "'" in term
+            if not compound and (key in cls._STOP_WORDS or len(term) < 2):
+                continue
+            if key in seen:
+                continue
+            seen.add(key)
+            priority = (
+                compound
+                or any(ch.isupper() for ch in term[1:])
+                or any(ch.isdigit() for ch in term)
+                or (index > 0 and term[0].isupper())
+            )
+            terms.append((term, priority))
+        if len(terms) > cls.MAX_TERMS:
+            keep = set([i for i, (_, pri) in enumerate(terms) if pri][: cls.MAX_TERMS])
+            for i in range(len(terms)):
+                if len(keep) >= cls.MAX_TERMS:
+                    break
+                keep.add(i)
+            terms = [terms[i] for i in sorted(keep)]
+        return terms
+
+    @classmethod
+    def _clean_query(cls, question: str) -> str:
+        """Plain keyword query for Semantic Scholar (hyphens become spaces)."""
+        terms = [term.replace("-", " ") for term, _ in cls._extract_terms(question)]
+        return " ".join(terms) if terms else question
+
+    @classmethod
+    def _arxiv_query(cls, question: str, strict: bool, restrict_to_cs: bool = True) -> Optional[str]:
+        """Fielded arXiv query: strict = AND of the most distinctive terms, else OR of all."""
+        terms = cls._extract_terms(question)
+        if not terms:
+            return None
+        if strict:
+            chosen = [t for t, pri in terms if pri]
+            if len(chosen) < 3:
+                chosen += [t for t, pri in terms if not pri][: 3 - len(chosen)]
+            chosen = chosen[: cls.ARXIV_STRICT_TERMS]
+            joiner = " AND "
+        else:
+            chosen = [t for t, _ in terms]
+            joiner = " OR "
+        rendered = [
+            f'all:"{t.replace("-", " ")}"' if ("-" in t or "'" in t) else f"all:{t}"
+            for t in chosen
+        ]
+        body = f"({joiner.join(rendered)})"
+        return f"{body} AND cat:{cls.ARXIV_CATEGORY}" if restrict_to_cs else body
 
     async def run(self, question: str, limit: int = 10) -> SearchResults:
         async with httpx.AsyncClient(
@@ -68,24 +140,33 @@ class SearchAgent:
         if self.semantic_scholar_api_key:
             headers["x-api-key"] = self.semantic_scholar_api_key
 
-        queries_to_try = [question, self._clean_query(question)]
+        cleaned = self._clean_query(question)
+        field = self.S2_FIELD_OF_STUDY if self.restrict_to_cs else None
+        attempts: list[tuple[str, Optional[str]]] = [(cleaned, field)]
+        if question != cleaned:
+            attempts.append((question, field))
+        if field:
+            attempts.append((cleaned, None))
         results: list[Paper] = []
 
-        for query_text in queries_to_try:
+        for query_text, fos in attempts:
             try:
+                params = {
+                    "query": query_text,
+                    "limit": limit,
+                    "fields": "paperId,title,abstract,url,year,authors,externalIds",
+                }
+                if fos:
+                    params["fieldsOfStudy"] = fos
                 response = await client.get(
                     self.SEMANTIC_SCHOLAR_URL,
-                    params={
-                        "query": query_text,
-                        "limit": limit,
-                        "fields": "paperId,title,abstract,url,year,authors,externalIds",
-                    },
+                    params=params,
                     headers=headers,
                 )
                 response.raise_for_status()
                 payload = response.json()
                 data = payload.get("data", [])
-                
+
                 for item in data:
                     abstract = (item.get("abstract") or "").strip()
                     if not abstract:
@@ -105,7 +186,7 @@ class SearchAgent:
                 if results:
                     break
             except Exception as exc:
-                if query_text == queries_to_try[-1]:
+                if (query_text, fos) == attempts[-1]:
                     raise exc
 
         return results
@@ -116,7 +197,25 @@ class SearchAgent:
         question: str,
         limit: int,
     ) -> list[Paper]:
-        clean_q = self._clean_query(question)
+        strict_q = self._arxiv_query(question, strict=True, restrict_to_cs=self.restrict_to_cs)
+        if strict_q is None:
+            strict_q = f"all:{question}"
+            loose_q = None
+        else:
+            loose_q = self._arxiv_query(question, strict=False, restrict_to_cs=self.restrict_to_cs)
+
+        papers = await self._fetch_arxiv(client, strict_q, limit)
+        if len(papers) < limit and loose_q and loose_q != strict_q:
+            await asyncio.sleep(self.ARXIV_REQUEST_GAP_SECONDS)
+            papers = papers + await self._fetch_arxiv(client, loose_q, limit)
+        return self._dedupe_and_limit(papers, limit)
+
+    async def _fetch_arxiv(
+        self,
+        client: httpx.AsyncClient,
+        search_query: str,
+        limit: int,
+    ) -> list[Paper]:
         max_attempts = 2
         last_exception: Optional[Exception] = None
 
@@ -125,7 +224,7 @@ class SearchAgent:
                 response = await client.get(
                     self.ARXIV_URL,
                     params={
-                        "search_query": f"all:{clean_q}",
+                        "search_query": search_query,
                         "start": 0,
                         "max_results": limit,
                         "sortBy": "relevance",
