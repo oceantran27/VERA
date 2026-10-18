@@ -2,7 +2,7 @@
 
 VERA is an evidence-based scientific literature discovery, synthesis, and citation-grounded report drafting system. Give it a research question and it searches papers, extracts claim-level evidence from abstracts, builds an **Evidence Graph**, and drafts a citation-aware Related Work section.
 
-VERA is a graduation-thesis project developed as a fork of, and on top of, [ResearchPilot](https://arxiv.org/abs/2603.14629) (arXiv:2603.14629): it keeps ResearchPilot's FastAPI + SSE + Next.js architecture and replaces the flat extraction/synthesis stages with an Evidence Graph (`Module-EGS`) to fix citation and synthesis gaps. Contribution = combining published techniques (SciBERT-style encoders, SciCo, NLI judge) with a controlled ablation (`Baseline-Flat` vs `Baseline-Outline` vs `VERA-Core`).
+VERA is a graduation-thesis project developed as a fork of, and on top of, [ResearchPilot](https://arxiv.org/abs/2603.14629) (arXiv:2603.14629): it keeps ResearchPilot's FastAPI + SSE + Next.js architecture and replaces the flat extraction/synthesis stages with an Evidence Graph (`Module-EGS`) to fix citation and synthesis gaps. Contribution = combining published techniques (SciBERT-style encoders, SciCo, NLI judge) and measuring the improvement over the original ResearchPilot (`Baseline-Flat` vs `VERA-Core`); isolating ablations (`Baseline-Outline`, no-outline, no-graph) are optional (updated 18/10/2026).
 
 > Single source of truth for plans, decisions, and nomenclature: [`.claude/plans/vera_master_plan.md`](.claude/plans/vera_master_plan.md) and [`.claude/docs/glossary.md`](.claude/docs/glossary.md). Contributor/agent guidance: [`CLAUDE.md`](CLAUDE.md).
 
@@ -22,7 +22,8 @@ VERA is a graduation-thesis project developed as a fork of, and on top of, [Rese
 | `P1_SentenceRoles` | 🟢 Implemented | Sentence splitter + CSAbstruct 5-class roles (pretrained encoder) |
 | `P2_EntitySpans` | 🟢 Implemented | SciERC token NER, exact-offset spans, span cleaning |
 | `P3_ConceptHierarchy` | 🟡 In progress | SciCo DAG replacing the v1 concept alignment agent |
-| `P5`–`P7`, `P9` | 🔵 Spec only | Scope filtering, intent outline, comparability matrix, graph reasoning |
+| `P6`, `P7_CoverageGrid`, `P9` | 🔵 Spec only | Intent outline, method × task coverage grid (grounded research gaps), graph reasoning |
+| `P5`, `P7_ComparabilityMatrix` | 🟣 Optional / frozen | Scope filtering (optional); task × metric matrix (frozen 18/10/2026) |
 | `P10_GraphWriter` | 🟠 v1 running / 🔵 spec | v1 `WriterAgent` is live; subgraph-conditioned writer is planned |
 | `P8_ClaimRelation` | 🟣 Frozen POC | Kept as appendix proof of concept |
 | Citation verification | 🟢 Implemented | Post-hoc NLI judge, offline evaluation |
