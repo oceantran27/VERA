@@ -20,5 +20,27 @@ paper/
 .claude/settings.local.json
 Claude outputs/
 **/Claude outputs/
-backend/app/evaluation/data/
-**/evaluation/data/
+backend/app/evaluation/data/*
+**/evaluation/data/*
+# keep the central 45 CS/AI benchmark questions under version control
+!backend/app/evaluation/data/benchmark_questions.json
+# keep the fixed few-shot NLI judge exemplars under version control
+!backend/app/evaluation/data/exemplars/
+backend/app/evaluation/data/exemplars/*
+!backend/app/evaluation/data/exemplars/*.json
+# keep the small hand-labeled span audit files (P2 span quality, DEC-MODEL-07) and gold blind set under version control
+!backend/app/evaluation/data/phase2/
+backend/app/evaluation/data/phase2/*
+!backend/app/evaluation/data/phase2/span_audit.csv
+!backend/app/evaluation/data/phase2/span_audit_huyakaz.csv
+!backend/app/evaluation/data/phase2/span_variants.csv
+!backend/app/evaluation/data/phase2/gold_blind.csv
+!backend/app/evaluation/data/phase2/labeling_guide.md
+# keep the 30-abstract hand-labeled gold set (DEC-EVAL-02) under version control
+!backend/app/evaluation/data/gold30/
+backend/app/evaluation/data/gold30/*
+!backend/app/evaluation/data/gold30/gold30_abstracts.json
+!backend/app/evaluation/data/gold30/gold30_roles.csv
+!backend/app/evaluation/data/gold30/gold30_entities.csv
+!backend/app/evaluation/data/gold30/gold30_guide.md
+!backend/app/evaluation/data/gold30/gold30.json
