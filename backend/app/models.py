@@ -5,7 +5,7 @@ from enum import Enum
 from typing import Any, Literal, Optional
 from uuid import uuid4
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class Paper(BaseModel):
@@ -244,6 +244,33 @@ class StatusEvent(BaseModel):
     data: dict = Field(default_factory=dict)
 
 
+class QueryPlan(BaseModel):
+    """LLM-planned search queries (DEC-ARCH-13): one normalized query plus exactly two facet sub-queries."""
+
+    normalized_query: str
+    sub_queries: list[str]
+
+    @model_validator(mode="after")
+    def _validate_plan(self) -> "QueryPlan":
+        self.normalized_query = " ".join(self.normalized_query.split())
+        self.sub_queries = [" ".join(query.split()) for query in self.sub_queries]
+        if not self.normalized_query:
+            raise ValueError("normalized_query must not be empty")
+        if len(self.sub_queries) != 2:
+            raise ValueError(f"expected exactly 2 sub_queries, got {len(self.sub_queries)}")
+        keys = [self.normalized_query.lower(), *(query.lower() for query in self.sub_queries)]
+        if any(not key for key in keys):
+            raise ValueError("sub_queries must not be empty")
+        if len(set(keys)) != len(keys):
+            raise ValueError("normalized_query and sub_queries must all differ")
+        return self
+
+    @property
+    def queries(self) -> list[str]:
+        return [self.normalized_query, *self.sub_queries]
+
+
 class SearchResults(BaseModel):
     papers: list[Paper]
     warnings: list[str] = Field(default_factory=list)
+    query_plan: Optional[QueryPlan] = None

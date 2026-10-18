@@ -170,9 +170,10 @@ async def main() -> None:
     if args.only:
         questions = [q for q in questions if q["id"] in set(args.only)]
 
-    search = SearchAgent(settings.semantic_scholar_api_key)
+    embedder = EmbeddingService(settings)
+    search = SearchAgent(settings.semantic_scholar_api_key, settings=settings, embedder=embedder)
     extractor = ExtractionAgent()
-    agent = ConceptAlignmentAgent(embedder=EmbeddingService(settings))
+    agent = ConceptAlignmentAgent(embedder=embedder)
 
     rows = []
     for q in questions:

@@ -1,13 +1,104 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+import math
+import os
 import re
+import time
 import xml.etree.ElementTree as ET
-from typing import Optional
+from pathlib import Path
+from typing import TYPE_CHECKING, Awaitable, Callable, Optional
 
 import httpx
 
-from app.models import Paper, SearchResults
+from app.config import Settings
+from app.llm import dspy, dspy_context, parse_json_payload
+from app.models import Paper, QueryPlan, SearchResults
+
+if TYPE_CHECKING:
+    from app.embeddings import EmbeddingService
+
+# Bump when the planner prompt changes: it invalidates cached plans (DEC-ARCH-13).
+PLANNER_PROMPT_VERSION = "v1"
+PLANNER_ATTEMPTS = 2
+
+if dspy is not None:
+
+    class QueryPlannerSignature(dspy.Signature):
+        """You prepare search queries for a scholarly search engine (Semantic Scholar, arXiv) from a computer-science research question.
+        Return JSON only: {"normalized_query": str, "sub_queries": [str, str]}.
+        1. normalized_query: ONE concise keyword-style phrase for the WHOLE question. Drop filler words and question syntax.
+           Keep every named method, model, dataset, metric and acronym exactly as written (e.g. AlexNet, top-k, BERT).
+           Add no term the question does not imply.
+        2. sub_queries: EXACTLY two keyword-style phrases, each covering a DIFFERENT facet that the question itself states
+           (e.g. one named method or one sub-question each). Each must stand alone, stay on the question's topic,
+           reuse the question's named entities, and differ from normalized_query. Introduce no new topics.
+        3. No quotation marks, boolean operators or question marks.
+        """
+
+        question = dspy.InputField()
+        plan_json = dspy.OutputField(desc='JSON object: {"normalized_query": str, "sub_queries": [str, str]}')
+
+
+async def plan_queries(question: str, settings: Settings) -> QueryPlan:
+    """Ask the planner model for a QueryPlan (temperature 0). Retries once on a bad answer, then raises."""
+    if dspy is None:
+        raise RuntimeError("dspy is not installed. Install dspy-ai to use the query planner.")
+    planner_settings = settings.model_copy(
+        update={"llm_model": settings.search_planner_model, "llm_temperature": 0.0}
+    )
+
+    def call() -> QueryPlan:
+        with dspy_context(planner_settings):
+            prediction = dspy.Predict(QueryPlannerSignature)(question=question)
+        return parse_json_payload(prediction.plan_json, QueryPlan)
+
+    last_error: Optional[Exception] = None
+    for _ in range(PLANNER_ATTEMPTS):
+        try:
+            return await asyncio.to_thread(call)
+        except Exception as exc:  # bad JSON / schema / transient LLM error: retry once, then the caller falls back
+            last_error = exc
+    assert last_error is not None
+    raise last_error
+
+
+def _plan_cache_key(question: str, model: str) -> str:
+    return hashlib.sha1(f"{PLANNER_PROMPT_VERSION}|{model}|{question}".encode("utf-8")).hexdigest()
+
+
+def _load_cached_plan(path: Optional[str], key: str) -> Optional[QueryPlan]:
+    if not path or not os.path.exists(path):
+        return None
+    with open(path, "r", encoding="utf-8") as handle:
+        record = json.load(handle).get(key)
+    return QueryPlan.model_validate(record["plan"]) if record else None
+
+
+def _store_cached_plan(path: Optional[str], key: str, question: str, model: str, plan: QueryPlan) -> None:
+    if not path:
+        return
+    target = Path(path)
+    cache: dict = {}
+    if target.exists():
+        cache = json.loads(target.read_text(encoding="utf-8"))
+    cache[key] = {
+        "question": question,
+        "model": model,
+        "prompt_version": PLANNER_PROMPT_VERSION,
+        "plan": plan.model_dump(),
+    }
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(target.suffix + ".tmp")
+    temporary.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(target)
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+    return sum(x * y for x, y in zip(a, b)) / norm if norm else 0.0
 
 
 class SearchAgent:
@@ -20,7 +111,13 @@ class SearchAgent:
     ARXIV_CATEGORY = "cs.*"
     MAX_TERMS = 12
     ARXIV_STRICT_TERMS = 5
-    ARXIV_REQUEST_GAP_SECONDS = 3.0
+    ARXIV_REQUEST_GAP_SECONDS = 3.0  # arXiv API manual: "incorporate a 3 second delay" between repeated calls
+    # Conservative placeholder between sequential Semantic Scholar queries; the real limit with a key is
+    # unverified (unauthenticated calls returned HTTP 429 in testing). Tune after a live run.
+    S2_REQUEST_GAP_SECONDS = 1.0
+    # Waits before re-sending a Semantic Scholar request that got HTTP 429 (a numeric Retry-After header wins).
+    # Placeholder values, unverified against Semantic Scholar's documented limits.
+    S2_RETRY_DELAYS = (2.0, 5.0)
 
     _STOP_WORDS = frozenset({
         "what", "how", "do", "does", "did", "are", "is", "was", "were", "the",
@@ -36,9 +133,21 @@ class SearchAgent:
         self,
         semantic_scholar_api_key: Optional[str] = None,
         restrict_to_cs: bool = True,
+        settings: Optional[Settings] = None,
+        embedder: Optional["EmbeddingService"] = None,
+        planner: Optional[Callable[[str], Awaitable[QueryPlan]]] = None,
     ) -> None:
         self.semantic_scholar_api_key = semantic_scholar_api_key
         self.restrict_to_cs = restrict_to_cs
+        self.settings = settings
+        self.embedder = embedder
+        # Planning is opt-in: a bare SearchAgent() keeps the single deterministic query (DEC-ARCH-12).
+        if planner is None and settings is not None and settings.search_planner_enabled:
+            async def planner(question: str, _settings: Settings = settings) -> QueryPlan:
+                return await plan_queries(question, _settings)
+
+        self.planner = planner
+        self._next_arxiv_slot = 0.0
 
     @classmethod
     def _extract_terms(cls, question: str) -> list[tuple[str, bool]]:
@@ -103,32 +212,164 @@ class SearchAgent:
         body = f"({joiner.join(rendered)})"
         return f"{body} AND cat:{cls.ARXIV_CATEGORY}" if restrict_to_cs else body
 
+    def _repair_plan(self, question: str, plan: QueryPlan) -> QueryPlan:
+        """Append priority terms of the question (compounds, acronyms, names) the LLM dropped to the normalized query."""
+        union = " ".join(plan.queries).lower().replace("-", " ")
+        missing = [
+            term
+            for term, priority in self._extract_terms(question)
+            if priority and term.lower().replace("-", " ") not in union
+        ]
+        if not missing:
+            return plan
+        return QueryPlan(
+            normalized_query=f"{plan.normalized_query} {' '.join(missing)}",
+            sub_queries=plan.sub_queries,
+        )
+
+    async def _plan(self, question: str, warnings: list[str]) -> Optional[QueryPlan]:
+        """Planned queries (cached), or None to fall back to the single deterministic query."""
+        if self.planner is None:
+            return None
+        cache_path = self.settings.search_plan_cache_path if self.settings else None
+        model = self.settings.search_planner_model if self.settings else "custom"
+        key = _plan_cache_key(question, model)
+        try:
+            cached = _load_cached_plan(cache_path, key)
+        except (OSError, ValueError) as exc:  # unreadable cache is a miss, not a failure
+            warnings.append(f"Query plan cache unreadable ({exc}); planning again.")
+            cached = None
+        if cached is not None:
+            return cached
+        try:
+            plan = self._repair_plan(question, await self.planner(question))
+        except Exception as exc:  # LLM or schema failure: keep searching with the deterministic query
+            warnings.append(f"Query planner failed, using a single keyword query: {exc}")
+            return None
+        try:
+            _store_cached_plan(cache_path, key, question, model, plan)
+        except (OSError, ValueError) as exc:
+            warnings.append(f"Query plan could not be cached: {exc}")
+        return plan
+
+    @staticmethod
+    async def _search_queries(
+        search: Callable[..., Awaitable[list[Paper]]],
+        client: httpx.AsyncClient,
+        queries: list[str],
+        limit: int,
+        source_name: str,
+        gap_seconds: float,
+    ) -> tuple[list[list[Paper]], list[str]]:
+        """Run every query against one source sequentially; a failing query is a warning, not a crash."""
+        batches: list[list[Paper]] = []
+        errors: list[str] = []
+        for index, query in enumerate(queries):
+            if index and gap_seconds:
+                await asyncio.sleep(gap_seconds)
+            try:
+                batches.append(await search(client, query, limit))
+            except Exception as exc:
+                batches.append([])
+                errors.append(str(exc))
+        warnings: list[str] = []
+        if errors and len(errors) == len(queries):
+            warnings.append(f"{source_name} search failed: {errors[0]}")
+        elif errors:
+            warnings.append(f"{source_name} search failed for {len(errors)} of {len(queries)} queries: {errors[0]}")
+        return batches, warnings
+
     async def run(self, question: str, limit: int = 10) -> SearchResults:
+        warnings: list[str] = []
+        plan = await self._plan(question, warnings)
+        queries = plan.queries if plan else [question]
         async with httpx.AsyncClient(
             timeout=30.0,
             follow_redirects=True,
             headers={"User-Agent": self.USER_AGENT},
         ) as client:
-            results = await asyncio.gather(
-                self._search_semantic_scholar(client, question, limit),
-                self._search_arxiv(client, question, limit),
-                return_exceptions=True,
+            (semantic_batches, semantic_warnings), (arxiv_batches, arxiv_warnings) = await asyncio.gather(
+                self._search_queries(
+                    self._search_semantic_scholar, client, queries, limit, "Semantic Scholar", self.S2_REQUEST_GAP_SECONDS
+                ),
+                self._search_queries(self._search_arxiv, client, queries, limit, "arXiv", 0.0),
             )
-        warnings: list[str] = []
-        paper_batches: list[list[Paper]] = []
-        source_names = ["Semantic Scholar", "arXiv"]
+        warnings += semantic_warnings + arxiv_warnings
+        per_query = [semantic_batches[i] + arxiv_batches[i] for i in range(len(queries))]
 
-        for source_name, result in zip(source_names, results):
-            if isinstance(result, Exception):
-                warnings.append(f"{source_name} search failed: {result}")
-            else:
-                paper_batches.append(result)
-
-        papers = self._dedupe_and_limit([paper for batch in paper_batches for paper in batch], limit)
+        if plan is None:
+            papers = self._dedupe_and_limit([paper for batch in per_query for paper in batch], limit)
+        else:
+            papers = await self._select_papers(plan, per_query, limit, warnings)
         if not papers:
             warning_text = "; ".join(warnings) if warnings else "No papers with abstracts were found."
             raise RuntimeError(f"SearchAgent could not retrieve papers. {warning_text}")
-        return SearchResults(papers=papers, warnings=warnings)
+        return SearchResults(papers=papers, warnings=warnings, query_plan=plan)
+
+    async def _select_papers(
+        self,
+        plan: QueryPlan,
+        per_query: list[list[Paper]],
+        limit: int,
+        warnings: list[str],
+    ) -> list[Paper]:
+        """Pick `limit` papers: cosine to the normalized query, with one guaranteed slot per sub-query."""
+        candidates: dict[str, Paper] = {}
+        found_by: dict[str, set[int]] = {}
+        canonical: dict[str, str] = {}  # any dedupe key of a paper -> the key of the candidate kept
+        for index, batch in enumerate(per_query):
+            for paper in batch:
+                keys = self._dedupe_keys(paper)
+                kept = next((canonical[key] for key in keys if key in canonical), keys[0])
+                candidates.setdefault(kept, paper)
+                for key in keys:
+                    canonical.setdefault(key, kept)
+                found_by.setdefault(kept, set()).add(index)
+        if len(candidates) <= limit:
+            return list(candidates.values())
+
+        keys = list(candidates)
+        scores = await self._cosine_scores(plan.normalized_query, [candidates[key] for key in keys], warnings)
+        if scores is None:
+            return self._round_robin(per_query, limit)
+        score = dict(zip(keys, scores))
+
+        chosen: list[str] = []
+        for sub_index in (1, 2):  # query 0 is the normalized query; 1 and 2 are the sub-queries
+            if len(chosen) >= limit:
+                break
+            pool = [key for key in keys if sub_index in found_by[key] and key not in chosen]
+            if pool:
+                chosen.append(max(pool, key=score.__getitem__))
+        remaining = sorted((key for key in keys if key not in chosen), key=score.__getitem__, reverse=True)
+        chosen += remaining[: limit - len(chosen)]
+        chosen.sort(key=score.__getitem__, reverse=True)
+        return [candidates[key] for key in chosen]
+
+    async def _cosine_scores(self, query: str, papers: list[Paper], warnings: list[str]) -> Optional[list[float]]:
+        if self.embedder is None:
+            warnings.append("No embedder available; merging candidates round-robin instead of by cosine.")
+            return None
+        try:
+            vectors = await self.embedder.embed_texts([query] + [f"{p.title}. {p.abstract}" for p in papers])
+        except Exception as exc:
+            warnings.append(f"Embedding failed ({exc}); merging candidates round-robin instead of by cosine.")
+            return None
+        return [_cosine(vectors[0], vector) for vector in vectors[1:]]
+
+    @classmethod
+    def _round_robin(cls, per_query: list[list[Paper]], limit: int) -> list[Paper]:
+        depth = max((len(batch) for batch in per_query), default=0)
+        interleaved = [batch[rank] for rank in range(depth) for batch in per_query if rank < len(batch)]
+        return cls._dedupe_and_limit(interleaved, limit)
+
+    async def _arxiv_throttle(self) -> None:
+        """Keep ARXIV_REQUEST_GAP_SECONDS between any two arXiv requests of this agent."""
+        now = time.monotonic()
+        slot = max(now, self._next_arxiv_slot)
+        self._next_arxiv_slot = slot + self.ARXIV_REQUEST_GAP_SECONDS
+        if slot > now:
+            await asyncio.sleep(slot - now)
 
     async def _search_semantic_scholar(
         self,
@@ -158,11 +399,7 @@ class SearchAgent:
                 }
                 if fos:
                     params["fieldsOfStudy"] = fos
-                response = await client.get(
-                    self.SEMANTIC_SCHOLAR_URL,
-                    params=params,
-                    headers=headers,
-                )
+                response = await self._get_semantic_scholar(client, params, headers)
                 response.raise_for_status()
                 payload = response.json()
                 data = payload.get("data", [])
@@ -191,6 +428,17 @@ class SearchAgent:
 
         return results
 
+    async def _get_semantic_scholar(self, client: httpx.AsyncClient, params: dict, headers: dict):
+        """GET with a short back-off on HTTP 429; any other status is returned for the caller to judge."""
+        response = await client.get(self.SEMANTIC_SCHOLAR_URL, params=params, headers=headers)
+        for delay in self.S2_RETRY_DELAYS:
+            if getattr(response, "status_code", None) != 429:
+                break
+            retry_after = response.headers.get("Retry-After", "")
+            await asyncio.sleep(float(retry_after) if retry_after.isdigit() else delay)
+            response = await client.get(self.SEMANTIC_SCHOLAR_URL, params=params, headers=headers)
+        return response
+
     async def _search_arxiv(
         self,
         client: httpx.AsyncClient,
@@ -206,7 +454,6 @@ class SearchAgent:
 
         papers = await self._fetch_arxiv(client, strict_q, limit)
         if len(papers) < limit and loose_q and loose_q != strict_q:
-            await asyncio.sleep(self.ARXIV_REQUEST_GAP_SECONDS)
             papers = papers + await self._fetch_arxiv(client, loose_q, limit)
         return self._dedupe_and_limit(papers, limit)
 
@@ -221,6 +468,7 @@ class SearchAgent:
 
         for attempt in range(1, max_attempts + 1):
             try:
+                await self._arxiv_throttle()
                 response = await client.get(
                     self.ARXIV_URL,
                     params={
@@ -268,14 +516,23 @@ class SearchAgent:
         return []
 
     @staticmethod
-    def _dedupe_and_limit(papers: list[Paper], limit: int) -> list[Paper]:
+    def _dedupe_keys(paper: Paper) -> list[str]:
+        """DOI (when present) and normalized title: the same paper from Semantic Scholar (DOI) and arXiv (none) must collide."""
+        keys = []
+        if paper.doi:
+            keys.append("doi:" + paper.doi.strip().lower())
+        keys.append("title:" + re.sub(r"[^a-z0-9]+", "", paper.title.lower()))
+        return keys
+
+    @classmethod
+    def _dedupe_and_limit(cls, papers: list[Paper], limit: int) -> list[Paper]:
         seen: set[str] = set()
         deduped: list[Paper] = []
         for paper in papers:
-            key = (paper.doi or paper.title).strip().lower()
-            if key in seen:
+            keys = cls._dedupe_keys(paper)
+            if any(key in seen for key in keys):
                 continue
-            seen.add(key)
+            seen.update(keys)
             deduped.append(paper)
             if len(deduped) >= limit:
                 break

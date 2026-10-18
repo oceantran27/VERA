@@ -21,6 +21,12 @@ class Settings(BaseSettings):
     embedding_model: Optional[str] = Field(default=None, alias="EMBEDDING_MODEL")
     local_embedding_model: str = Field(default="BAAI/bge-small-en-v1.5", alias="LOCAL_EMBEDDING_MODEL")
     semantic_scholar_api_key: Optional[str] = Field(default=None, alias="SEMANTIC_SCHOLAR_API_KEY")
+    # DEC-ARCH-13: a small LLM rewrites the question into one normalized query and 2 facet sub-queries
+    # for SearchAgent (3 queries per source). It shares LLM_PROVIDER/LLM_API_KEY; a model name containing "/"
+    # is used verbatim. The plan is cached by (question, model, prompt version) so benchmark runs are replayable.
+    search_planner_enabled: bool = Field(default=True, alias="SEARCH_PLANNER_ENABLED")
+    search_planner_model: str = Field(default="gpt-4o-mini", alias="SEARCH_PLANNER_MODEL")
+    search_plan_cache_path: Optional[str] = Field(default="data/query_plans.json", alias="SEARCH_PLAN_CACHE_PATH")
     gemini_api_key: Optional[str] = Field(default=None, alias="GEMINI_API_KEY")
     qdrant_url: str = Field(default="http://localhost:6333", alias="QDRANT_URL")
     report_db_path: str = Field(default="data/researchpilot.db", alias="REPORT_DB_PATH")

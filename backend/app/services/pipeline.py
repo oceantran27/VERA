@@ -1053,7 +1053,9 @@ class ResearchPipeline:
     ) -> None:
         self.settings = settings
         self.embedder = EmbeddingService(settings)
-        self.search_agent = search_agent or SearchAgent(settings.semantic_scholar_api_key)
+        self.search_agent = search_agent or SearchAgent(
+            settings.semantic_scholar_api_key, settings=settings, embedder=self.embedder
+        )
         self.extraction_agent = extraction_agent or ExtractionAgent()
         self.concept_agent = concept_agent or ConceptAlignmentAgent(
             embedder=self.embedder,
@@ -1103,6 +1105,17 @@ class ResearchPipeline:
                 search_results: SearchResults = await self.search_agent.run(question, limit=10)
                 papers = search_results.papers
                 warnings = list(search_results.warnings)
+                query_plan = search_results.query_plan
+                if query_plan is not None:
+                    await status(
+                        StatusEvent(
+                            event="agent_progress",
+                            agent="SearchAgent",
+                            message="Search queries: " + " | ".join(query_plan.queries),
+                            report_id=report_id,
+                            data={"query_plan": query_plan.model_dump()},
+                        )
+                    )
                 for warning in search_results.warnings:
                     logger.log_warning("SearchAgent", warning)
                     await status(
@@ -1125,6 +1138,7 @@ class ResearchPipeline:
                             "arxiv": sum(1 for p in papers if p.source == "arxiv"),
                         },
                         "warnings": search_results.warnings,
+                        "query_plan": query_plan.model_dump() if query_plan else None,
                         "papers": papers,
                     },
                     summary_msg=f"Collected {len(papers)} unique papers",
