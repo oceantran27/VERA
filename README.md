@@ -114,7 +114,7 @@ CORS_ORIGINS=http://localhost:3000
 ## Testing
 
 ```bash
-cd backend && python -m pytest      # 206 tests; collection takes about a minute
+cd backend && python -m pytest      # 279 tests (17/10/2026); collection takes about a minute
 cd frontend && npm test
 ```
 
