@@ -1,8 +1,8 @@
-"""RQ2 Sprint 2: Signed Graph Consistency Engine (rq2_spec.md §6.5).
+"""Signed Graph Consistency Engine and Structural Balance Validator.
 
 Pure rule-based, no LLM calls. Flags violations only — never auto-removes or
-relabels an edge (OI-2, rq1_spec.md §12): a flagged cycle may be a genuine
-scientific disagreement across independent papers, not a classifier error.
+relabels an edge: a flagged cycle may be a genuine scientific disagreement
+across independent papers, not a classifier error.
 """
 
 from __future__ import annotations
@@ -57,9 +57,9 @@ def _check_self_loop_and_multi_edge(edges: list[GraphEdge]) -> list[GraphConsist
 
 
 def _is_valid_bidirectional_pair(relation_ab: ClaimRelationEnum, relation_ba: ClaimRelationEnum) -> bool:
-    """Symmetric closure of the Inverse Relation Semantic Matrix (rq2_spec.md §6.4):
+    """Symmetric closure of the Inverse Relation Semantic Matrix:
     valid only when both directions carry the identical relation, and that relation
-    is not EXTENDS (EXTENDS is a strictly asymmetric relation per the spec).
+    is not EXTENDS (EXTENDS is a strictly asymmetric relation).
     """
 
     return relation_ab == relation_ba and relation_ab != ClaimRelationEnum.EXTENDS
@@ -88,8 +88,7 @@ def _check_directional_asymmetry(edges: list[GraphEdge]) -> list[GraphConsistenc
                     involved_claim_ids=[source, target],
                     description=(
                         f"{source} --{edge_ab.relation.value}--> {target} but {target} "
-                        f"--{edge_ba.relation.value}--> {source} is not a valid inverse pairing "
-                        "(rq2_spec.md §6.4)."
+                        f"--{edge_ba.relation.value}--> {source} is not a valid inverse pairing."
                     ),
                 )
             )
@@ -175,8 +174,7 @@ def _check_transitivity_conflicts(edges: list[GraphEdge]) -> list[GraphConsisten
                         involved_claim_ids=[edge.source_claim_id, edge.target_claim_id],
                         description=(
                             f"{edge.source_claim_id} --CONTRADICTS--> {edge.target_claim_id} but an "
-                            "all-positive (SUPPORTS/EXTENDS) multi-hop path also connects them "
-                            "(rq2_spec.md §6.5 rule 2)."
+                            "all-positive (SUPPORTS/EXTENDS) multi-hop path also connects them."
                         ),
                     )
                 )

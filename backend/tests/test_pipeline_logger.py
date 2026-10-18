@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import tempfile
 from pathlib import Path
@@ -32,7 +32,7 @@ def _make_sample_report(report_id: str, question: str) -> ResearchReport:
             Claim(
                 paper_id="paper-1",
                 text="Test Claim Text",
-                rhetorical_type=RhetoricalType.OWN_FINDING,
+                rhetorical_type=RhetoricalType.RESULT,
             )
         ],
         synthesis=SynthesisOutput(
@@ -62,7 +62,7 @@ def test_pipeline_logger_full_lifecycle() -> None:
         logger.end_agent("SearchAgent", 1, 8, outputs={"total_papers": 1}, summary_msg="Collected 1 paper")
 
         paper = Paper(id="p1", title="Title A", abstract="Abstract A", source="arxiv")
-        claim = Claim(paper_id="p1", text="Claim A", rhetorical_type=RhetoricalType.OWN_FINDING)
+        claim = Claim(paper_id="p1", text="Claim A", rhetorical_type=RhetoricalType.RESULT)
         logger.start_agent("ExtractionAgent", 2, 8, inputs={"papers_count": 1})
         logger.log_paper_extraction(1, 1, paper, [claim], 0.42)
         logger.end_agent("ExtractionAgent", 2, 8, outputs={"total_claims": 1})

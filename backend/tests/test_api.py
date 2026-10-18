@@ -33,7 +33,7 @@ class FakePipeline:
                 Claim(
                     paper_id="paper-1",
                     text="Claim",
-                    rhetorical_type=RhetoricalType.OWN_FINDING,
+                    rhetorical_type=RhetoricalType.RESULT,
                 )
             ],
             synthesis=SynthesisOutput(
@@ -75,7 +75,7 @@ def make_report(report_id: str, question: str) -> ResearchReport:
             Claim(
                 paper_id="paper-1",
                 text="Claim",
-                rhetorical_type=RhetoricalType.OWN_FINDING,
+                rhetorical_type=RhetoricalType.RESULT,
             )
         ],
         synthesis=SynthesisOutput(

@@ -15,6 +15,10 @@ DEFAULT_EMBEDDING_MODELS = {
 }
 
 
+# Texts per remote request: one call carrying thousands of definitions can exceed provider input caps.
+REMOTE_EMBEDDING_BATCH_SIZE = 256
+
+
 class EmbeddingService:
     def __init__(self, settings: Settings) -> None:
         self.provider = _normalized_provider(settings.llm_provider)
@@ -45,15 +49,18 @@ class EmbeddingService:
                 raise RuntimeError(
                     f"No remote embedding model configured for provider '{self.provider}'. Set EMBEDDING_MODEL or use EMBEDDING_BACKEND=local."
                 )
-            response = await asyncio.to_thread(
-                litellm.embedding,
-                model=self.remote_model,
-                input=texts,
-                api_key=self.api_key,
-                api_base=self.api_base,
-                caching=False,
-            )
-            return [item["embedding"] for item in response.data]
+            embeddings: list[list[float]] = []
+            for start in range(0, len(texts), REMOTE_EMBEDDING_BATCH_SIZE):
+                response = await asyncio.to_thread(
+                    litellm.embedding,
+                    model=self.remote_model,
+                    input=texts[start : start + REMOTE_EMBEDDING_BATCH_SIZE],
+                    api_key=self.api_key,
+                    api_base=self.api_base,
+                    caching=False,
+                )
+                embeddings.extend(item["embedding"] for item in response.data)
+            return embeddings
         return await asyncio.to_thread(self._embed_local, texts)
 
     def _embed_local(self, texts: list[str]) -> list[list[float]]:

@@ -17,26 +17,26 @@ def _claim(paper_id: str, text: str, rhetorical_type: RhetoricalType, concept_id
 
 
 def test_candidate_pairs_require_shared_concept() -> None:
-    claim_a = _claim("p1", "Claim A", RhetoricalType.OWN_FINDING, concept_id=None)
-    claim_b = _claim("p2", "Claim B", RhetoricalType.OWN_FINDING, concept_id="concept-1")
+    claim_a = _claim("p1", "Claim A", RhetoricalType.RESULT, concept_id=None)
+    claim_b = _claim("p2", "Claim B", RhetoricalType.RESULT, concept_id="concept-1")
     assert _generate_candidate_pairs([claim_a, claim_b]) == []
 
 
 def test_candidate_pairs_exclude_same_paper() -> None:
-    claim_a = _claim("p1", "Claim A", RhetoricalType.OWN_FINDING, concept_id="concept-1")
-    claim_b = _claim("p1", "Claim B", RhetoricalType.OWN_FINDING, concept_id="concept-1")
+    claim_a = _claim("p1", "Claim A", RhetoricalType.RESULT, concept_id="concept-1")
+    claim_b = _claim("p1", "Claim B", RhetoricalType.RESULT, concept_id="concept-1")
     assert _generate_candidate_pairs([claim_a, claim_b]) == []
 
 
 def test_candidate_pairs_exclude_background_claim() -> None:
-    claim_a = _claim("p1", "Claim A", RhetoricalType.OWN_FINDING, concept_id="concept-1")
-    claim_b = _claim("p2", "Claim B", RhetoricalType.BACKGROUND_CLAIM, concept_id="concept-1")
+    claim_a = _claim("p1", "Claim A", RhetoricalType.RESULT, concept_id="concept-1")
+    claim_b = _claim("p2", "Claim B", RhetoricalType.BACKGROUND, concept_id="concept-1")
     assert _generate_candidate_pairs([claim_a, claim_b]) == []
 
 
-def test_candidate_pairs_allow_own_finding_with_limitation() -> None:
-    claim_a = _claim("p1", "Claim A", RhetoricalType.OWN_FINDING, concept_id="concept-1")
-    claim_b = _claim("p2", "Claim B", RhetoricalType.LIMITATION, concept_id="concept-1")
+def test_candidate_pairs_allow_compatible_methods() -> None:
+    claim_a = _claim("p1", "Claim A", RhetoricalType.METHOD, concept_id="concept-1")
+    claim_b = _claim("p2", "Claim B", RhetoricalType.METHOD, concept_id="concept-1")
 
     candidates = _generate_candidate_pairs([claim_a, claim_b])
 
@@ -48,14 +48,14 @@ def test_candidate_pairs_allow_own_finding_with_limitation() -> None:
 
 
 def test_candidate_pairs_reject_incompatible_types() -> None:
-    claim_a = _claim("p1", "Claim A", RhetoricalType.OWN_FINDING, concept_id="concept-1")
-    claim_b = _claim("p2", "Claim B", RhetoricalType.OWN_METHOD, concept_id="concept-1")
+    claim_a = _claim("p1", "Claim A", RhetoricalType.RESULT, concept_id="concept-1")
+    claim_b = _claim("p2", "Claim B", RhetoricalType.METHOD, concept_id="concept-1")
     assert _generate_candidate_pairs([claim_a, claim_b]) == []
 
 
 async def test_edge_agent_skips_unrelated_predictions() -> None:
-    claim_a = _claim("p1", "Claim A", RhetoricalType.OWN_FINDING, concept_id="concept-1")
-    claim_b = _claim("p2", "Claim B", RhetoricalType.OWN_FINDING, concept_id="concept-1")
+    claim_a = _claim("p1", "Claim A", RhetoricalType.RESULT, concept_id="concept-1")
+    claim_b = _claim("p2", "Claim B", RhetoricalType.RESULT, concept_id="concept-1")
     pair, _, _ = _generate_candidate_pairs([claim_a, claim_b])[0]
 
     classifier = AsyncMock()
@@ -71,8 +71,8 @@ async def test_edge_agent_skips_unrelated_predictions() -> None:
 
 
 async def test_edge_agent_builds_edge_for_non_unrelated_prediction() -> None:
-    claim_a = _claim("p1", "Claim A", RhetoricalType.OWN_FINDING, concept_id="concept-1")
-    claim_b = _claim("p2", "Claim B", RhetoricalType.OWN_FINDING, concept_id="concept-1")
+    claim_a = _claim("p1", "Claim A", RhetoricalType.RESULT, concept_id="concept-1")
+    claim_b = _claim("p2", "Claim B", RhetoricalType.RESULT, concept_id="concept-1")
     pair, _, _ = _generate_candidate_pairs([claim_a, claim_b])[0]
 
     classifier = AsyncMock()
@@ -90,9 +90,9 @@ async def test_edge_agent_builds_edge_for_non_unrelated_prediction() -> None:
 
 
 async def test_edge_agent_isolates_per_pair_classification_failure() -> None:
-    claim_a = _claim("p1", "Claim A", RhetoricalType.OWN_FINDING, concept_id="concept-1")
-    claim_b = _claim("p2", "Claim B", RhetoricalType.OWN_FINDING, concept_id="concept-1")
-    claim_c = _claim("p3", "Claim C", RhetoricalType.OWN_FINDING, concept_id="concept-1")
+    claim_a = _claim("p1", "Claim A", RhetoricalType.RESULT, concept_id="concept-1")
+    claim_b = _claim("p2", "Claim B", RhetoricalType.RESULT, concept_id="concept-1")
+    claim_c = _claim("p3", "Claim C", RhetoricalType.RESULT, concept_id="concept-1")
 
     async def side_effect(pair):
         if pair.paper_b_id == "p2":

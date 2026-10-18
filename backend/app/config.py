@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -24,7 +24,36 @@ class Settings(BaseSettings):
     gemini_api_key: Optional[str] = Field(default=None, alias="GEMINI_API_KEY")
     qdrant_url: str = Field(default="http://localhost:6333", alias="QDRANT_URL")
     report_db_path: str = Field(default="data/researchpilot.db", alias="REPORT_DB_PATH")
-    pipeline_log_dir: str = Field(default="logs/full-pipeline", alias="PIPELINE_LOG_DIR")
+    pipeline_log_dir: str = Field(default="logs/pipeline_runs", alias="PIPELINE_LOG_DIR")
+    scibert_csabstruct_model: str = Field(
+        default="typeof/distilbert_base_uncased_csabstruct", alias="SCIBERT_CSABSTRUCT_MODEL"
+    )
+    # "repo@revision" pins a Hugging Face commit. huyakaz/scibert-ner-scierc has no model card, license
+    # or training description (see master plan DEC on P2 checkpoint), so the revision is pinned.
+    # Document-level role classifier (Cohan et al. 2019, DEC-MODEL-08), "repo@revision". None keeps the
+    # per-sentence checkpoint above until the trained model passes the acceptance criteria.
+    scibert_role_document_model: Optional[str] = Field(default=None, alias="SCIBERT_ROLE_DOCUMENT_MODEL")
+    scierc_tagger_model: str = Field(
+        default="huyakaz/scibert-ner-scierc@bfbbb80f6390b24b515e3d9c546db23973631e05",
+        alias="SCIERC_TAGGER_MODEL",
+    )
+    # P2 input: each sentence is tagged with this many neighbouring sentences on each side as context
+    # (0 = sentence alone). See .claude/reviews/p2_span_quality_review.md for the measurement.
+    scierc_context_window: int = Field(default=1, alias="SCIERC_CONTEXT_WINDOW")
+    # P3 pair judge (DEC-ARCH-04, DEC-ARCH-09): SciCo checkpoint as "repo@revision" or a local path. SciCo is
+    # the default; set SCICO_PAIR_MODEL to an empty string to fall back to the LLM two-way entailment judge.
+    scico_pair_model: Optional[str] = Field(
+        default="allenai/longformer-scico@30022f11e6d9c4231b64d1495f1ff11b973a4c10",
+        alias="SCICO_PAIR_MODEL",
+    )
+    scico_batch_size: int = Field(default=16, alias="SCICO_BATCH_SIZE")
+    # Clustering threshold, hierarchy stopping threshold and linkage as published for SciCo (Cattan et al.
+    # 2021, appendix B.2: 0.6 / 0.4 chosen on validation, average linkage). DEC-ARCH-09: not re-tuned here.
+    concept_same_threshold: float = Field(default=0.6, alias="CONCEPT_SAME_THRESHOLD")
+    concept_parent_threshold: float = Field(default=0.4, alias="CONCEPT_PARENT_THRESHOLD")
+    concept_linkage: Literal["complete", "average"] = Field(default="average", alias="CONCEPT_LINKAGE")
+    encoder_device: str = Field(default="auto", alias="ENCODER_DEVICE")
+    encoder_batch_size: int = Field(default=16, alias="ENCODER_BATCH_SIZE")
 
     @property
     def cors_origins(self) -> list[str]:

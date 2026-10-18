@@ -64,7 +64,7 @@ class PipelineExecutionLogger:
         self,
         report_id: str,
         question: str,
-        log_dir: str | Path = "logs/full-pipeline",
+        log_dir: str | Path = "logs/pipeline_runs",
         console_output: bool = True,
     ) -> None:
         self.report_id = report_id

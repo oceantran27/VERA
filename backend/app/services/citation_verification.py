@@ -1,17 +1,8 @@
-"""RQ1 Sprint 8: CitationVerificationAgent — post-hoc semantic verification pass
-(rq1_spec.md §9.3), distinct from Sprint 7's cheap structural flag
-(`_flag_untraceable_citations` in pipeline.py, which only checks "does this paper have
-ANY claim in the graph"). This agent checks whether the SPECIFIC cited sentence is
-actually entailed by the SPECIFIC claim(s) of the cited paper.
+"""CitationVerificationAgent: post-hoc semantic verification pass.
 
-Premise = structured Claim.text (extraction-agent output), not raw
-Title+Abstract — the exact fix Root Cause 1 (baseline_evaluation_review.md) and OI-1
-call for. Judge model is gemini/gemini-2.5-flash via the existing ContextValidatorEngine
-(NOT gpt-4.1-mini, the generation model — avoids self-preference bias per rq1_spec.md §1).
-
-Flag-only: never mutates the generated markdown (OI-2 precedent, matches Sprint 7's
-citation_flags). Verifier self-accuracy evaluation (item 4 of the roadmap) is deferred —
-it needs a known-bad-citation gold test set, which nothing here fabricates.
+Checks whether each specifically cited sentence in the markdown report is
+entailed by the structured claims extracted from the cited paper.
+Premise = structured Claim.text (extraction output), judge model = gemini/gemini-2.5-flash.
 """
 
 from __future__ import annotations

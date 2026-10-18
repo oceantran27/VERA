@@ -13,7 +13,7 @@ def _paper(paper_id: str, title: str = "T") -> Paper:
 
 
 def _claim(paper_id: str, text: str) -> Claim:
-    return Claim(paper_id=paper_id, text=text, rhetorical_type=RhetoricalType.OWN_FINDING)
+    return Claim(paper_id=paper_id, text=text, rhetorical_type=RhetoricalType.RESULT)
 
 
 def test_extract_citation_labels_dedupes_and_preserves_order() -> None:
@@ -67,7 +67,7 @@ def test_writer_agent_forward_builds_graph_payload_and_flags_bad_citation() -> N
     call_kwargs = agent.predictor.call_args.kwargs
     claims_sent = json.loads(call_kwargs["claims_json"])
     assert claims_sent == [
-        {"claim_id": claims[0].claim_id, "paper_id": "p1", "text": "BERT improves accuracy.", "rhetorical_type": "OWN_FINDING"}
+        {"claim_id": claims[0].claim_id, "paper_id": "p1", "text": "BERT improves accuracy.", "rhetorical_type": "RESULT"}
     ]
     gaps_sent = json.loads(call_kwargs["open_gaps_json"])
     assert gaps_sent == [{"text": "Federated approaches remain unexplored.", "concept_id": None}]
