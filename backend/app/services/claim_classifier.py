@@ -1,8 +1,7 @@
-"""RQ2 Sprint 4: Gemini-powered pairwise claim-relation classifier (rq2_spec.md §6.3).
+"""Pairwise scientific claim-relation classifier.
 
-Raw litellm calls (not dspy.Predict) — mirrors app/evaluation/context_validator.py's
-style, since this is a judge/classifier component being compared across prompting
-techniques (the RQ2 research object), not a dspy pipeline generation agent.
+Uses direct LLM completion calls to predict relational edge types between claims:
+SUPPORTS, CONTRADICTS, EXTENDS, or UNRELATED.
 """
 
 from __future__ import annotations
@@ -19,10 +18,6 @@ from app.config import Settings
 from app.llm import parse_json_payload
 from app.models import ClaimPair, ClaimRelationEnum, ClaimRelationPrediction
 
-# PLACEHOLDER Fixed Few-Shot exemplars (rq2_spec.md §6.3, §1 Global Constraints).
-# Hand-written for now to unblock the pipeline; must be replaced with exemplars
-# curated from real ClaimFlow CS/AI data (mapped via ClaimFlowAdapter) before these
-# numbers are used for evaluation.
 _FIXED_FEW_SHOT_EXAMPLES = [
     {
         "claim_a": "Our transformer-based model achieves 92.3% accuracy on the SST-2 sentiment benchmark.",
@@ -114,10 +109,9 @@ Output strictly valid JSON:
 """
 
 
-class RQ2ClaimClassifier:
+class ClaimClassifier:
     """Two-tier pairwise claim-relation classifier: Fixed Few-Shot zero-shot-CoT first
-    pass; low-confidence cases escalate to self-consistency majority voting. Mirrors
-    ContextValidatorEngine's escalation pattern (app/evaluation/context_validator.py).
+    pass; low-confidence cases escalate to self-consistency majority voting.
     """
 
     def __init__(
