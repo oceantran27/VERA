@@ -31,7 +31,7 @@ def test_claim_defaults_and_optional_flag() -> None:
     claim = Claim(
         paper_id="p1",
         text="We show that X improves Y.",
-        rhetorical_type=RhetoricalType.OWN_FINDING,
+        rhetorical_type=RhetoricalType.RESULT,
         entities=[_entity()],
     )
 
@@ -40,10 +40,30 @@ def test_claim_defaults_and_optional_flag() -> None:
 
 
 def test_claim_id_is_unique_per_instance() -> None:
-    claim_a = Claim(paper_id="p1", text="a", rhetorical_type=RhetoricalType.BACKGROUND_CLAIM)
-    claim_b = Claim(paper_id="p1", text="b", rhetorical_type=RhetoricalType.BACKGROUND_CLAIM)
+    claim_a = Claim(paper_id="p1", text="a", rhetorical_type=RhetoricalType.BACKGROUND)
+    claim_b = Claim(paper_id="p1", text="b", rhetorical_type=RhetoricalType.BACKGROUND)
 
     assert claim_a.claim_id != claim_b.claim_id
+
+
+def test_entity_mention_accepts_all_six_scierc_types() -> None:
+    valid_types = ["Task", "Method", "Metric", "Material", "OtherScientificTerm", "Generic"]
+    for vtype in valid_types:
+        ent = EntityMention(text="Term", entity_type=vtype, span=(0, 4))
+        assert ent.entity_type == vtype
+
+
+def test_entity_mention_rejects_legacy_dataset_type() -> None:
+    with pytest.raises(ValidationError):
+        EntityMention(text="ImageNet", entity_type="Dataset", span=(0, 8))
+
+
+@pytest.mark.parametrize(
+    "legacy", ["OWN_FINDING", "OWN_METHOD", "BACKGROUND_CLAIM", "LIMITATION", "COMPARISON_TO_PRIOR_WORK"]
+)
+def test_claim_rejects_legacy_rhetorical_types(legacy: str) -> None:
+    with pytest.raises(ValidationError):
+        Claim(paper_id="p1", text="text", rhetorical_type=legacy)
 
 
 def test_canonical_concept_defaults() -> None:

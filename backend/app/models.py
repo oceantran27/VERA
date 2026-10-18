@@ -19,20 +19,10 @@ class Paper(BaseModel):
     doi: Optional[str] = None
 
 
-class PaperExtraction(BaseModel):
-    paper_id: str
-    title: str
-    claims: list[str] = Field(default_factory=list)
-    methods: list[str] = Field(default_factory=list)
-    datasets: list[str] = Field(default_factory=list)
-    results: list[str] = Field(default_factory=list)
-    limitations: list[str] = Field(default_factory=list)
+# --- Evidence Graph & Claim Relation Models ---
 
 
-# --- RQ2 Sprint 1: Data Adapter & Schema Foundation ---
-# (prerequisite for RQ1 Sprint 1's GraphEdge, which reuses ClaimRelationEnum)
-
-
+# Frozen POC (Q9 / DEC-ARCH-05): 4-label v1; 5-label ClaimFlow migration is CRL-Sprint-1 (out of scope).
 class ClaimRelationEnum(str, Enum):
     SUPPORTS = "SUPPORTS"
     CONTRADICTS = "CONTRADICTS"
@@ -73,21 +63,30 @@ class ConsistencyReport(BaseModel):
     violations: list[GraphConsistencyViolation] = Field(default_factory=list)
 
 
-# --- RQ1 Sprint 1: Extraction Schema Foundation ---
-# Replaces the flat PaperExtraction schema for the evidence-graph pipeline.
+# --- Structured Extraction & Scientific Claims Schema ---
 
 
 class RhetoricalType(str, Enum):
-    OWN_FINDING = "OWN_FINDING"
-    OWN_METHOD = "OWN_METHOD"
-    BACKGROUND_CLAIM = "BACKGROUND_CLAIM"
-    LIMITATION = "LIMITATION"
-    COMPARISON_TO_PRIOR_WORK = "COMPARISON_TO_PRIOR_WORK"
+    BACKGROUND = "BACKGROUND"
+    OBJECTIVE = "OBJECTIVE"
+    METHOD = "METHOD"
+    RESULT = "RESULT"
+    OTHER = "OTHER"
+
+
+EntityType = Literal[
+    "Task",
+    "Method",
+    "Metric",
+    "Material",
+    "OtherScientificTerm",
+    "Generic",
+]
 
 
 class EntityMention(BaseModel):
     text: str
-    entity_type: Literal["Task", "Method", "Dataset", "Metric", "Generic"]
+    entity_type: EntityType
     span: tuple[int, int]
     concept_id: Optional[str] = None
 
@@ -104,7 +103,7 @@ class CanonicalConcept(BaseModel):
     concept_id: str = Field(default_factory=lambda: str(uuid4()))
     member_mentions: list[EntityMention] = Field(default_factory=list)
     definition: str
-    parent_concept_id: Optional[str] = None
+    parent_concept_ids: list[str] = Field(default_factory=list)
 
 
 class GraphEdge(BaseModel):
@@ -204,27 +203,6 @@ class ResearchReport(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     references: list[ReportReference] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-
-    @field_validator("extractions", mode="before")
-    @classmethod
-    def _coerce_extractions(cls, v: Any) -> Any:
-        if isinstance(v, list):
-            coerced = []
-            for item in v:
-                if isinstance(item, dict) and "text" not in item:
-                    paper_id = item.get("paper_id", "")
-                    for m in item.get("methods", []):
-                        coerced.append({"paper_id": paper_id, "text": m, "rhetorical_type": "OWN_METHOD"})
-                    for f in item.get("findings", []):
-                        coerced.append({"paper_id": paper_id, "text": f, "rhetorical_type": "OWN_FINDING"})
-                    for l in item.get("limitations", []):
-                        coerced.append({"paper_id": paper_id, "text": l, "rhetorical_type": "LIMITATION"})
-                    for c in item.get("claims", []):
-                        coerced.append({"paper_id": paper_id, "text": c, "rhetorical_type": "BACKGROUND_CLAIM"})
-                else:
-                    coerced.append(item)
-            return coerced
-        return v
 
 
 class ReportSummary(BaseModel):
