@@ -466,3 +466,66 @@ async def test_semantic_scholar_requests_are_spaced_by_the_configured_gap() -> N
     elapsed = time.perf_counter() - started
 
     assert elapsed >= 0.09
+
+
+# --- Planner prompt v2 (DEC-ARCH-15) ---
+
+
+def _planner_doc_examples() -> list[dict]:
+    import json
+    import re
+
+    from app.services.search import QueryPlannerSignature
+
+    found = re.findall(r'\{"normalized_query".*?\]\}', QueryPlannerSignature.__doc__, flags=re.DOTALL)
+    return [json.loads(text) for text in found if "<string>" not in text]
+
+
+def test_planner_prompt_examples_are_valid_plans_and_add_no_new_words() -> None:
+    examples = _planner_doc_examples()
+
+    assert len(examples) == 3
+    for example in examples:
+        plan = QueryPlan.model_validate(example)
+        allowed = {word[:5] for word in plan.normalized_query.lower().split()}
+        for sub_query in plan.sub_queries:
+            assert {word[:5] for word in sub_query.lower().split()} <= allowed
+
+
+def test_planner_signature_keeps_the_three_cases_and_a_single_json_output_field() -> None:
+    from app.services.search import QueryPlannerSignature
+
+    assert list(QueryPlannerSignature.output_fields) == ["plan_json"]
+    for marker in ("Case 1", "Case 2", "Case 3", "Do not expand acronyms"):
+        assert marker in QueryPlannerSignature.__doc__
+
+
+def test_planner_prompt_version_is_part_of_the_cache_key(monkeypatch) -> None:
+    from app.services import search
+
+    assert search.PLANNER_PROMPT_VERSION == "v2"
+    current = search._plan_cache_key("question", "model")
+    monkeypatch.setattr(search, "PLANNER_PROMPT_VERSION", "v1")
+    assert search._plan_cache_key("question", "model") != current
+
+
+@pytest.mark.anyio
+async def test_plan_queries_parses_only_plan_json_and_ignores_the_reasoning_field(monkeypatch) -> None:
+    import dspy
+    from dspy.utils import DummyLM
+
+    from app.services import search
+
+    lm = DummyLM(
+        [
+            {
+                "reasoning": 'Case 3. Draft {"normalized_query": "wrong"} then fix.',
+                "plan_json": '{"normalized_query": "norm q", "sub_queries": ["sub one", "sub two"]}',
+            }
+        ]
+    )
+    monkeypatch.setattr(search, "dspy_context", lambda _settings: dspy.context(lm=lm))
+
+    plan = await search.plan_queries("question", Settings())
+
+    assert plan == QueryPlan(normalized_query="norm q", sub_queries=["sub one", "sub two"])
