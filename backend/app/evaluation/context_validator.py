@@ -162,9 +162,9 @@ def _clean_and_parse_cot_json(raw_text: str) -> VeriFactCoTOutput:
 class ContextValidatorEngine:
     """VeriFact-CoT Context Validator with bounded concurrency.
 
-    Default judge model is gemini/gemini-2.5-flash (rq1_spec.md §10 principle 4 /
-    OI-1): the judge must be a different model family from the generation model
-    (Settings.llm_model default gpt-4.1-mini) to avoid self-preference bias.
+    Default judge model is gemini/gemini-2.5-flash: the judge must be a different
+    model family from the generation model (Settings.llm_model default gpt-4.1-mini)
+    to avoid self-preference bias.
     """
 
     def __init__(
@@ -201,7 +201,7 @@ class ContextValidatorEngine:
                 # Direct call to litellm. Only default to the openai/ provider prefix
                 # when the caller passed a bare model name with no provider of its own
                 # (e.g. "gpt-4.1-mini") — a caller-qualified model string like
-                # "gemini/gemini-2.5-flash" must be respected as-is (OI-1, rq1_spec.md).
+                # "gemini/gemini-2.5-flash" must be respected as-is.
                 model_str = self.model
                 if "/" not in model_str:
                     model_str = f"openai/{model_str}"

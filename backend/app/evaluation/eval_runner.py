@@ -55,7 +55,7 @@ def save_detailed_evaluation_log(
     overall_metrics: dict[str, Any],
     domain_breakdown: dict[str, dict[str, Any]],
     evaluator_model: str = "gemini/gemini-2.5-flash",
-    log_dir: str = "logs",
+    log_dir: str = "logs/evaluations",
 ) -> Path:
     """Save full hierarchical sentence-level and paper-level evaluation trace to JSON."""
     dir_path = Path(log_dir)
@@ -84,7 +84,7 @@ async def run_benchmark(
     output_file: str,
     questions_file: str = "app/evaluation/data/benchmark_questions.json",
     limit: Optional[int] = None,
-    log_dir: str = "logs",
+    log_dir: str = "logs/evaluations",
 ) -> dict[str, Any]:
     """Evaluate benchmark reports from database against Tier 1 and Tier 2 criteria."""
     q_path = Path(questions_file)
@@ -357,8 +357,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--log-dir",
-        default="logs",
-        help="Thư mục lưu file detailed evaluation trace log (mặc định là 'logs').",
+        default="logs/evaluations",
+        help="Thư mục lưu file detailed evaluation trace log (mặc định là 'logs/evaluations').",
     )
 
     args = parser.parse_args()

@@ -26,8 +26,8 @@ from app.models import Paper, ReportReference, ResearchReport, SynthesisOutput
 
 
 def test_exemplar_store_load_is_cs_domain_only():
-    """Fixed Few-Shot pool (OI-1 checklist item 2) is restricted to domain == 'cs' —
-    the Tier 2 gold set is CS-only (Global Constraints), so biomed exemplars from
+    """Fixed Few-Shot pool is restricted to domain == 'cs' —
+    the evaluation gold set is CS-only, so biomed exemplars from
     mismatched_exemplars.json must not leak into the judge prompt."""
     store = FixedExemplarStore()
     items = store.load_exemplars()
@@ -201,9 +201,8 @@ async def test_context_validator_low_confidence_triggers_majority_voting():
 
 
 def test_default_judge_model_is_different_family_from_generation_model():
-    """OI-1 (rq1_spec.md §10 principle 4): the judge model must default to a
-    different model family than the generation model (Settings.llm_model default
-    gpt-4.1-mini), to avoid self-preference bias."""
+    """The judge model must default to a different model family than the generation
+    model (Settings.llm_model default gpt-4.1-mini), to avoid self-preference bias."""
     validator = ContextValidatorEngine()
     assert validator.model == "gemini/gemini-2.5-flash"
 
@@ -224,8 +223,8 @@ async def test_bare_model_name_defaults_to_openai_prefix():
 
 @pytest.mark.anyio
 async def test_provider_qualified_model_is_respected_as_is():
-    """OI-1 (rq1_spec.md): a caller-qualified model like gemini/gemini-2.5-flash must
-    NOT be force-prefixed with openai/ — that was the exact bug OI-1 flagged."""
+    """A caller-qualified model like gemini/gemini-2.5-flash must NOT be force-prefixed
+    with openai/."""
     validator = ContextValidatorEngine(model="gemini/gemini-2.5-flash", request_delay=0.0)
     fake_response = MagicMock()
     fake_response.choices = [MagicMock(message=MagicMock(content='{"verdict": "SUPPORTS", "confidence": 0.9}'))]

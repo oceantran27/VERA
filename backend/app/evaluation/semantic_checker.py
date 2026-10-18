@@ -51,7 +51,7 @@ async def _evaluate_single_sentence(
     """Evaluate all citations within a single sentence."""
     attributions: list[SingleCitationAttribution] = []
 
-    # Fixed Few-Shot exemplars (query-independent, rq1_spec.md §1 / OI-1)
+    # Fixed Few-Shot exemplars (query-independent)
     exemplars = exemplar_store.get_exemplars(k=3)
 
     for label in sentence.citation_labels:

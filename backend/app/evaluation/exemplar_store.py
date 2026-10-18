@@ -17,16 +17,13 @@ class ExemplarItem(BaseModel):
 
 
 class FixedExemplarStore:
-    """Fixed Few-Shot NLI exemplar pool (rq1_spec.md §1 Global Constraints; OI-1
-    checklist item 2) — always returns the same deterministic exemplars, never
-    picked per-query. Replaces the earlier retrieval-augmented (embedding top-k)
-    approach, which was never the project default.
+    """Fixed Few-Shot NLI exemplar pool — always returns the same deterministic
+    exemplars, never picked per-query. Replaces retrieval-augmented (embedding top-k)
+    selection to ensure reproducible evaluation prompts.
 
-    Restricted to `domain == "cs"` (Global Constraints: CS/AI throughout RQ1; the
-    Tier 2 gold set is CS-only). The current exemplar data only has 2 CS items per
-    verdict label (SUPPORTS/CONTRADICTS/NEUTRAL) — short of the spec's "3-5 per
-    label" target — because no more CS-domain exemplars have been curated yet.
-    Not fabricated; `per_verdict` is a cap that takes effect once more are added.
+    Restricted to `domain == "cs"` (CS/AI domain consistency). The current exemplar
+    data contains curated CS items per verdict label (SUPPORTS/CONTRADICTS/NEUTRAL).
+    `per_verdict` is a cap that takes effect when more are added.
     """
 
     def __init__(

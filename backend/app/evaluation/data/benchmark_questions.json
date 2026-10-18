@@ -1,0 +1,272 @@
+[
+  {
+    "id": "Q01",
+    "domain": "cs",
+    "topic": "Named Entity Recognition",
+    "question": "How have named entity recognition methods evolved from CRF models to BiLSTM-CRF and BERT-based taggers?"
+  },
+  {
+    "id": "Q02",
+    "domain": "cs",
+    "topic": "Machine Translation",
+    "question": "How do statistical, recurrent neural, and Transformer-based approaches to machine translation compare in translation quality?"
+  },
+  {
+    "id": "Q03",
+    "domain": "cs",
+    "topic": "Text Summarization",
+    "question": "What are the trade-offs between extractive and abstractive approaches to automatic text summarization?"
+  },
+  {
+    "id": "Q04",
+    "domain": "cs",
+    "topic": "Sentiment Analysis",
+    "question": "What deep learning methods are used for aspect-based sentiment analysis of product reviews?"
+  },
+  {
+    "id": "Q05",
+    "domain": "cs",
+    "topic": "Reading Comprehension",
+    "question": "What neural architectures achieve the best performance on extractive question answering and machine reading comprehension benchmarks such as SQuAD?"
+  },
+  {
+    "id": "Q06",
+    "domain": "cs",
+    "topic": "Parameter-Efficient Tuning",
+    "question": "How do adapters, prefix tuning, and LoRA compare for parameter-efficient fine-tuning of pre-trained language models?"
+  },
+  {
+    "id": "Q07",
+    "domain": "cs",
+    "topic": "Knowledge Distillation for NLP",
+    "question": "How effective is knowledge distillation for compressing BERT-style pre-trained language models?"
+  },
+  {
+    "id": "Q08",
+    "domain": "cs",
+    "topic": "Text Generation Decoding",
+    "question": "How do beam search, top-k sampling, and nucleus sampling affect the quality and diversity of neural text generation?"
+  },
+  {
+    "id": "Q09",
+    "domain": "cs",
+    "topic": "Dialogue Systems",
+    "question": "What are the main differences between task-oriented and open-domain neural dialogue systems?"
+  },
+  {
+    "id": "Q10",
+    "domain": "cs",
+    "topic": "CNN Architectures",
+    "question": "How have convolutional neural network architectures for image classification evolved from AlexNet to ResNet and Vision Transformers?"
+  },
+  {
+    "id": "Q11",
+    "domain": "cs",
+    "topic": "Object Detection",
+    "question": "How do two-stage detectors such as Faster R-CNN compare with one-stage detectors such as YOLO and SSD in object detection?"
+  },
+  {
+    "id": "Q12",
+    "domain": "cs",
+    "topic": "Semantic Segmentation",
+    "question": "What deep learning architectures are used for semantic segmentation, from fully convolutional networks to U-Net and DeepLab?"
+  },
+  {
+    "id": "Q13",
+    "domain": "cs",
+    "topic": "GAN Training",
+    "question": "What techniques stabilize the training of generative adversarial networks and mitigate mode collapse?"
+  },
+  {
+    "id": "Q14",
+    "domain": "cs",
+    "topic": "Contrastive Self-Supervised Learning",
+    "question": "How do contrastive self-supervised methods such as SimCLR and MoCo learn visual representations without labels?"
+  },
+  {
+    "id": "Q15",
+    "domain": "cs",
+    "topic": "Image Captioning and VQA",
+    "question": "What deep learning approaches are used for image captioning and visual question answering?"
+  },
+  {
+    "id": "Q16",
+    "domain": "cs",
+    "topic": "Neural Architecture Search",
+    "question": "How do reinforcement learning, evolutionary, and differentiable methods compare in neural architecture search?"
+  },
+  {
+    "id": "Q17",
+    "domain": "cs",
+    "topic": "Human Pose Estimation",
+    "question": "What deep learning methods are used for 2D and 3D human pose estimation?"
+  },
+  {
+    "id": "Q18",
+    "domain": "cs",
+    "topic": "Normalization Techniques",
+    "question": "How do batch normalization, layer normalization, and group normalization differ in training deep neural networks?"
+  },
+  {
+    "id": "Q19",
+    "domain": "cs",
+    "topic": "Optimization Algorithms",
+    "question": "How do SGD with momentum, Adam, and their variants compare for training deep neural networks?"
+  },
+  {
+    "id": "Q20",
+    "domain": "cs",
+    "topic": "Regularization and Dropout",
+    "question": "What regularization techniques, including dropout and weight decay, reduce overfitting in deep neural networks?"
+  },
+  {
+    "id": "Q21",
+    "domain": "cs",
+    "topic": "Transfer Learning and Domain Adaptation",
+    "question": "What methods enable unsupervised domain adaptation and transfer learning for deep neural networks?"
+  },
+  {
+    "id": "Q22",
+    "domain": "cs",
+    "topic": "Active Learning",
+    "question": "What query strategies are used in active learning to reduce labeling cost for deep neural networks?"
+  },
+  {
+    "id": "Q23",
+    "domain": "cs",
+    "topic": "Imbalanced Classification",
+    "question": "What resampling, cost-sensitive, and ensemble methods address class imbalance in classification?"
+  },
+  {
+    "id": "Q24",
+    "domain": "cs",
+    "topic": "Adversarial Robustness",
+    "question": "What attack and defense methods exist for adversarial examples against deep neural networks?"
+  },
+  {
+    "id": "Q25",
+    "domain": "cs",
+    "topic": "Uncertainty Estimation",
+    "question": "How do Bayesian neural networks, deep ensembles, and Monte Carlo dropout compare for uncertainty estimation and calibration?"
+  },
+  {
+    "id": "Q26",
+    "domain": "cs",
+    "topic": "Value-Based Deep RL",
+    "question": "How have deep Q-network variants such as Double DQN, Dueling DQN, and Rainbow improved value-based reinforcement learning?"
+  },
+  {
+    "id": "Q27",
+    "domain": "cs",
+    "topic": "Policy Gradient Methods",
+    "question": "How do policy gradient methods such as REINFORCE, actor-critic, TRPO, and PPO compare in deep reinforcement learning?"
+  },
+  {
+    "id": "Q28",
+    "domain": "cs",
+    "topic": "Model-Based RL",
+    "question": "What approaches to model-based reinforcement learning improve sample efficiency over model-free methods?"
+  },
+  {
+    "id": "Q29",
+    "domain": "cs",
+    "topic": "Graph Neural Networks",
+    "question": "How do graph convolutional networks, graph attention networks, and GraphSAGE differ for node classification?"
+  },
+  {
+    "id": "Q30",
+    "domain": "cs",
+    "topic": "Knowledge Graph Embedding",
+    "question": "How do translational and bilinear knowledge graph embedding models such as TransE and DistMult compare for link prediction?"
+  },
+  {
+    "id": "Q31",
+    "domain": "cs",
+    "topic": "Recommender Systems",
+    "question": "How have recommender systems evolved from collaborative filtering and matrix factorization to neural recommendation models?"
+  },
+  {
+    "id": "Q32",
+    "domain": "cs",
+    "topic": "Learning to Rank",
+    "question": "How do pointwise, pairwise, and listwise approaches compare in learning to rank for information retrieval?"
+  },
+  {
+    "id": "Q33",
+    "domain": "cs",
+    "topic": "Time Series Forecasting",
+    "question": "What deep learning architectures are used for time series forecasting, and how do they compare with classical statistical models?"
+  },
+  {
+    "id": "Q34",
+    "domain": "cs",
+    "topic": "Anomaly Detection",
+    "question": "What deep learning methods are used for unsupervised anomaly detection?"
+  },
+  {
+    "id": "Q35",
+    "domain": "cs",
+    "topic": "Semantic Parsing",
+    "question": "What neural approaches are used for semantic parsing and text-to-SQL generation?"
+  },
+  {
+    "id": "Q36",
+    "domain": "cs",
+    "topic": "Speech Recognition",
+    "question": "How do CTC, attention-based, and RNN-transducer models compare for end-to-end automatic speech recognition?"
+  },
+  {
+    "id": "Q37",
+    "domain": "cs",
+    "topic": "Automated Program Repair",
+    "question": "What techniques are used for automated program repair, from search-based to neural approaches?"
+  },
+  {
+    "id": "Q38",
+    "domain": "cs",
+    "topic": "Defect Prediction",
+    "question": "What machine learning methods are used for software defect prediction?"
+  },
+  {
+    "id": "Q39",
+    "domain": "cs",
+    "topic": "Vulnerability Detection",
+    "question": "How are deep learning models used to detect software vulnerabilities in source code?"
+  },
+  {
+    "id": "Q40",
+    "domain": "cs",
+    "topic": "Code Summarization",
+    "question": "What neural methods are used for source code summarization and code search?"
+  },
+  {
+    "id": "Q41",
+    "domain": "cs",
+    "topic": "Image Super-Resolution",
+    "question": "What deep learning methods are used for single image super-resolution?"
+  },
+  {
+    "id": "Q42",
+    "domain": "cs",
+    "topic": "Hyperparameter Optimization",
+    "question": "How do Bayesian optimization, random search, and bandit-based methods compare for hyperparameter optimization?"
+  },
+  {
+    "id": "Q43",
+    "domain": "cs",
+    "topic": "Multi-Task Learning",
+    "question": "What architectures and loss-balancing methods are used in multi-task learning with deep neural networks?"
+  },
+  {
+    "id": "Q44",
+    "domain": "cs",
+    "topic": "Community Detection",
+    "question": "What algorithms are used for community detection in complex networks?"
+  },
+  {
+    "id": "Q45",
+    "domain": "cs",
+    "topic": "Entity Resolution",
+    "question": "What methods are used for entity resolution and record linkage?"
+  }
+]

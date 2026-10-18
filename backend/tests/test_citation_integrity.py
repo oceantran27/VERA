@@ -222,7 +222,7 @@ def test_research_report_integration(sample_references: list[ReportReference]):
         for i in range(1, 11)
     ]
     extractions = [
-        Claim(paper_id=p.id, text=f"Claim from {p.id}", rhetorical_type=RhetoricalType.OWN_FINDING)
+        Claim(paper_id=p.id, text=f"Claim from {p.id}", rhetorical_type=RhetoricalType.RESULT)
         for p in papers
     ]
     synthesis = SynthesisOutput(

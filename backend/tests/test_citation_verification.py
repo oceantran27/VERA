@@ -12,7 +12,7 @@ pytestmark = pytest.mark.anyio
 
 
 def _claim(paper_id: str, text: str) -> Claim:
-    return Claim(paper_id=paper_id, text=text, rhetorical_type=RhetoricalType.OWN_FINDING)
+    return Claim(paper_id=paper_id, text=text, rhetorical_type=RhetoricalType.RESULT)
 
 
 class FakeEmbedder:

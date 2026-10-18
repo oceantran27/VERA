@@ -1,0 +1,50 @@
+[
+  {
+    "id": "scinli_01",
+    "domain": "cs",
+    "premise": "We propose a sparse cross-attention mechanism that reduces the quadratic computational complexity of Transformer models from O(N^2) to O(N log N) while maintaining competitive BLEU scores on WMT14 English-to-German translation.",
+    "hypothesis": "The proposed attention mechanism achieves O(N log N) computational complexity in Transformer architectures.",
+    "verdict": "SUPPORTS",
+    "reasoning": "The premise explicitly states that the proposed sparse cross-attention mechanism reduces the computational complexity from O(N^2) to O(N log N)."
+  },
+  {
+    "id": "scinli_02",
+    "domain": "cs",
+    "premise": "Our empirical evaluation demonstrates that post-training 4-bit integer quantization (INT4) results in a noticeable 4.2% degradation in Top-1 ImageNet accuracy on Vision Transformers.",
+    "hypothesis": "Post-training INT4 quantization preserves full floating-point accuracy without any performance degradation.",
+    "verdict": "CONTRADICTS",
+    "reasoning": "The premise reports a 4.2% degradation in Top-1 accuracy, directly contradicting the hypothesis claiming zero performance degradation."
+  },
+  {
+    "id": "scinli_03",
+    "domain": "cs",
+    "premise": "We train a 7B parameter code synthesis model on 500 billion tokens of public code repositories, achieving 48.5% pass@1 on HumanEval.",
+    "hypothesis": "The code model outperforms closed-source commercial systems like Claude 3.5 Sonnet on SWE-bench benchmarks.",
+    "verdict": "NEUTRAL",
+    "reasoning": "The premise only reports HumanEval results for a 7B model and provides no data or comparisons regarding Claude 3.5 Sonnet or SWE-bench."
+  },
+  {
+    "id": "scinli_04",
+    "domain": "cs",
+    "premise": "Contrastive multi-view representation learning aligns visual and textual embeddings, improving zero-shot classification across 12 downstream benchmarks by an average of 6.8%.",
+    "hypothesis": "Multimodal contrastive alignment enhances zero-shot classification performance across multiple evaluation datasets.",
+    "verdict": "SUPPORTS",
+    "reasoning": "The premise states that visual and textual alignment improves zero-shot classification across 12 benchmarks by 6.8%, supporting the hypothesis."
+  },
+  {
+    "id": "scinli_05",
+    "domain": "cs",
+    "premise": "Asynchronous decentralized gradient descent incurs higher communication overhead and suffers from slower convergence rates on non-IID client partitions.",
+    "hypothesis": "Decentralized asynchronous optimization substantially accelerates convergence and minimizes network bandwidth consumption.",
+    "verdict": "CONTRADICTS",
+    "reasoning": "The premise indicates higher communication overhead and slower convergence, directly contradicting the claim of accelerated convergence and minimized bandwidth."
+  },
+  {
+    "id": "scinli_06",
+    "domain": "cs",
+    "premise": "We introduce a graph-guided retrieval-augmented generation framework that retrieves subgraphs from an external knowledge base to condition the generative decoder.",
+    "hypothesis": "The system incorporates an automated reinforcement learning fine-tuning policy with human feedback.",
+    "verdict": "NEUTRAL",
+    "reasoning": "The premise describes a graph retrieval method for RAG, with no mention of reinforcement learning fine-tuning or human feedback."
+  }
+]

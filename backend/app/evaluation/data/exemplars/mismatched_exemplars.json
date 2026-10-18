@@ -1,0 +1,50 @@
+[
+  {
+    "id": "mismatched_01",
+    "domain": "biomed",
+    "premise": "Single-cell RNA sequencing of 45,000 peripheral blood mononuclear cells revealed a significant upregulation of interferon-stimulated genes (ISGs) in severe COVID-19 patients compared to healthy controls.",
+    "hypothesis": "Severe SARS-CoV-2 infection correlates with increased expression of interferon-stimulated gene pathways in peripheral immune cells.",
+    "verdict": "SUPPORTS",
+    "reasoning": "The premise explicitly states upregulation of interferon-stimulated genes in severe COVID-19 patients, directly supporting the hypothesis."
+  },
+  {
+    "id": "mismatched_02",
+    "domain": "biomed",
+    "premise": "A double-blind randomized clinical trial showed that therapeutic administration of monoclonal antibody mAb-701 did not reduce 28-day all-cause mortality compared with placebo (HR 1.04, 95% CI 0.88-1.23, p=0.62).",
+    "hypothesis": "Treatment with mAb-701 produces a statistically significant reduction in 28-day mortality.",
+    "verdict": "CONTRADICTS",
+    "reasoning": "The clinical trial found no reduction in mortality with p=0.62, directly refuting the claim of a statistically significant reduction."
+  },
+  {
+    "id": "mismatched_03",
+    "domain": "biomed",
+    "premise": "High-throughput cryo-electron microscopy resolved the structure of the transmembrane GPCR dimer at 2.4 Angstrom resolution, identifying a cholesterol binding pocket in the lipid bilayer.",
+    "hypothesis": "Oral administration of small molecule agonists targeting this GPCR reverses cognitive deficits in transgenic Alzheimer's mouse models.",
+    "verdict": "NEUTRAL",
+    "reasoning": "The premise only reports structural characterization via cryo-EM and contains no experiments regarding in vivo Alzheimer's treatment or cognitive testing."
+  },
+  {
+    "id": "mismatched_04",
+    "domain": "biomed",
+    "premise": "CRISPR-Cas9 knockout of the BCL11A erythroid enhancer induced robust fetal hemoglobin expression in over 80% of human hematopoietic stem and progenitor cells in vitro.",
+    "hypothesis": "Targeted disruption of the BCL11A enhancer promotes fetal hemoglobin reactivation in hematopoietic progenitors.",
+    "verdict": "SUPPORTS",
+    "reasoning": "The premise confirms that knockout of the BCL11A enhancer induced fetal hemoglobin expression in over 80% of progenitor cells."
+  },
+  {
+    "id": "mismatched_05",
+    "domain": "biomed",
+    "premise": "Longitudinal biomarker analysis showed that elevated serum amyloid beta 42/40 ratios were strongly protective against rapid cognitive decline over a 5-year follow-up period.",
+    "hypothesis": "Higher serum amyloid beta 42/40 ratios accelerate neurodegenerative cognitive decline.",
+    "verdict": "CONTRADICTS",
+    "reasoning": "The premise notes that elevated ratios were strongly protective against rapid decline, which contradicts the claim that they accelerate cognitive decline."
+  },
+  {
+    "id": "mismatched_06",
+    "domain": "biomed",
+    "premise": "Epigenetic profiling identified 142 differentially methylated regions associated with childhood asthma susceptibility in airway epithelial cells.",
+    "hypothesis": "Environmental particulate matter exposure acts as the primary causative driver of these asthma-associated epigenetic alterations.",
+    "verdict": "NEUTRAL",
+    "reasoning": "The study identifies associated differentially methylated regions, but the premise does not demonstrate or claim particulate matter exposure as the primary causative driver."
+  }
+]
