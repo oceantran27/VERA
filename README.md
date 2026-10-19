@@ -17,12 +17,13 @@ VERA is a graduation-thesis project developed as a fork of, and on top of, [Rese
 
 | Stage | Status | Notes |
 |---|---|---|
-| `P0a_Search` | 🟢 Implemented | Semantic Scholar + arXiv, deduplication, partial-failure tolerant |
+| `P0a_Search` | 🟢 Implemented | LLM query planner (1 normalized + 2 sub-queries), Semantic Scholar + arXiv restricted to Computer Science, deduplication, top-10 by abstract cosine, partial-failure tolerant |
 | `P0b_CitationLinks` | 🔵 Spec only | Frozen to appendix |
 | `P1_SentenceRoles` | 🟢 Implemented | Sentence splitter + CSAbstruct 5-class roles (pretrained encoder) |
 | `P2_EntitySpans` | 🟢 Implemented | SciERC token NER, exact-offset spans, span cleaning |
 | `P3_ConceptHierarchy` | 🟡 In progress | SciCo DAG replacing the v1 concept alignment agent |
-| `P6`, `P7_CoverageGrid`, `P9` | 🔵 Spec only | Intent outline, method × task coverage grid (grounded research gaps), graph reasoning |
+| `P6_ThematicClustering` | 🟡 In progress | Intent-driven outline + per-paper section assignment coded (`outline.py`, full mode only, saved in the report); the writer does not use it yet |
+| `P7_CoverageGrid`, `P9` | 🔵 Spec only | Method × task coverage grid (grounded research gaps), graph reasoning |
 | `P5`, `P7_ComparabilityMatrix` | 🟣 Optional / frozen | Scope filtering (optional); task × metric matrix (frozen 18/10/2026) |
 | `P10_GraphWriter` | 🟠 v1 running / 🔵 spec | v1 `WriterAgent` is live; subgraph-conditioned writer is planned |
 | `P8_ClaimRelation` | 🟣 Frozen POC | Kept as appendix proof of concept |
@@ -94,6 +95,9 @@ SCIBERT_ROLE_DOCUMENT_MODEL=
 ENCODER_DEVICE=auto
 ENCODER_BATCH_SIZE=16
 SEMANTIC_SCHOLAR_API_KEY=
+SEARCH_PLANNER_MODEL=gpt-4o-mini
+OUTLINE_ENABLED=true
+OUTLINE_MODEL=
 QDRANT_URL=http://localhost:6333
 REPORT_DB_PATH=data/researchpilot.db
 CORS_ORIGINS=http://localhost:3000
@@ -101,6 +105,7 @@ CORS_ORIGINS=http://localhost:3000
 
 - One LLM API key is required (OpenAI, Anthropic, Groq, OpenRouter, or an OpenAI-compatible base URL).
 - `SEMANTIC_SCHOLAR_API_KEY` is optional but recommended; arXiv needs no key.
+- `SEARCH_PLANNER_MODEL` rewrites the question into search queries; an empty `OUTLINE_MODEL` uses `LLM_MODEL` for the outline. Plans and outlines are cached under `data/`.
 - Embedding modes: `auto` (remote if configured, else local), `remote`, `local`.
 - Encoder checkpoints are pretrained and pinned via `repo@revision`; `SCIBERT_ROLE_DOCUMENT_MODEL` is empty by default (per-sentence roles). The first run downloads models.
 
@@ -115,7 +120,7 @@ CORS_ORIGINS=http://localhost:3000
 ## Testing
 
 ```bash
-cd backend && python -m pytest      # 298 tests (18/10/2026); collection takes about a minute
+cd backend && python -m pytest      # 327 tests (20/10/2026); collection takes about a minute
 cd frontend && npm test
 ```
 
