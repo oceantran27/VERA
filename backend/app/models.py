@@ -189,6 +189,91 @@ class CitationVerificationReport(BaseModel):
     citation_recall: float = 0.0
 
 
+GENERAL_CONTEXT_SECTION = "General context"
+
+
+class OutlineSection(BaseModel):
+    """One section of the intent-driven outline (DEC-ARCH-11): a name, what it covers and what belongs in it."""
+
+    name: str
+    definition: str
+    criteria: str
+
+    @model_validator(mode="after")
+    def _normalize(self) -> "OutlineSection":
+        self.name = " ".join(self.name.split())
+        self.definition = " ".join(self.definition.split())
+        self.criteria = " ".join(self.criteria.split())
+        if not self.name or not self.definition or not self.criteria:
+            raise ValueError("section name, definition and criteria must not be empty")
+        if self.name.lower() == GENERAL_CONTEXT_SECTION.lower():
+            raise ValueError(f"'{GENERAL_CONTEXT_SECTION}' is reserved for unmatched papers")
+        return self
+
+
+class OutlinePlan(BaseModel):
+    """Raw LLM answer of the outline planner, before the section-count bounds are checked."""
+
+    sections: list[OutlineSection]
+
+
+class AssignmentDraft(BaseModel):
+    """Raw LLM answer of the paper assigner: a primary section and optional secondary sections."""
+
+    primary_section: str
+    secondary_sections: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _normalize(self) -> "AssignmentDraft":
+        self.primary_section = " ".join(self.primary_section.split())
+        self.secondary_sections = [" ".join(name.split()) for name in self.secondary_sections]
+        return self
+
+
+class PaperAssignment(BaseModel):
+    paper_id: str
+    primary_section: str
+    secondary_sections: list[str] = Field(default_factory=list)
+    order_agreement: bool = True  # forward and reversed section order gave the same primary section
+    low_confidence: bool = False  # three passes gave three different primary sections
+
+
+class Outline(BaseModel):
+    """Intent-driven outline plus paper-to-section assignment (DEC-ARCH-11). Generated once per question."""
+
+    sections: list[OutlineSection]
+    assignments: list[PaperAssignment]
+    diagnostics: dict = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)
+    prompt_version: str = ""
+    model: str = ""
+
+    @model_validator(mode="after")
+    def _validate_outline(self) -> "Outline":
+        names = [section.name for section in self.sections]
+        if len(set(name.lower() for name in names)) != len(names):
+            raise ValueError("section names must be unique")
+        allowed = set(names)
+        paper_ids = [assignment.paper_id for assignment in self.assignments]
+        if len(set(paper_ids)) != len(paper_ids):
+            raise ValueError("each paper must be assigned exactly once")
+        primary_count = {name: 0 for name in names}
+        for assignment in self.assignments:
+            if assignment.primary_section == GENERAL_CONTEXT_SECTION:
+                pass
+            elif assignment.primary_section in allowed:
+                primary_count[assignment.primary_section] += 1
+            else:
+                raise ValueError(f"unknown primary section: {assignment.primary_section}")
+            for secondary in assignment.secondary_sections:
+                if secondary not in allowed or secondary == assignment.primary_section:
+                    raise ValueError(f"invalid secondary section: {secondary}")
+        too_small = [name for name, count in primary_count.items() if count < 2]
+        if too_small:
+            raise ValueError(f"sections with fewer than 2 papers: {too_small}")
+        return self
+
+
 class ResearchReport(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid4()))
     question: str
@@ -198,6 +283,7 @@ class ResearchReport(BaseModel):
     edges: list[GraphEdge] = Field(default_factory=list)
     consistency_report: Optional[ConsistencyReport] = None
     citation_verification: Optional[CitationVerificationReport] = None
+    outline: Optional[Outline] = None
     synthesis: SynthesisOutput
     related_work_markdown: str
     warnings: list[str] = Field(default_factory=list)

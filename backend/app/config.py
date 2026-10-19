@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     search_planner_enabled: bool = Field(default=True, alias="SEARCH_PLANNER_ENABLED")
     search_planner_model: str = Field(default="gpt-4o-mini", alias="SEARCH_PLANNER_MODEL")
     search_plan_cache_path: Optional[str] = Field(default="data/query_plans.json", alias="SEARCH_PLAN_CACHE_PATH")
+    # DEC-ARCH-11: intent-driven outline + per-paper section assignment. An empty OUTLINE_MODEL uses LLM_MODEL.
+    # The outline is generated once per (question, paper set, model, prompt version) and cached to a file.
+    outline_enabled: bool = Field(default=True, alias="OUTLINE_ENABLED")
+    outline_model: str = Field(default="", alias="OUTLINE_MODEL")
+    outline_cache_path: Optional[str] = Field(default="data/outlines.json", alias="OUTLINE_CACHE_PATH")
     gemini_api_key: Optional[str] = Field(default=None, alias="GEMINI_API_KEY")
     qdrant_url: str = Field(default="http://localhost:6333", alias="QDRANT_URL")
     report_db_path: str = Field(default="data/researchpilot.db", alias="REPORT_DB_PATH")

@@ -28,6 +28,7 @@ from app.models import (
     EntityMention,
     GraphEdge,
     OpenGapCandidate,
+    Outline,
     Paper,
     RelatedWorkDraft,
     ReportReference,
@@ -48,6 +49,7 @@ from app.services.hierarchy_resolution import (
     entailment_verdict,
     filter_valid_open_gaps,
 )
+from app.services.outline import OutlineBuilder, build_outline
 from app.services.pipeline_logger import PipelineExecutionLogger
 from app.services.scibert_service import SciBERTService
 from app.services.scico_service import SciCoPairScorer, build_context_window
@@ -1050,8 +1052,10 @@ class ResearchPipeline:
         writer_agent: Optional[WriterAgent] = None,
         citation_verification_agent: Optional[CitationVerificationAgent] = None,
         artifact_store: Optional[QdrantArtifactStore] = None,
+        outline_builder: Optional[OutlineBuilder] = None,
     ) -> None:
         self.settings = settings
+        self.outline_builder = outline_builder or (build_outline if settings.outline_enabled else None)
         self.embedder = EmbeddingService(settings)
         self.search_agent = search_agent or SearchAgent(
             settings.semantic_scholar_api_key, settings=settings, embedder=self.embedder
@@ -1091,9 +1095,9 @@ class ResearchPipeline:
             with dspy_context(self.settings):
                 await status(StatusEvent(event="queued", message="Research request accepted.", report_id=report_id))
 
-                # --- [1/6] SearchAgent ---
+                # --- [1/7] SearchAgent ---
                 current_agent = "SearchAgent"
-                logger.start_agent("SearchAgent", 1, 6, inputs={"question": question, "limit": 10})
+                logger.start_agent("SearchAgent", 1, 7, inputs={"question": question, "limit": 10})
                 await status(
                     StatusEvent(
                         event="agent_started",
@@ -1130,7 +1134,7 @@ class ResearchPipeline:
                 logger.end_agent(
                     "SearchAgent",
                     1,
-                    6,
+                    7,
                     outputs={
                         "total_papers": len(papers),
                         "sources": {
@@ -1153,12 +1157,12 @@ class ResearchPipeline:
                     )
                 )
 
-                # --- [2/6] ExtractionAgent ---
+                # --- [2/7] ExtractionAgent ---
                 current_agent = "ExtractionAgent"
                 logger.start_agent(
                     "ExtractionAgent",
                     2,
-                    6,
+                    7,
                     inputs={
                         "question": question,
                         "papers_count": len(papers),
@@ -1207,7 +1211,7 @@ class ResearchPipeline:
                 logger.end_agent(
                     "ExtractionAgent",
                     2,
-                    6,
+                    7,
                     outputs={
                         "total_claims": len(extractions),
                         "claims_by_type": {
@@ -1234,12 +1238,12 @@ class ResearchPipeline:
                     consistency_report = ConsistencyReport(is_consistent=True, violations=[])
                     logger.log_warning("Pipeline", "Running in Baseline-Flat mode: skipping ConceptAlignment and EdgeClassification.")
                 else:
-                    # --- [3/6] ConceptAlignmentAgent ---
+                    # --- [3/7] ConceptAlignmentAgent ---
                     current_agent = "ConceptAlignmentAgent"
                     logger.start_agent(
                         "ConceptAlignmentAgent",
                         3,
-                        6,
+                        7,
                         inputs={"claims_count": len(extractions), "papers_count": len(papers)},
                     )
                     await status(
@@ -1254,7 +1258,7 @@ class ResearchPipeline:
                     logger.end_agent(
                         "ConceptAlignmentAgent",
                         3,
-                        6,
+                        7,
                         outputs={
                             "concepts_count": len(concepts),
                             "concepts": concepts,
@@ -1272,12 +1276,12 @@ class ResearchPipeline:
                         )
                     )
 
-                    # --- [4/6] EdgeClassificationAgent ---
+                    # --- [4/7] EdgeClassificationAgent ---
                     current_agent = "EdgeClassificationAgent"
                     logger.start_agent(
                         "EdgeClassificationAgent",
                         4,
-                        6,
+                        7,
                         inputs={"claims_count": len(extractions), "concepts_count": len(concepts)},
                     )
                     await status(
@@ -1292,7 +1296,7 @@ class ResearchPipeline:
                     logger.end_agent(
                         "EdgeClassificationAgent",
                         4,
-                        6,
+                        7,
                         outputs={
                             "edges_count": len(edges),
                             "edges": edges,
@@ -1310,12 +1314,65 @@ class ResearchPipeline:
                         )
                     )
 
-                # --- [5/6] SynthesisAgent ---
+                # --- [5/7] OutlineAgent (DEC-ARCH-11; VERA only, skipped in Baseline-Flat mode) ---
+                outline: Optional[Outline] = None
+                if pipeline_mode == "full" and self.outline_builder is not None:
+                    current_agent = "OutlineAgent"
+                    logger.start_agent("OutlineAgent", 5, 7, inputs={"question": question, "papers_count": len(papers)})
+                    await status(
+                        StatusEvent(
+                            event="agent_started",
+                            agent="OutlineAgent",
+                            message="Planning the intent-driven outline and assigning papers to sections.",
+                            report_id=report_id,
+                        )
+                    )
+                    try:
+                        outline = await self.outline_builder(question, papers, self.settings)
+                    except Exception as exc:  # outline is not used by the writer yet: degrade to a warning
+                        warning = f"Outline generation failed: {exc}"
+                        warnings.append(warning)
+                        logger.log_warning("OutlineAgent", warning)
+                        await status(
+                            StatusEvent(
+                                event="agent_progress",
+                                agent="OutlineAgent",
+                                message=warning,
+                                report_id=report_id,
+                                data={"warning": True},
+                            )
+                        )
+                    if outline is not None:
+                        for outline_warning in outline.warnings:
+                            warnings.append(outline_warning)
+                            logger.log_warning("OutlineAgent", outline_warning)
+                    logger.end_agent(
+                        "OutlineAgent",
+                        5,
+                        7,
+                        outputs={"outline": outline},
+                        summary_msg=(
+                            f"Outline with {len(outline.sections)} sections" if outline else "Outline unavailable"
+                        ),
+                    )
+                    await status(
+                        StatusEvent(
+                            event="agent_completed",
+                            agent="OutlineAgent",
+                            message=(
+                                f"Outline with {len(outline.sections)} sections." if outline else "Outline unavailable."
+                            ),
+                            report_id=report_id,
+                            data=outline.diagnostics if outline else {},
+                        )
+                    )
+
+                # --- [6/7] SynthesisAgent ---
                 current_agent = "SynthesisAgent"
                 logger.start_agent(
                     "SynthesisAgent",
-                    5,
                     6,
+                    7,
                     inputs={"question": question, "claims_count": len(extractions), "concepts_count": len(concepts)},
                 )
                 await status(
@@ -1343,8 +1400,8 @@ class ResearchPipeline:
                     )
                 logger.end_agent(
                     "SynthesisAgent",
-                    5,
                     6,
+                    7,
                     outputs={
                         "synthesis": synthesis,
                         "removed_fake_gaps": removed_gap_texts,
@@ -1360,12 +1417,12 @@ class ResearchPipeline:
                     )
                 )
 
-                # --- [6/6] WriterAgent ---
+                # --- [7/7] WriterAgent ---
                 current_agent = "WriterAgent"
                 logger.start_agent(
                     "WriterAgent",
-                    6,
-                    6,
+                    7,
+                    7,
                     inputs={
                         "question": question,
                         "claims_count": len(extractions),
@@ -1397,8 +1454,8 @@ class ResearchPipeline:
                     )
                 logger.end_agent(
                     "WriterAgent",
-                    6,
-                    6,
+                    7,
+                    7,
                     outputs={
                         "markdown": draft.markdown,
                         "citation_flags": draft.citation_flags,
@@ -1428,6 +1485,7 @@ class ResearchPipeline:
                     edges=edges,
                     consistency_report=consistency_report,
                     citation_verification=citation_verification,
+                    outline=outline,
                     synthesis=synthesis,
                     related_work_markdown=draft.markdown,
                     warnings=warnings,
