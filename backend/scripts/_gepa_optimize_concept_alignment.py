@@ -119,7 +119,7 @@ def load_examples(path: Path) -> list[dspy.Example]:
 def _feedback_for(gold: str, pred_verdict: str) -> str:
     """Rule-based feedback -- NO extra LLM call, per Phase 4 of the plan. Maps
     directly onto the 3 known error patterns from
-    `.claude/reviews/concept_alignment_relational_step_review.md` (mục 7, 9)."""
+    `.claude/reviews/archive/concept_alignment_relational_step_review.md` (mục 7, 9)."""
     if gold == pred_verdict:
         return f"Correct: gold and predicted verdict both '{gold}'."
     if gold == "UNRELATED":

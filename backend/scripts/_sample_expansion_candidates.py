@@ -18,7 +18,7 @@ next step):
     techniques") -- 308/11976 pairs in the pool.
   - "low-similarity" (0.75-0.80 bucket): near the cosine floor -- most likely
     to contain hard UNRELATED-but-same-topic cases per
-    `.claude/reviews/concept_alignment_relational_step_review.md` mục 9.
+    `.claude/reviews/archive/concept_alignment_relational_step_review.md` mục 9.
   - "general": everything else, stratified across the remaining similarity
     range, for typical SAME_CONCEPT/UNRELATED diversity.
 

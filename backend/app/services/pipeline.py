@@ -184,7 +184,7 @@ class BatchSingletonSchema(BaseModel):
 # `backend/scripts/_regenerate_gold_definitions_with_context.py`. Do not wire this
 # into production until that plan's Phase 4 explicitly approves it. (This engineering
 # note is a Python comment, not part of the docstring/prompt -- see the LLM-facing
-# review at `.claude/reviews/concept_alignment_relational_step_review.md` §11 for why
+# review at `.claude/reviews/archive/concept_alignment_relational_step_review.md` §8 for why
 # that distinction matters here.)
 class ContextEnrichedSingletonDefinitionSignature(dspy.Signature):
     """Write short, self-contained, contextualized definitions for a list of scientific
@@ -210,8 +210,8 @@ class ContextEnrichedSingletonDefinitionSignature(dspy.Signature):
 
 
 # Experimental variant of `BatchSingletonDefinitionSignature`, under evaluation per
-# the Step-2-prompt-quality review in `.claude/reviews/
-# concept_alignment_relational_step_review.md` (Section 9) -- NOT used by
+# the Step-2-prompt-quality review in `.claude/reviews/archive/
+# concept_alignment_relational_step_review.md` (Section 10) -- NOT used by
 # `ConceptAlignmentAgent.forward()`, only by the standalone evaluation script
 # `backend/scripts/_regenerate_gold_definitions_improved_prompt.py`. Uses the SAME
 # context_claim as production (no neighbor claims -- that variable was already

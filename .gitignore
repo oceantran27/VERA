@@ -44,3 +44,5 @@ backend/app/evaluation/data/gold30/*
 !backend/app/evaluation/data/gold30/gold30_entities.csv
 !backend/app/evaluation/data/gold30/gold30_guide.md
 !backend/app/evaluation/data/gold30/gold30.json
+# local-first paper archive made by the related-work-research skill (full texts, figures; ~30MB)
+data/related_work_papers/

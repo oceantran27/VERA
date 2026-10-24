@@ -2,7 +2,7 @@
 
 VERA is an evidence-based scientific literature discovery, synthesis, and citation-grounded report drafting system. Give it a research question and it searches papers, extracts claim-level evidence from abstracts, builds an **Evidence Graph**, and drafts a citation-aware Related Work section.
 
-VERA is a graduation-thesis project developed as a fork of, and on top of, [ResearchPilot](https://arxiv.org/abs/2603.14629) (arXiv:2603.14629): it keeps ResearchPilot's FastAPI + SSE + Next.js architecture and replaces the flat extraction/synthesis stages with an Evidence Graph (`Module-EGS`) to fix citation and synthesis gaps. Contribution = combining published techniques (SciBERT-style encoders, SciCo, NLI judge) and measuring the improvement over the original ResearchPilot (`Baseline-Flat` vs `VERA-Core`); isolating ablations (`Baseline-Outline`, no-outline, no-graph) are optional (updated 18/10/2026).
+VERA is a graduation-thesis project developed as a fork of, and on top of, [ResearchPilot](https://arxiv.org/abs/2603.14629) (arXiv:2603.14629): it keeps ResearchPilot's FastAPI + SSE + Next.js architecture and replaces the flat extraction/synthesis stages with an Evidence Graph (`Module-EGS`) to fix citation and synthesis gaps. Contribution = combining published techniques (SciBERT-style encoders, SciCo, NLI judge) and measuring the improvement over the original ResearchPilot (`Baseline-Flat` vs `VERA-Core`); isolating ablations (no-outline, no-graph, random-graph control) are optional, and `Baseline-Outline` is required only if the thesis claims the gain comes from the graph (updated 24/10/2026).
 
 > Single source of truth for plans, decisions, and nomenclature: [`.claude/plans/vera_master_plan.md`](.claude/plans/vera_master_plan.md) and [`.claude/docs/glossary.md`](.claude/docs/glossary.md). Contributor/agent guidance: [`CLAUDE.md`](CLAUDE.md).
 
@@ -22,10 +22,11 @@ VERA is a graduation-thesis project developed as a fork of, and on top of, [Rese
 | `P1_SentenceRoles` | 🟢 Implemented | Sentence splitter + CSAbstruct 5-class roles (pretrained encoder) |
 | `P2_EntitySpans` | 🟢 Implemented | SciERC token NER, exact-offset spans, span cleaning |
 | `P3_ConceptHierarchy` | 🟡 In progress | SciCo DAG replacing the v1 concept alignment agent |
-| `P6_ThematicClustering` | 🟡 In progress | Intent-driven outline + per-paper section assignment coded (`outline.py`, full mode only, saved in the report); the writer does not use it yet |
+| `P6_ThematicClustering` | 🟡 In progress | Intent-driven outline + per-paper section assignment coded (`outline.py`, full mode only, saved in the report); the sectioned writer that will use it is specified in the plan |
 | `P7_CoverageGrid`, `P9` | 🔵 Spec only | Method × task coverage grid (grounded research gaps), graph reasoning |
-| `P5`, `P7_ComparabilityMatrix` | 🟣 Optional / frozen | Scope filtering (optional); task × metric matrix (frozen 18/10/2026) |
-| `P10_GraphWriter` | 🟠 v1 running / 🔵 spec | v1 `WriterAgent` is live; subgraph-conditioned writer is planned |
+| `P5` | 🔵 Spec only (Optional) | Scope filtering; only if over-general concepts make the grid noisy |
+| `P7_ComparabilityMatrix` | 🟣 Frozen | Task × metric matrix (frozen 18/10/2026) |
+| `P10_GraphWriter` | 🟠 v1 running / 🔵 spec | v1 `WriterAgent` is live; a sectioned writer (one paragraph per outline section, cites only that section's papers) is planned |
 | `P8_ClaimRelation` | 🟣 Frozen POC | Kept as appendix proof of concept |
 | Citation verification | 🟢 Implemented | Post-hoc NLI judge, offline evaluation |
 
@@ -106,6 +107,7 @@ CORS_ORIGINS=http://localhost:3000
 - One LLM API key is required (OpenAI, Anthropic, Groq, OpenRouter, or an OpenAI-compatible base URL).
 - `SEMANTIC_SCHOLAR_API_KEY` is optional but recommended; arXiv needs no key.
 - `SEARCH_PLANNER_MODEL` rewrites the question into search queries; an empty `OUTLINE_MODEL` uses `LLM_MODEL` for the outline. Plans and outlines are cached under `data/`.
+- The full list of variables (`SEARCH_PLANNER_ENABLED`, `SCICO_PAIR_MODEL`, `LLM_TEMPERATURE`, `GEMINI_API_KEY`, `PIPELINE_LOG_DIR`, ...) is in `backend/.env.example` and `backend/app/config.py`.
 - Embedding modes: `auto` (remote if configured, else local), `remote`, `local`.
 - Encoder checkpoints are pretrained and pinned via `repo@revision`; `SCIBERT_ROLE_DOCUMENT_MODEL` is empty by default (per-sentence roles). The first run downloads models.
 
@@ -120,7 +122,7 @@ CORS_ORIGINS=http://localhost:3000
 ## Testing
 
 ```bash
-cd backend && python -m pytest      # 327 tests (20/10/2026); collection takes about a minute
+cd backend && python -m pytest      # collection takes about a minute
 cd frontend && npm test
 ```
 
@@ -140,6 +142,7 @@ vera/
   backend/        app/ (services, evaluation, utils), scripts/, tests/
   frontend/       app/, tests/
   assets/         README screenshots
+  data/           local data (e.g. related_work_papers/, git-ignored)
   .claude/        plans, docs, reviews, rules, skills
   docker-compose.yml, Makefile, CLAUDE.md, LICENSE
 ```
