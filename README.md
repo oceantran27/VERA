@@ -2,9 +2,9 @@
 
 VERA is an evidence-based scientific literature discovery, synthesis, and citation-grounded report drafting system. Give it a research question and it searches papers, extracts claim-level evidence from abstracts, builds an **Evidence Graph**, and drafts a citation-aware Related Work section.
 
-VERA is a graduation-thesis project developed as a fork of, and on top of, [ResearchPilot](https://arxiv.org/abs/2603.14629) (arXiv:2603.14629): it keeps ResearchPilot's FastAPI + SSE + Next.js architecture and replaces the flat extraction/synthesis stages with an Evidence Graph (`Module-EGS`) to fix citation and synthesis gaps. Contribution = combining published techniques (SciBERT-style encoders, SciCo, NLI judge) and measuring the improvement over the original ResearchPilot (`Baseline-Flat` vs `VERA-Core`); isolating ablations (no-outline, no-graph, random-graph control) are optional, and `Baseline-Outline` is required only if the thesis claims the gain comes from the graph (updated 24/10/2026).
+VERA is a graduation-thesis project developed as a fork of, and on top of, [ResearchPilot](https://arxiv.org/abs/2603.14629) (arXiv:2603.14629): it keeps ResearchPilot's FastAPI + SSE + Next.js architecture and replaces the flat extraction/synthesis stages with an Evidence Graph (`Module-EGS`) to fix citation and synthesis gaps. Contribution = combining published techniques (SciBERT-style encoders, SciCo, NLI judge) and measuring the improvement over the original ResearchPilot (`Baseline-Flat` vs `VERA-Core`).
 
-> Single source of truth for plans, decisions, and nomenclature: [`.claude/plans/vera_master_plan.md`](.claude/plans/vera_master_plan.md) and [`.claude/docs/glossary.md`](.claude/docs/glossary.md). Contributor/agent guidance: [`CLAUDE.md`](CLAUDE.md).
+> Plans, decisions and nomenclature: [`.claude/docs/plan.md`](.claude/docs/plan.md) and [`.claude/docs/glossary.md`](.claude/docs/glossary.md). Contributor/agent guidance: [`CLAUDE.md`](CLAUDE.md).
 
 ## Screenshots
 
@@ -13,24 +13,9 @@ VERA is a graduation-thesis project developed as a fork of, and on top of, [Rese
 ![Report overview](./assets/report1.png)
 ![Report detail](./assets/report2.png)
 
-## Pipeline and status
+## Pipeline
 
-| Stage | Status | Notes |
-|---|---|---|
-| `P0a_Search` | 🟢 Implemented | LLM query planner (1 normalized + 2 sub-queries), Semantic Scholar + arXiv restricted to Computer Science, deduplication, top-10 by abstract cosine, partial-failure tolerant |
-| `P0b_CitationLinks` | 🔵 Spec only | Frozen to appendix |
-| `P1_SentenceRoles` | 🟢 Implemented | Sentence splitter + CSAbstruct 5-class roles (pretrained encoder) |
-| `P2_EntitySpans` | 🟢 Implemented | SciERC token NER, exact-offset spans, span cleaning |
-| `P3_ConceptHierarchy` | 🟡 In progress | SciCo DAG replacing the v1 concept alignment agent |
-| `P6_ThematicClustering` | 🟡 In progress | Intent-driven outline + per-paper section assignment coded (`outline.py`, full mode only, saved in the report); the sectioned writer that will use it is specified in the plan |
-| `P7_CoverageGrid`, `P9` | 🔵 Spec only | Method × task coverage grid (grounded research gaps), graph reasoning |
-| `P5` | 🔵 Spec only (Optional) | Scope filtering; only if over-general concepts make the grid noisy |
-| `P7_ComparabilityMatrix` | 🟣 Frozen | Task × metric matrix (frozen 18/10/2026) |
-| `P10_GraphWriter` | 🟠 v1 running / 🔵 spec | v1 `WriterAgent` is live; a sectioned writer (one paragraph per outline section, cites only that section's papers) is planned |
-| `P8_ClaimRelation` | 🟣 Frozen POC | Kept as appendix proof of concept |
-| Citation verification | 🟢 Implemented | Post-hoc NLI judge, offline evaluation |
-
-Status legend and full detail: [`vera_master_plan.md §4.2`](.claude/plans/vera_master_plan.md). Extraction guarantees a provenance invariant: every claim and entity is an exact verbatim substring of the source abstract (`abstract[start:end] == mention.text`).
+Search (`P0a`) → sentence roles (`P1`) → entity spans (`P2`) → concept hierarchy (`P3`) → outline (`P6`) → coverage grid (`P7`) → writer (`P10`), with offline citation verification. Stage status, decisions and the roadmap: [`.claude/docs/plan.md`](.claude/docs/plan.md); algorithms: [`design.md`](.claude/docs/design.md); code layout: [`architecture.md`](.claude/docs/architecture.md). Extraction guarantees a provenance invariant: every claim and entity is an exact verbatim substring of the source abstract.
 
 ## Stack
 
@@ -143,7 +128,7 @@ vera/
   frontend/       app/, tests/
   assets/         README screenshots
   data/           local data (e.g. related_work_papers/, git-ignored)
-  .claude/        plans, docs, reviews, rules, skills
+  .claude/        docs, rules, skills
   docker-compose.yml, Makefile, CLAUDE.md, LICENSE
 ```
 
