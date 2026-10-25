@@ -9,7 +9,7 @@ from app.embeddings import EmbeddingService
 def test_auto_backend_prefers_remote_when_model_is_available() -> None:
     settings = Settings(
         LLM_PROVIDER="openai",
-        LLM_MODEL="gpt-4.1-mini",
+        LLM_MODEL="gpt-4o-mini",
         LLM_API_KEY="test",
         EMBEDDING_BACKEND="auto",
     )
@@ -35,7 +35,7 @@ def test_auto_backend_falls_back_to_local_when_remote_model_is_missing() -> None
 def test_local_backend_uses_sentence_transformers() -> None:
     settings = Settings(
         LLM_PROVIDER="openai",
-        LLM_MODEL="gpt-4.1-mini",
+        LLM_MODEL="gpt-4o-mini",
         LLM_API_KEY="test",
         EMBEDDING_BACKEND="local",
         LOCAL_EMBEDDING_MODEL="BAAI/bge-small-en-v1.5",
@@ -57,7 +57,7 @@ def test_remote_embeddings_are_requested_in_batches_and_keep_order() -> None:
     from app.embeddings import REMOTE_EMBEDDING_BATCH_SIZE
 
     settings = Settings(
-        LLM_PROVIDER="openai", LLM_MODEL="gpt-4.1-mini", LLM_API_KEY="test", EMBEDDING_BACKEND="remote", EMBEDDING_MODEL="m"
+        LLM_PROVIDER="openai", LLM_MODEL="gpt-4o-mini", LLM_API_KEY="test", EMBEDDING_BACKEND="remote", EMBEDDING_MODEL="m"
     )
     service = EmbeddingService(settings)
     batch_sizes: list[int] = []

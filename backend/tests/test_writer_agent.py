@@ -4,7 +4,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from app.models import Claim, GraphEdge, ClaimRelationEnum, OpenGapCandidate, Paper, RhetoricalType
+from app.models import Claim, OpenGapCandidate, Paper, RhetoricalType
 from app.services.pipeline import WriterAgent, _extract_citation_labels, _flag_untraceable_citations
 
 
@@ -46,7 +46,6 @@ def test_writer_agent_forward_builds_graph_payload_and_flags_bad_citation() -> N
     papers = [_paper("p1", "Paper One"), _paper("p2", "Paper Two")]
     # p2 exists in the bibliography (searched), but has NO claim — extraction failed for it.
     claims = [_claim("p1", "BERT improves accuracy.")]
-    edges: list[GraphEdge] = []
     open_gaps = [OpenGapCandidate(text="Federated approaches remain unexplored.")]
 
     agent.predictor = MagicMock(
@@ -60,7 +59,7 @@ def test_writer_agent_forward_builds_graph_payload_and_flags_bad_citation() -> N
     )
 
     draft = agent.forward(
-        question="How does BERT perform?", claims=claims, edges=edges, open_gaps=open_gaps, papers=papers
+        question="How does BERT perform?", claims=claims, open_gaps=open_gaps, papers=papers
     )
 
     # The predictor was called with the graph, not free-text synthesis.
@@ -88,6 +87,6 @@ def test_writer_agent_forward_no_flags_when_all_citations_trace_to_claims() -> N
         )
     )
 
-    draft = agent.forward(question="q", claims=claims, edges=[], open_gaps=[], papers=papers)
+    draft = agent.forward(question="q", claims=claims, open_gaps=[], papers=papers)
 
     assert draft.citation_flags == []

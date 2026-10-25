@@ -6,14 +6,7 @@ from pydantic import ValidationError
 from app.models import (
     CanonicalConcept,
     Claim,
-    ClaimPair,
-    ClaimRelationEnum,
-    ClaimRelationPrediction,
-    ConsistencyReport,
     EntityMention,
-    GraphConsistencyViolation,
-    GraphConsistencyViolationType,
-    GraphEdge,
     RhetoricalType,
 )
 
@@ -71,55 +64,3 @@ def test_canonical_concept_defaults() -> None:
 
     assert concept.concept_id
     assert len(concept.member_mentions) == 1
-
-
-def test_graph_edge_reuses_claim_relation_enum() -> None:
-    edge = GraphEdge(
-        source_claim_id="c1",
-        target_claim_id="c2",
-        relation=ClaimRelationEnum.CONTRADICTS,
-        confidence=0.9,
-    )
-
-    assert edge.edge_id
-    assert edge.relation is ClaimRelationEnum.CONTRADICTS
-    assert edge.rationale is None
-
-
-def test_claim_pair_and_prediction_round_trip() -> None:
-    pair = ClaimPair(
-        claim_a="X improves Y",
-        claim_b="X does not improve Y",
-        paper_a_id="p1",
-        paper_b_id="p2",
-        concept="Y",
-    )
-    prediction = ClaimRelationPrediction(
-        pair=pair,
-        predicted_label=ClaimRelationEnum.CONTRADICTS,
-        confidence=0.85,
-        reasoning="Direct opposite conclusions on the same setup.",
-    )
-
-    payload = prediction.model_dump()
-    restored = ClaimRelationPrediction.model_validate(payload)
-
-    assert restored.pair.concept == "Y"
-    assert restored.predicted_label == ClaimRelationEnum.CONTRADICTS
-
-
-def test_consistency_report_defaults_to_no_violations() -> None:
-    report = ConsistencyReport(is_consistent=True)
-
-    assert report.violations == []
-
-
-def test_consistency_report_with_violation() -> None:
-    violation = GraphConsistencyViolation(
-        violation_type=GraphConsistencyViolationType.SELF_LOOP_OR_MULTI_EDGE,
-        involved_claim_ids=["c1"],
-        description="Self-loop edge c1 -> c1.",
-    )
-    report = ConsistencyReport(is_consistent=False, violations=[violation])
-
-    assert report.violations[0].violation_type == GraphConsistencyViolationType.SELF_LOOP_OR_MULTI_EDGE

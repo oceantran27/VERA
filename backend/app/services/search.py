@@ -12,13 +12,23 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Awaitable, Callable, Optional
 
 import httpx
+from pydantic import BaseModel
 
 from app.config import Settings
-from app.llm import dspy, dspy_context, parse_json_payload
+from app.llm import complete_text, dspy, dspy_context, parse_json_payload
 from app.models import Paper, QueryPlan, SearchResults
 
 if TYPE_CHECKING:
     from app.embeddings import EmbeddingService
+
+# Bump when the rerank prompt changes: it invalidates cached rankings (DEC-ARCH-26, DEC-ARCH-25).
+RERANK_PROMPT_VERSION = "v1"
+RERANK_ATTEMPTS = 2
+RERANK_PREFILTER_DEFAULT = 40  # same as Settings.search_rerank_prefilter, for an agent built without settings
+# Papers kept for every comparison arm; also the per-query fetch limit of each source (DEC-ARCH-22).
+PAPER_LIMIT = 20
+# Characters of each abstract shown to the reranker. Heuristic: the value measured in the 18-question comparison.
+RERANK_ABSTRACT_CHARS = 500
 
 # Bump when the planner prompt changes: it invalidates cached plans (DEC-ARCH-13, DEC-ARCH-15).
 PLANNER_PROMPT_VERSION = "v2"
@@ -182,6 +192,93 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b)) / norm if norm else 0.0
 
 
+class _RerankAnswer(BaseModel):
+    ranking: list[str | int]
+
+
+def _build_rerank_prompt(question: str, papers: list[Paper], keep: int) -> str:
+    listing = "\n".join(
+        f"[P{index}] {paper.title} :: {paper.abstract[:RERANK_ABSTRACT_CHARS]}" for index, paper in enumerate(papers)
+    )
+    # Titles and abstracts come from external APIs; the answer is only ids, which are validated in code.
+    return (
+        f"Research question: {question}\n\nCandidate papers:\n{listing}\n\n"
+        f"Rank the {keep} papers most useful as sources for a related-work section answering the question, "
+        'most relevant first. Reply with one JSON object only: {"ranking": ["P3", "P0", ...]}'
+    )
+
+
+def _parse_rerank_ranking(raw: str, pool_size: int) -> list[int]:
+    """Pool indexes in answer order; unknown and repeated ids are dropped. No valid id at all is an error."""
+    seen: set[int] = set()
+    order: list[int] = []
+    for item in parse_json_payload(raw, _RerankAnswer).ranking:
+        token = str(item).strip().strip("[]")
+        if token[:1] in ("P", "p"):
+            token = token[1:]
+        if token.isdigit() and int(token) < pool_size and int(token) not in seen:
+            seen.add(int(token))
+            order.append(int(token))
+    if not order:
+        raise ValueError("rerank answer contained no valid paper id")
+    return order
+
+
+async def rerank_with_llm(question: str, papers: list[Paper], keep: int, settings: Settings) -> list[int]:
+    """One plain-prompt call (temperature 0) that ranks `papers`; returns pool indexes, best first (DEC-ARCH-26)."""
+    rerank_settings = settings.model_copy(
+        update={"llm_model": settings.search_rerank_model or settings.llm_model, "llm_temperature": 0.0}
+    )
+    prompt = _build_rerank_prompt(question, papers, keep)
+    last_error: Optional[Exception] = None
+    for _ in range(RERANK_ATTEMPTS):
+        try:
+            raw = await asyncio.to_thread(complete_text, rerank_settings, prompt)
+            return _parse_rerank_ranking(raw, len(papers))
+        except Exception as exc:  # bad JSON / schema / transient LLM error: retry once, then the caller falls back
+            last_error = exc
+    assert last_error is not None
+    raise last_error
+
+
+def _rerank_cache_key(model: str, question: str, papers: list[Paper]) -> str:
+    pool = "|".join(
+        hashlib.sha1(f"{paper.id}\n{paper.title}\n{paper.abstract[:RERANK_ABSTRACT_CHARS]}".encode("utf-8")).hexdigest()
+        for paper in papers
+    )
+    return hashlib.sha1(f"{RERANK_PROMPT_VERSION}|{model}|{question}|{pool}".encode("utf-8")).hexdigest()
+
+
+def _load_cached_ranking(path: Optional[str], key: str) -> Optional[list[str]]:
+    if not path or not os.path.exists(path):
+        return None
+    with open(path, "r", encoding="utf-8") as handle:
+        record = json.load(handle).get(key)
+    return [str(paper_id) for paper_id in record["ranking"]] if record else None
+
+
+def _store_cached_ranking(path: Optional[str], key: str, model: str, question: str, ranking: list[str]) -> None:
+    if not path:
+        return
+    target = Path(path)
+    cache: dict = {}
+    if target.exists():
+        try:
+            cache = json.loads(target.read_text(encoding="utf-8"))
+        except ValueError:  # corrupt cache file: start a fresh one
+            cache = {}
+    cache[key] = {
+        "question": question,
+        "model": model,
+        "prompt_version": RERANK_PROMPT_VERSION,
+        "ranking": ranking,
+    }
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(target.suffix + ".tmp")
+    temporary.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(target)
+
+
 class SearchAgent:
     SEMANTIC_SCHOLAR_URL = "https://api.semanticscholar.org/graph/v1/paper/search"
     ARXIV_URL = "https://export.arxiv.org/api/query"
@@ -216,6 +313,7 @@ class SearchAgent:
         settings: Optional[Settings] = None,
         embedder: Optional["EmbeddingService"] = None,
         planner: Optional[Callable[[str], Awaitable[QueryPlan]]] = None,
+        reranker: Optional[Callable[[str, list[Paper], int], Awaitable[list[int]]]] = None,
     ) -> None:
         self.semantic_scholar_api_key = semantic_scholar_api_key
         self.settings = settings
@@ -226,6 +324,12 @@ class SearchAgent:
                 return await plan_queries(question, _settings)
 
         self.planner = planner
+        # Reranking is opt-in the same way: a bare SearchAgent() ranks by cosine only (DEC-ARCH-26).
+        if reranker is None and settings is not None and settings.search_rerank_enabled:
+            async def reranker(question: str, papers: list[Paper], keep: int, _settings: Settings = settings) -> list[int]:
+                return await rerank_with_llm(question, papers, keep, _settings)
+
+        self.reranker = reranker
         self._next_arxiv_slot = 0.0
         self._next_s2_slot = 0.0
 
@@ -364,7 +468,7 @@ class SearchAgent:
             warnings.append(f"{source_name} search failed for {len(errors)} of {len(queries)} queries: {errors[0]}")
         return batches, warnings
 
-    async def run(self, question: str, limit: int = 10) -> SearchResults:
+    async def run(self, question: str, limit: int = PAPER_LIMIT) -> SearchResults:
         warnings: list[str] = []
         plan = await self._plan(question, warnings)
         # A planner failure falls back to one keyword query; ranking still uses the raw question.
@@ -382,7 +486,7 @@ class SearchAgent:
         warnings += semantic_warnings + arxiv_warnings
         per_query = [semantic_batches[i] + arxiv_batches[i] for i in range(len(queries))]
 
-        papers = await self._rank_papers(rank_query, per_query, limit, warnings)
+        papers = await self._rank_papers(rank_query, per_query, limit, warnings, question=question)
         if not papers:
             message = "No papers found within the system scope (Computer Science)."
             raise RuntimeError(" ".join([message, *warnings]))
@@ -394,10 +498,13 @@ class SearchAgent:
         per_query: list[list[Paper]],
         limit: int,
         warnings: list[str],
+        question: Optional[str] = None,
     ) -> list[Paper]:
-        """Merge every query's papers, drop duplicates, and keep at most `limit` by cosine(query, abstract) (DEC-ARCH-14).
+        """Merge every query's papers, drop duplicates, and keep at most `limit` (DEC-ARCH-14, DEC-ARCH-26).
 
-        The sub-queries only widen the candidate pool; a paper's score does not depend on which query found it.
+        Cosine(query, abstract) orders the pool. With a reranker, the top `search_rerank_prefilter` papers are then
+        ranked by one LLM call against the question; any rerank failure keeps the cosine order. The sub-queries only
+        widen the candidate pool; a paper's score does not depend on which query found it.
         """
         flat = [paper for batch in per_query for paper in batch if paper.abstract.strip()]
         candidates = self._dedupe_and_limit(flat, len(flat))
@@ -407,7 +514,47 @@ class SearchAgent:
         if scores is None:
             return self._round_robin(per_query, limit)
         order = sorted(range(len(candidates)), key=scores.__getitem__, reverse=True)
-        return [candidates[i] for i in order[:limit]]
+        by_cosine = [candidates[i] for i in order]
+        pool_size = self.settings.search_rerank_prefilter if self.settings else RERANK_PREFILTER_DEFAULT
+        pool = by_cosine[: max(pool_size, limit)]
+        if self.reranker is None or len(pool) <= limit:
+            return by_cosine[:limit]
+        reranked = await self._rerank(question or rank_query, pool, limit, warnings)
+        return (reranked if reranked is not None else pool)[:limit]
+
+    async def _rerank(
+        self, question: str, pool: list[Paper], limit: int, warnings: list[str]
+    ) -> Optional[list[Paper]]:
+        """`pool` in LLM order (answer first, papers it left out after, in cosine order), or None to keep cosine order."""
+        assert self.reranker is not None
+        cache_path = self.settings.search_rerank_cache_path if self.settings else None
+        model = (self.settings.search_rerank_model or self.settings.llm_model) if self.settings else "custom"
+        key = _rerank_cache_key(model, question, pool)
+        ranking: Optional[list[str]] = None
+        try:
+            ranking = _load_cached_ranking(cache_path, key)
+        except (OSError, ValueError, KeyError, TypeError) as exc:  # unreadable cache is a miss, not a failure
+            warnings.append(f"Rerank cache unreadable ({exc}); ranking again.")
+        by_id = {paper.id: paper for paper in pool}
+        if ranking is not None and set(ranking) == set(by_id) and len(ranking) == len(pool):
+            return [by_id[paper_id] for paper_id in ranking]
+        try:
+            indexes = await self.reranker(question, pool, limit)
+        except Exception as exc:  # LLM or schema failure: the cosine order stays
+            warnings.append(f"Rerank failed, keeping the cosine order: {exc}")
+            return None
+        listed = list(dict.fromkeys(i for i in indexes if 0 <= i < len(pool)))
+        if not listed:
+            warnings.append("Rerank returned no valid paper, keeping the cosine order.")
+            return None
+        if len(listed) < limit:
+            warnings.append(f"Rerank ranked {len(listed)} of {limit} papers; the rest follow in cosine order.")
+        ordered = [pool[i] for i in listed] + [pool[i] for i in range(len(pool)) if i not in set(listed)]
+        try:
+            _store_cached_ranking(cache_path, key, model, question, [paper.id for paper in ordered])
+        except (OSError, ValueError) as exc:
+            warnings.append(f"Rerank could not be cached: {exc}")
+        return ordered
 
     async def _cosine_scores(self, query: str, papers: list[Paper], warnings: list[str]) -> Optional[list[float]]:
         if self.embedder is None:

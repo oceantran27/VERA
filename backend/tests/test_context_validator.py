@@ -87,7 +87,7 @@ def test_build_verification_prompt():
 @pytest.mark.anyio
 async def test_context_validator_supports_no_voting():
     """Test standard SUPPORTS verdict with high confidence (no voting required)."""
-    validator = ContextValidatorEngine(model="gpt-4.1-mini", request_delay=0.0)
+    validator = ContextValidatorEngine(model="gpt-4o-mini", request_delay=0.0)
 
     mock_output = VeriFactCoTOutput(
         step1_claim_breakdown="Claim",
@@ -110,7 +110,7 @@ async def test_context_validator_supports_no_voting():
 @pytest.mark.anyio
 async def test_context_validator_contradicts_triggers_majority_voting():
     """Test that CONTRADICTS verdict triggers 3-pass majority voting."""
-    validator = ContextValidatorEngine(model="gpt-4.1-mini", request_delay=0.0)
+    validator = ContextValidatorEngine(model="gpt-4o-mini", request_delay=0.0)
 
     call_1 = VeriFactCoTOutput(
         step1_claim_breakdown="c1",
@@ -157,7 +157,7 @@ async def test_context_validator_contradicts_triggers_majority_voting():
 @pytest.mark.anyio
 async def test_context_validator_low_confidence_triggers_majority_voting():
     """Test that confidence < 0.7 triggers majority voting."""
-    validator = ContextValidatorEngine(model="gpt-4.1-mini", request_delay=0.0)
+    validator = ContextValidatorEngine(model="gpt-4o-mini", request_delay=0.0)
 
     call_1 = VeriFactCoTOutput(
         step1_claim_breakdown="c1",
@@ -202,23 +202,23 @@ async def test_context_validator_low_confidence_triggers_majority_voting():
 
 def test_default_judge_model_is_different_family_from_generation_model():
     """The judge model must default to a different model family than the generation
-    model (Settings.llm_model default gpt-4.1-mini), to avoid self-preference bias."""
+    model (Settings.llm_model default gpt-4o-mini), to avoid self-preference bias."""
     validator = ContextValidatorEngine()
     assert validator.model == "gemini/gemini-2.5-flash"
 
 
 @pytest.mark.anyio
 async def test_bare_model_name_defaults_to_openai_prefix():
-    """A bare model name with no provider (e.g. the "gpt-4.1-mini" default) keeps the
+    """A bare model name with no provider (e.g. the "gpt-4o-mini" default) keeps the
     historical openai/ default — unchanged behavior for existing callers."""
-    validator = ContextValidatorEngine(model="gpt-4.1-mini", request_delay=0.0)
+    validator = ContextValidatorEngine(model="gpt-4o-mini", request_delay=0.0)
     fake_response = MagicMock()
     fake_response.choices = [MagicMock(message=MagicMock(content='{"verdict": "SUPPORTS", "confidence": 0.9}'))]
 
     with patch("litellm.acompletion", new_callable=AsyncMock, return_value=fake_response) as mock_call:
         await validator._execute_single_call("test prompt")
 
-    assert mock_call.call_args.kwargs["model"] == "openai/gpt-4.1-mini"
+    assert mock_call.call_args.kwargs["model"] == "openai/gpt-4o-mini"
 
 
 @pytest.mark.anyio
@@ -238,7 +238,7 @@ async def test_provider_qualified_model_is_respected_as_is():
 @pytest.mark.anyio
 async def test_exception_crash_behavior():
     """Test that ContextValidatorEngine raises an exception immediately on API error."""
-    validator = ContextValidatorEngine(model="gpt-4.1-mini", request_delay=0.0)
+    validator = ContextValidatorEngine(model="gpt-4o-mini", request_delay=0.0)
 
     with patch("litellm.acompletion", side_effect=RuntimeError("OpenAI API 500 Error")):
         with pytest.raises(RuntimeError, match="ContextValidatorEngine failed during LLM call"):
@@ -422,7 +422,7 @@ async def test_evaluate_full_report():
     mock_store = MagicMock()
     mock_store.get_exemplars = MagicMock(return_value=[])
     mock_validator = MagicMock()
-    mock_validator.model = "gpt-4.1-mini"
+    mock_validator.model = "gpt-4o-mini"
     mock_validator.verify_claim = AsyncMock(
         return_value=VeriFactCoTOutput(
             step1_claim_breakdown="c",
@@ -443,4 +443,4 @@ async def test_evaluate_full_report():
     assert full_report.structural_scores.valid_citation_ratio == 1.0
     assert full_report.semantic_scores.citation_precision == 1.0
     assert full_report.semantic_scores.citation_recall == 1.0
-    assert full_report.evaluator_model == "gpt-4.1-mini"
+    assert full_report.evaluator_model == "gpt-4o-mini"

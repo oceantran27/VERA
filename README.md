@@ -19,7 +19,7 @@ Search (`P0a`) → sentence roles (`P1`) → entity spans (`P2`) → concept hie
 
 ## Stack
 
-- Backend: FastAPI, DSPy, PyTorch + Transformers (encoders), Python 3.11+
+- Backend: FastAPI, DSPy, PyTorch + sentence-transformers (local embeddings), Python 3.11+
 - Frontend: Next.js (App Router), React 19, Tailwind CSS v4
 - Vector store: Qdrant · Persistence: SQLite
 - Embeddings: provider-hosted (LiteLLM) or local `BAAI/bge-small-en-v1.5`
@@ -68,18 +68,12 @@ The backend reads `backend/.env`:
 
 ```env
 LLM_PROVIDER=openai
-LLM_MODEL=gpt-4.1-mini
+LLM_MODEL=gpt-4o-mini
 LLM_API_KEY=your_key_here
 LLM_BASE_URL=
 EMBEDDING_BACKEND=auto
 EMBEDDING_MODEL=
 LOCAL_EMBEDDING_MODEL=BAAI/bge-small-en-v1.5
-SCIBERT_CSABSTRUCT_MODEL=typeof/distilbert_base_uncased_csabstruct
-SCIERC_TAGGER_MODEL=huyakaz/scibert-ner-scierc@bfbbb80f6390b24b515e3d9c546db23973631e05
-SCIERC_CONTEXT_WINDOW=1
-SCIBERT_ROLE_DOCUMENT_MODEL=
-ENCODER_DEVICE=auto
-ENCODER_BATCH_SIZE=16
 SEMANTIC_SCHOLAR_API_KEY=
 SEARCH_PLANNER_MODEL=gpt-4o-mini
 OUTLINE_ENABLED=true
@@ -91,10 +85,10 @@ CORS_ORIGINS=http://localhost:3000
 
 - One LLM API key is required (OpenAI, Anthropic, Groq, OpenRouter, or an OpenAI-compatible base URL).
 - `SEMANTIC_SCHOLAR_API_KEY` is optional but recommended; arXiv needs no key.
-- `SEARCH_PLANNER_MODEL` rewrites the question into search queries; an empty `OUTLINE_MODEL` uses `LLM_MODEL` for the outline. Plans and outlines are cached under `data/`.
-- The full list of variables (`SEARCH_PLANNER_ENABLED`, `SCICO_PAIR_MODEL`, `LLM_TEMPERATURE`, `GEMINI_API_KEY`, `PIPELINE_LOG_DIR`, ...) is in `backend/.env.example` and `backend/app/config.py`.
+- `SEARCH_PLANNER_MODEL` rewrites the question into search queries; an empty `OUTLINE_MODEL` uses `LLM_MODEL` for the outline. Plans and outlines are cached under `data/`. After the embedding step the search ranks the 40 closest papers with one LLM call (`SEARCH_RERANK_MODEL`, empty uses `LLM_MODEL`; `SEARCH_RERANK_ENABLED=false` turns it off) and caches the ranking.
+- The full list of variables (`SEARCH_PLANNER_ENABLED`, `LLM_TEMPERATURE`, `GEMINI_API_KEY`, `PIPELINE_LOG_DIR`, ...) is in `backend/.env.example` and `backend/app/config.py`.
+- Sentence units, roles, mentions and the concept graph are extracted with LLM calls (per-step models `UNITS_MODEL`, `ROLES_MODEL`, `MENTIONS_MODEL`, `CONCEPTS_MODEL`; empty uses `LLM_MODEL`) and the Related Work is written one paragraph per outline section. `WRITER_EVIDENCE=abstracts` gives the writer raw abstracts instead of units.
 - Embedding modes: `auto` (remote if configured, else local), `remote`, `local`.
-- Encoder checkpoints are pretrained and pinned via `repo@revision`; `SCIBERT_ROLE_DOCUMENT_MODEL` is empty by default (per-sentence roles). The first run downloads models.
 
 ## API
 
@@ -117,7 +111,7 @@ cd frontend && npm test
 
 - `POST /research` fails immediately: check `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` in `backend/.env`.
 - Qdrant errors: make sure Qdrant is running at `QDRANT_URL`.
-- Slow first run: encoder and embedding models are downloaded on first use.
+- Slow first run: the local embedding model is downloaded on first use.
 - SSE stuck behind a proxy: reverse proxies must allow streaming and avoid buffering.
 
 ## Project layout

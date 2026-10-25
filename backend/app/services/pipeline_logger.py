@@ -6,7 +6,7 @@ import time
 import traceback
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional, TextIO
+from typing import Any, Optional, Sequence, TextIO, Union
 
 from pydantic import BaseModel
 
@@ -14,12 +14,11 @@ from app.models import (
     CanonicalConcept,
     CitationVerificationReport,
     Claim,
-    ConsistencyReport,
-    GraphEdge,
     Paper,
     RelatedWorkDraft,
     ResearchReport,
     SearchResults,
+    SentenceUnit,
     SynthesisOutput,
 )
 
@@ -135,12 +134,13 @@ class PipelineExecutionLogger:
         index: int,
         total: int,
         paper: Paper,
-        claims: list[Claim],
+        claims: Sequence[Union[Claim, SentenceUnit]],
         duration: float,
     ) -> None:
+        # The LLM extraction backend logs SentenceUnits here, the encoder backend Claims.
         if self.console_output:
             short_title = paper.title if len(paper.title) <= 60 else paper.title[:57] + "..."
-            print(f"[{_now_str()}]       - Abstract [{index}/{total}]: \"{short_title}\" -> {len(claims)} claims ({duration:.2f}s)")
+            print(f"[{_now_str()}]       - Abstract [{index}/{total}]: \"{short_title}\" -> {len(claims)} claims/units ({duration:.2f}s)")
 
         paper_log = (
             f"#### Paper [{index}/{total}]: {paper.title} (ID: `{paper.id}`)\n"
@@ -228,8 +228,8 @@ class PipelineExecutionLogger:
             summary_stats = (
                 f"- **Papers Retrieved**: {len(report.papers)}\n"
                 f"- **Claims Extracted**: {len(report.extractions)}\n"
+                f"- **Sentence Units**: {len(report.units)}\n"
                 f"- **Canonical Concepts**: {len(report.concepts)}\n"
-                f"- **Evidence Graph Edges**: {len(report.edges)}\n"
                 f"- **References Cited**: {len(report.references)}\n"
                 f"- **Warnings Recorded**: {len(report.warnings)}\n"
             )

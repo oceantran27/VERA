@@ -1,0 +1,51 @@
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+from app.models import GENERAL_CONTEXT_SECTION, Outline, OutlineSection, PaperAssignment
+
+_SPEC = importlib.util.spec_from_file_location(
+    "p10_leakage_baseline", Path(__file__).resolve().parents[1] / "scripts" / "p10_leakage_baseline.py"
+)
+_MODULE = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(_MODULE)
+paragraph_purity = _MODULE.paragraph_purity
+
+
+def _outline() -> Outline:
+    section = lambda name: OutlineSection(name=name, definition="d", criteria="c")
+    return Outline(
+        sections=[section("A"), section("B")],
+        assignments=[
+            PaperAssignment(paper_id="p1", primary_section="A"),
+            PaperAssignment(paper_id="p2", primary_section="A"),
+            PaperAssignment(paper_id="p3", primary_section="B"),
+            PaperAssignment(paper_id="p4", primary_section="B"),
+            PaperAssignment(paper_id="p5", primary_section=GENERAL_CONTEXT_SECTION),
+        ],
+    )
+
+
+LABELS = {f"R{i}": f"p{i}" for i in range(1, 6)}
+
+
+def test_pure_paragraphs_have_purity_one() -> None:
+    markdown = "## A\n\nOne [R1]. Two [R2].\n\nThree [R3] and [R4].\n\n## References\n\n- [R1] x"
+    result = paragraph_purity(markdown, _outline(), LABELS)
+
+    assert result == {"paragraphs": 2, "citations": 4, "deviating_citations": 0, "purity": 1.0}
+
+
+def test_mixed_paragraph_counts_the_minority_as_deviating() -> None:
+    markdown = "A text [R1] [R2] and one from B [R3].\n\nOnly background [R5]."
+    result = paragraph_purity(markdown, _outline(), LABELS)
+
+    assert result["paragraphs"] == 2 and result["citations"] == 4
+    assert result["deviating_citations"] == 1 and result["purity"] == 0.75
+
+
+def test_paragraph_without_known_citations_is_skipped() -> None:
+    result = paragraph_purity("No citations here.\n\nGhost [R9].", _outline(), LABELS)
+
+    assert result["paragraphs"] == 0 and result["purity"] is None

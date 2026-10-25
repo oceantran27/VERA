@@ -82,6 +82,12 @@ def dspy_context(settings: Settings) -> AbstractContextManager:
     return dspy.context(lm=_build_lm(settings))
 
 
+def complete_text(settings: Settings, prompt: str) -> str:
+    """One plain-prompt completion for the non-DSPy LLM steps (DEC-ARCH-25); the caller parses the answer."""
+    outputs = _build_lm(settings)(prompt)
+    return outputs[0] if isinstance(outputs, list) else str(outputs)
+
+
 def parse_json_payload(raw_text: str, schema: type[BaseModel]) -> BaseModel:
     import re
 

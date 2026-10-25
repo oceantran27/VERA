@@ -5,7 +5,7 @@ from enum import Enum
 from typing import Any, Literal, Optional
 from uuid import uuid4
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class Paper(BaseModel):
@@ -17,50 +17,6 @@ class Paper(BaseModel):
     year: Optional[int] = None
     authors: list[str] = Field(default_factory=list)
     doi: Optional[str] = None
-
-
-# --- Evidence Graph & Claim Relation Models ---
-
-
-# Frozen POC (Q9 / DEC-ARCH-05): 4-label v1; 5-label ClaimFlow migration is CRL-Sprint-1 (out of scope).
-class ClaimRelationEnum(str, Enum):
-    SUPPORTS = "SUPPORTS"
-    CONTRADICTS = "CONTRADICTS"
-    EXTENDS = "EXTENDS"
-    UNRELATED = "UNRELATED"
-
-
-class ClaimPair(BaseModel):
-    claim_a: str
-    claim_b: str
-    paper_a_id: str
-    paper_b_id: str
-    concept: str
-
-
-class ClaimRelationPrediction(BaseModel):
-    pair: ClaimPair
-    predicted_label: ClaimRelationEnum
-    confidence: float
-    reasoning: str
-
-
-class GraphConsistencyViolationType(str, Enum):
-    UNBALANCED_CYCLE = "UNBALANCED_CYCLE"
-    TRANSITIVITY_CONFLICT = "TRANSITIVITY_CONFLICT"
-    INVERSE_RELATION_MISMATCH = "INVERSE_RELATION_MISMATCH"
-    SELF_LOOP_OR_MULTI_EDGE = "SELF_LOOP_OR_MULTI_EDGE"
-
-
-class GraphConsistencyViolation(BaseModel):
-    violation_type: GraphConsistencyViolationType
-    involved_claim_ids: list[str]
-    description: str
-
-
-class ConsistencyReport(BaseModel):
-    is_consistent: bool
-    violations: list[GraphConsistencyViolation] = Field(default_factory=list)
 
 
 # --- Structured Extraction & Scientific Claims Schema ---
@@ -99,20 +55,94 @@ class Claim(BaseModel):
     entities: list[EntityMention] = Field(default_factory=list)
 
 
+class UnitLink(BaseModel):
+    """Link of a sentence unit to the previous unit of the same sentence (DEC-ARCH-20)."""
+
+    to: str
+    marker: str  # the connective verbatim from the parent sentence
+    relation: Optional[str] = None  # low-trust label from a closed list, never used for decisions
+
+
+class SentenceUnit(BaseModel):
+    """A gated, self-contained clause tied to exactly one original sentence (DEC-ARCH-20, design §2.1)."""
+
+    unit_id: str  # for example "s2.1"
+    paper_id: str
+    sentence_id: int  # 1-based id of the parent sentence (SplitSentence.sentence_id)
+    parent_start: int  # offsets of the parent sentence in the original abstract
+    parent_end: int
+    text: str
+    from_spans: list[tuple[int, int]] = Field(default_factory=list)  # verbatim fragments, offsets in the abstract
+    link: Optional[UnitLink] = None
+    role: Optional[RhetoricalType] = None  # filled by P1
+    mentions: list[EntityMention] = Field(default_factory=list)  # filled by P2; spans are offsets in `text`
+    fallback: bool = False  # the unit is the original sentence because the gate failed
+
+
+class UnitLinkDraft(BaseModel):
+    to: str
+    marker: str
+    relation: Optional[str] = None
+
+
+class UnitDraft(BaseModel):
+    """Raw LLM unit: ids and verbatim strings only, never offsets."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    text: str
+    from_: list[str] = Field(default_factory=list, alias="from")
+    link: Optional[UnitLinkDraft] = None
+
+
+class SentenceDraft(BaseModel):
+    id: str
+    units: list[UnitDraft]
+
+
+class UnitsDraft(BaseModel):
+    """Raw LLM answer of the sentence-unit step, before the gate."""
+
+    sentences: list[SentenceDraft]
+
+
+class RolesDraft(BaseModel):
+    """Raw LLM answer of the sentence-role step: unit id -> label string, validated by code."""
+
+    roles: dict[str, str]
+
+
+class MentionDraft(BaseModel):
+    """Raw LLM mention: unit id and verbatim text, never offsets."""
+
+    unit: str
+    text: str
+    type: str
+
+
+class MentionsDraft(BaseModel):
+    mentions: list[MentionDraft] = Field(default_factory=list)
+
+
+class ConceptDraft(BaseModel):
+    """Raw LLM concept: a cluster of marked mention ids and links to parent concept ids (DEC-ARCH-24)."""
+
+    id: str
+    name: str
+    mentions: list[int] = Field(default_factory=list)
+    parents: list[str] = Field(default_factory=list)
+
+
+class ConceptsDraft(BaseModel):
+    concepts: list[ConceptDraft] = Field(default_factory=list)
+
+
 class CanonicalConcept(BaseModel):
     concept_id: str = Field(default_factory=lambda: str(uuid4()))
     member_mentions: list[EntityMention] = Field(default_factory=list)
     definition: str
     parent_concept_ids: list[str] = Field(default_factory=list)
-
-
-class GraphEdge(BaseModel):
-    edge_id: str = Field(default_factory=lambda: str(uuid4()))
-    source_claim_id: str
-    target_claim_id: str
-    relation: ClaimRelationEnum
-    confidence: float
-    rationale: Optional[str] = None
 
 
 class OpenGapCandidate(BaseModel):
@@ -140,9 +170,37 @@ class SynthesisOutput(BaseModel):
         return v
 
 
+class WriterSentence(BaseModel):
+    """One sentence of the sectioned writer (P10) and the sentence units it used (design §5.2, sidecar)."""
+
+    section: str
+    text: str
+    unit_ids: list[str] = Field(default_factory=list)
+
+
+class WriterSectionDraft(BaseModel):
+    name: str
+    sentences: list[WriterSentence] = Field(default_factory=list)
+
+    @field_validator("sentences", mode="before")
+    @classmethod
+    def _fill_section(cls, v: Any, info: Any) -> Any:
+        # The model answers {"text", "unit_ids"}; the section name is filled from the parent.
+        name = (info.data or {}).get("name", "")
+        if isinstance(v, list):
+            return [({"section": name, **item} if isinstance(item, dict) and "section" not in item else item) for item in v]
+        return v
+
+
+class WriterOutputSchema(BaseModel):
+    sections: list[WriterSectionDraft] = Field(default_factory=list)
+
+
 class RelatedWorkDraft(BaseModel):
     markdown: str
     citation_flags: list[str] = Field(default_factory=list)
+    sentences: list[WriterSentence] = Field(default_factory=list)
+    diagnostics: dict[str, Any] = Field(default_factory=dict)
 
 
 class ReportReference(BaseModel):
@@ -282,13 +340,17 @@ class ResearchReport(BaseModel):
     question: str
     papers: list[Paper]
     extractions: list[Claim] = Field(default_factory=list)
+    # DEC-ARCH-23: gated sentence units with roles, mentions and concept ids. `extractions` is always empty now and
+    # stays only until the Claim consumers move to units.
+    units: list[SentenceUnit] = Field(default_factory=list)
     concepts: list[CanonicalConcept] = Field(default_factory=list)
-    edges: list[GraphEdge] = Field(default_factory=list)
-    consistency_report: Optional[ConsistencyReport] = None
     citation_verification: Optional[CitationVerificationReport] = None
     outline: Optional[Outline] = None
     synthesis: SynthesisOutput
     related_work_markdown: str
+    # P10 sidecar: every sentence of the sectioned writer with the unit ids it used, plus its diagnostics.
+    writer_trace: list[WriterSentence] = Field(default_factory=list)
+    writer_diagnostics: dict[str, Any] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
     references: list[ReportReference] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

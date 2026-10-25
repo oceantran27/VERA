@@ -413,7 +413,7 @@ def export_results(summary: Dict[str, Any], questions: List[Dict[str, Any]]) -> 
     lines = []
     lines.append("# BÁO CÁO PHÂN TÍCH HIỆU NĂNG TÍNH TOÁN, THỜI GIAN & TOKEN (BENCHMARK KỲ II)")
     lines.append("\n> **Tập thực nghiệm**: 25 Benchmark Questions chuẩn CS-only (14/09/2026)")
-    lines.append(f"> **Mô hình Sinh (Generator)**: `gpt-4.1-mini` | **Mô hình Đánh giá (Evaluator)**: `gemini-2.5-flash`")
+    lines.append(f"> **Mô hình Sinh (Generator)**: `gpt-4o-mini` | **Mô hình Đánh giá (Evaluator)**: `gemini-2.5-flash`")
     lines.append(f"> **Tổng số Tokens tiêu thụ**: **{summary['total_combined_tokens']:,} tokens** (Sinh báo cáo: {summary['pipeline_generation_token_stats']['total']:,} | Đánh giá: {summary['evaluation_token_stats']['total']:,})")
     lines.append("\n---\n")
 

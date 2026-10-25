@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import tempfile
@@ -13,20 +14,15 @@ os.environ.setdefault("DSPY_CACHEDIR", os.path.join(tempfile.gettempdir(), "rese
 
 import numpy  # Must be imported before dspy to prevent lazy_import circular dependency
 import dspy
-from pydantic import BaseModel, Field
 
 from app.config import Settings
 from app.embeddings import EmbeddingService
 from app.llm import dspy_context, parse_json_payload
 from app.models import (
+    GENERAL_CONTEXT_SECTION,
     CanonicalConcept,
     Claim,
-    ClaimPair,
-    ClaimRelationEnum,
     CitationVerdict,
-    ConsistencyReport,
-    EntityMention,
-    GraphEdge,
     OpenGapCandidate,
     Outline,
     Paper,
@@ -35,29 +31,27 @@ from app.models import (
     ResearchReport,
     RhetoricalType,
     SearchResults,
+    SentenceUnit,
     StatusEvent,
     SynthesisOutput,
+    WriterOutputSchema,
+    WriterSentence,
 )
 from app.services.citation_verification import CitationVerificationAgent
-from app.services.claim_classifier import ClaimClassifier
-from app.services.extraction_adapters import build_claims_with_entities
-from app.services.graph_consistency import check_consistency
+from app.services.concept_graph import build_concept_graph
 from app.services.hierarchy_resolution import (
     CoverageGap,
-    agglomerative_clusters,
-    build_concept_dag,
-    build_coverage_gaps,
-    complete_link_clusters,
-    entailment_verdict,
+    PaperRelation,
+    build_coverage_grid,
     filter_valid_open_gaps,
+    paper_relations,
 )
 from app.services.outline import OutlineBuilder, build_outline
 from app.services.pipeline_logger import PipelineExecutionLogger
-from app.services.scibert_service import SciBERTService
-from app.services.scico_service import SciCoPairScorer, build_context_window
-from app.services.scierc_service import SciERCService
-from app.services.search import SearchAgent
-from app.utils.sentence_splitter import split_abstract_into_sentences
+from app.services.search import PAPER_LIMIT, SearchAgent
+from app.services.sentence_mentions import extract_mentions
+from app.services.sentence_roles import assign_roles
+from app.services.sentence_units import decompose_abstract
 from app.vector_store import QdrantArtifactStore
 
 logger = logging.getLogger(__name__)
@@ -65,730 +59,24 @@ logger = logging.getLogger(__name__)
 StatusCallback = Callable[[StatusEvent], Awaitable[None]]
 
 
-class SynthesisSchema(SynthesisOutput):
-    pass
-
-
-class RelatedWorkSchema(RelatedWorkDraft):
-    pass
-
-
-class ExtractionAgent(dspy.Module):
-    """3-step, per-paper structured extraction: exact sentence segmentation,
-    SciBERT csabstruct rhetorical classification, SciERC named entity recognition,
-    and deterministic containment attachment. Replaces fragile LLM claim segmentation
-    and entity hallucination with 100% exact data provenance.
-    """
-
-    def __init__(
-        self,
-        scibert_service: Optional[SciBERTService] = None,
-        scierc_service: Optional[SciERCService] = None,
-    ) -> None:
-        super().__init__()
-        self.scibert_service = (
-            scibert_service
-            if scibert_service is not None
-            else SciBERTService.get_instance()
-        )
-        self.scierc_service = (
-            scierc_service
-            if scierc_service is not None
-            else SciERCService.get_instance()
-        )
-
-    def forward(self, question: str, paper: Paper) -> list[Claim]:
-        abstract = paper.abstract or ""
-        if not abstract.strip():
-            return []
-
-        # 1. Split abstract into exact sentence spans
-        sentences = split_abstract_into_sentences(abstract)
-        if not sentences:
-            return []
-
-        # 2. Extract scientific entities via SciERC tagger, one sentence at a time with neighbouring
-        #    sentences as context (the input shape SciERC taggers are trained and evaluated on)
-        entities = self.scierc_service.extract_entities_in_sentences(abstract, sentences)
-
-        # 3. Predict rhetorical roles for each sentence via SciBERT csabstruct
-        sentence_texts = [s.text for s in sentences]
-        sentence_roles = self.scibert_service.predict_roles(sentence_texts)
-
-        # 4. Attach entities to claims via mathematical containment
-        return build_claims_with_entities(
-            paper_id=paper.id,
-            sentences=sentences,
-            sentence_roles=sentence_roles,
-            entities=entities,
-        )
-
-
-# --- Cross-Document Concept Alignment ---
-# Definition-Augmented Relational Reasoning for scientific concepts.
-
-# Blocking threshold on definition-embedding cosine. 0.75 produced 150-2600 candidate pairs per
-# benchmark question (Phase 2a); raised to 0.85 (user decision) with a 0.75-0.85 audit sample to
-# report what the cut drops.
-_CONCEPT_ALIGNMENT_SIMILARITY_THRESHOLD = 0.85
-# Mentions defined per LLM call in Step 2 (single calls of 110+ mentions omitted trailing IDs).
-_SINGLETON_BATCH_SIZE = 50
-# P3 compares only these entity types (Phase 2 scope: SciCo validated Method/Task, Metric is
-# needed by P7). Other SciERC types keep concept_id=None.
-_P3_ENTITY_TYPES: tuple[str, ...] = ("Task", "Method", "Metric")
-
-_MentionKey = tuple[str, str]  # (entity_type, normalized text)
-
-
-def _mention_key(entity_type: str, text: str) -> _MentionKey:
-    return (entity_type, text.strip().lower())
-
-
-def _cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
-    if not vec_a or not vec_b or len(vec_a) != len(vec_b):
-        return 0.0
-    dot_product = sum(a * b for a, b in zip(vec_a, vec_b))
-    norm_a = sum(a * a for a in vec_a) ** 0.5
-    norm_b = sum(b * b for b in vec_b) ** 0.5
-    if norm_a == 0.0 or norm_b == 0.0:
-        return 0.0
-    return dot_product / (norm_a * norm_b)
-
-
-class BatchSingletonDefinitionSignature(dspy.Signature):
-    """Write short, self-contained, contextualized definitions for a list of scientific
-    entity mentions, based on how each is used in its context claim.
-    You must provide a definition for EVERY item in the input list without skipping any ID.
-    Return JSON only in the format:
-    {"definitions": [{"id": int, "definition": str}, ...]}
-    """
-
-    entities_json = dspy.InputField(
-        desc='JSON list of items: [{"id": int, "entity_text": str, "entity_type": str, "context_claim": str}]'
-    )
-    definitions_json = dspy.OutputField(
-        desc='JSON object: {"definitions": [{"id": int, "definition": str}]}'
-    )
-
-
-class BatchSingletonItem(BaseModel):
-    id: int
-    definition: str
-
-
-class BatchSingletonSchema(BaseModel):
-    definitions: list[BatchSingletonItem] = Field(default_factory=list)
-
-
-class EntailmentJudgmentSignature(dspy.Signature):
-    """Judge whether two scientific concept mentions of the same entity type (Task,
-    Method or Metric), possibly from different papers and worded differently, are linked
-    by entailment. Answer two independent yes/no questions:
-    - a_implies_b: is EVERY instance of concept A necessarily also an instance of
-      concept B (A is the same as, or narrower than, B)?
-    - b_implies_a: the reverse.
-    Both true: same concept in different wording (singular/plural, acronym vs full name,
-    'X model' vs 'X embedding' when interchangeable in nearly all contexts).
-    Exactly one true: the concept being implied-to is the broader parent, the other is a
-    narrower child (a variant tied to a specific dataset, setup, domain or checkpoint).
-    Neither true: no relation, which includes sibling concepts at the same level of
-    specificity (two different normalization methods), a task vs a method or data
-    representation used for it, an artifact vs the process that produces it, and two
-    different metrics. Faceted-query test (Mysore et al. 2021, used by SciCo): if
-    searching for one mention would be acceptable when it returns the other in nearly
-    all contexts, both directions hold; if searching for the broad concept would be
-    flooded by the narrow variants, the variants are its children. Sharing a topic is
-    NOT enough. Judge from the definitions only, not from input order or popularity.
-    Return JSON only.
-    """
-
-    entity_type = dspy.InputField()
-    mention_a_text = dspy.InputField()
-    mention_a_definition = dspy.InputField()
-    mention_b_text = dspy.InputField()
-    mention_b_definition = dspy.InputField()
-    decision_json = dspy.OutputField(
-        desc='JSON object: {"a_implies_b": true|false, "b_implies_a": true|false, "rationale": str}'
-    )
-
-
-class EntailmentDecisionSchema(BaseModel):
-    a_implies_b: bool
-    b_implies_a: bool
-    rationale: str
-
-
-# Fixed Few-Shot exemplars for the two-way entailment judge (DEC-MODEL-05). Hand-crafted
-# and synthetic -- NOT derived from any real pipeline run or paper -- so they cannot leak
-# into the Phase 2 goldset. The first seven are the previously validated relational
-# exemplars re-expressed as two entailment flags (they target reversed-direction errors,
-# artifact-vs-process confusion and "same topic" over-subsumption); the last three are
-# the cases the SciCo paper itself calls out (naming variants vs hierarchy).
-_ENTAILMENT_FEWSHOT_CASES: list[dict] = [
-    {
-        "entity_type": "Method",
-        "mention_a_text": "sparse attention",
-        "mention_a_definition": "Sparse attention is an attention mechanism that reduces computation by restricting attention to a subset of tokens.",
-        "mention_b_text": "attention sparsification",
-        "mention_b_definition": "Attention sparsification refers to techniques that limit the attention mechanism to computing scores for only a subset of token pairs.",
-        "a_implies_b": True,
-        "b_implies_a": True,
-        "rationale": "Both describe the same technique of restricting attention computation to a subset of tokens; they differ only in naming, not in meaning.",
-    },
-    {
-        "entity_type": "Method",
-        "mention_a_text": "data augmentation",
-        "mention_a_definition": "Data augmentation is a general family of techniques that artificially expand a training dataset by applying transformations to existing examples.",
-        "mention_b_text": "random crop augmentation",
-        "mention_b_definition": "Random crop augmentation is a specific image data augmentation technique that extracts random sub-regions from training images.",
-        "a_implies_b": False,
-        "b_implies_a": True,
-        "rationale": "Every random crop augmentation is a data augmentation, but not the reverse, so B implies A: A is the broader parent and B its child.",
-    },
-    {
-        "entity_type": "Method",
-        "mention_a_text": "beam search decoding",
-        "mention_a_definition": "Beam search decoding is a specific decoding strategy that keeps the top-k highest scoring partial sequences at each generation step.",
-        "mention_b_text": "decoding strategy",
-        "mention_b_definition": "Decoding strategy refers to the general family of algorithms used to generate output sequences from a trained sequence model, such as greedy search, beam search, or sampling.",
-        "a_implies_b": True,
-        "b_implies_a": False,
-        "rationale": "Beam search is one decoding strategy, so A implies B; B is the broader parent. The broad concept can appear as either mention, so judge by the definitions, not by order.",
-    },
-    {
-        "entity_type": "Method",
-        "mention_a_text": "fine-tuned checkpoint",
-        "mention_a_definition": "A fine-tuned checkpoint is a saved model artifact produced after fine-tuning a pretrained model on a downstream task.",
-        "mention_b_text": "fine-tuning procedure",
-        "mention_b_definition": "The fine-tuning procedure is the training process of further updating a pretrained model's parameters on task-specific labeled data.",
-        "a_implies_b": False,
-        "b_implies_a": False,
-        "rationale": "An artifact (a saved output) and the process that produces it are different kinds of entities; neither implies the other even though they are closely related in practice.",
-    },
-    {
-        "entity_type": "Method",
-        "mention_a_text": "layer normalization",
-        "mention_a_definition": "Layer normalization is a technique that normalizes activations across the feature dimension within each training example.",
-        "mention_b_text": "batch normalization",
-        "mention_b_definition": "Batch normalization is a technique that normalizes activations across the batch dimension using statistics computed over a mini-batch.",
-        "a_implies_b": False,
-        "b_implies_a": False,
-        "rationale": "Distinct sibling methods at the same level of specificity; neither is a kind of the other despite the topical similarity.",
-    },
-    {
-        "entity_type": "Task",
-        "mention_a_text": "document classification",
-        "mention_a_definition": "Document classification is the task of assigning a predefined category label to an entire text document.",
-        "mention_b_text": "document embedding representation",
-        "mention_b_definition": "A document embedding representation is a fixed-length vector encoding of a document's content, used as input features for various downstream tasks such as retrieval or clustering.",
-        "a_implies_b": False,
-        "b_implies_a": False,
-        "rationale": "A task and a data representation are different kinds of entities. Sharing the topic 'documents' does not make one a subtype of the other.",
-    },
-    {
-        "entity_type": "Metric",
-        "mention_a_text": "clean accuracy",
-        "mention_a_definition": "Clean accuracy is a specific metric measuring a model's classification accuracy on unperturbed, in-distribution test data.",
-        "mention_b_text": "robust accuracy",
-        "mention_b_definition": "Robust accuracy is a metric measuring a model's classification accuracy on adversarially perturbed or distribution-shifted inputs.",
-        "a_implies_b": False,
-        "b_implies_a": False,
-        "rationale": "Two different metrics computed on different data conditions; both are accuracy variants but neither is an instance of the other.",
-    },
-    {
-        "entity_type": "Method",
-        "mention_a_text": "artificial neural networks",
-        "mention_a_definition": "Artificial neural networks are computational models built from layers of interconnected units whose weights are learned from data.",
-        "mention_b_text": "neural networks",
-        "mention_b_definition": "Neural networks are learning models composed of layers of interconnected units whose weights are trained on data.",
-        "a_implies_b": True,
-        "b_implies_a": True,
-        "rationale": "Only a different way of naming the same concept. 'Artificial' looks more specific on the surface but adds no real restriction, so this is not a hierarchy.",
-    },
-    {
-        "entity_type": "Task",
-        "mention_a_text": "POS tagging",
-        "mention_a_definition": "POS tagging is the task of assigning a part-of-speech label to each word in a sentence.",
-        "mention_b_text": "PTB POS tagging",
-        "mention_b_definition": "PTB POS tagging is part-of-speech tagging evaluated on the Penn Treebank with its specific tag set.",
-        "a_implies_b": False,
-        "b_implies_a": True,
-        "rationale": "Tying the task to one dataset and tag set adds a concrete restriction, so B is a child of A. Searching for POS tagging would be flooded by dataset-specific variants.",
-    },
-    {
-        "entity_type": "Method",
-        "mention_a_text": "ELMo model",
-        "mention_a_definition": "The ELMo model is a pretrained deep contextual language representation produced by a bidirectional language model.",
-        "mention_b_text": "ELMo embedding",
-        "mention_b_definition": "An ELMo embedding is the contextual word representation produced by the ELMo pretrained bidirectional language model.",
-        "a_implies_b": True,
-        "b_implies_a": True,
-        "rationale": "The two phrasings are interchangeable in nearly all contexts, so they name the same concept.",
-    },
-]
-
-
-def _entailment_demos() -> list[dspy.Example]:
-    return [
-        dspy.Example(
-            entity_type=case["entity_type"],
-            mention_a_text=case["mention_a_text"],
-            mention_a_definition=case["mention_a_definition"],
-            mention_b_text=case["mention_b_text"],
-            mention_b_definition=case["mention_b_definition"],
-            decision_json=json.dumps(
-                {
-                    "a_implies_b": case["a_implies_b"],
-                    "b_implies_a": case["b_implies_a"],
-                    "rationale": case["rationale"],
-                }
-            ),
-        ).with_inputs(
-            "entity_type", "mention_a_text", "mention_a_definition", "mention_b_text", "mention_b_definition"
-        )
-        for case in _ENTAILMENT_FEWSHOT_CASES
-    ]
-
-
-class ConceptAlignmentAgent(dspy.Module):
-    """Cross-document concept alignment: singleton definition -> cheap embedding-similarity
-    filter (blocking) -> pair judgment for survivors only -> clustering and DAG.
-
-    The pair judge is the SciCo checkpoint (`pair_scorer`, DEC-ARCH-04/09: both input orders,
-    probabilities, agglomerative clustering) when configured, otherwise the LLM two-way
-    entailment judge with complete-link clustering. SciCo gets its trained input: the abstract
-    sentences x-1, x, x+1 around each mention with an exact `<m> ... </m>` marker (`build_context_window`).
-
-    Candidate pairs are restricted to matching `entity_type` (a Method is never
-    compared against a Dataset). Exact-string matches (case-insensitive) are merged
-    immediately via their normalized text, without any LLM/embedding call — only
-    distinct-string mentions of the same type go through the filter+relational steps.
-    Runs once, after all papers' Claims have been gathered (not per-paper).
-    """
-
-    def __init__(
-        self,
-        embedder: Optional[EmbeddingService] = None,
-        pair_scorer: Optional[SciCoPairScorer] = None,
-        same_threshold: float = 0.6,
-        parent_threshold: float = 0.4,
-        linkage: Literal["complete", "average"] = "average",
-    ) -> None:
-        super().__init__()
-        self.embedder = embedder
-        # SciCo pair scorer (DEC-ARCH-04); None keeps the LLM entailment judge below.
-        self.pair_scorer = pair_scorer
-        self.same_threshold = same_threshold
-        self.parent_threshold = parent_threshold
-        self.linkage = linkage
-        self.singleton_definer = dspy.Predict(BatchSingletonDefinitionSignature)
-        self.entailment_judge = dspy.Predict(EntailmentJudgmentSignature)
-        self.entailment_judge.demos = _entailment_demos()
-
-    def judge_pair(
-        self, entity_type: str, a_text: str, a_definition: str, b_text: str, b_definition: str
-    ) -> tuple[str, Optional[str]]:
-        """Two-way entailment judgment for one mention pair -> (label, parent).
-
-        label is SAME_CONCEPT, PARENT_CHILD (parent is "A" or "B") or NO_RELATION. One
-        retry on a malformed answer, then NO_RELATION: a pair that could not be judged is
-        never merged.
-        """
-        last_error: Optional[Exception] = None
-        for _attempt in range(2):
-            try:
-                prediction = self.entailment_judge(
-                    entity_type=entity_type,
-                    mention_a_text=a_text,
-                    mention_a_definition=a_definition,
-                    mention_b_text=b_text,
-                    mention_b_definition=b_definition,
-                )
-                parsed = parse_json_payload(prediction.decision_json, EntailmentDecisionSchema)
-                return entailment_verdict(parsed.a_implies_b, parsed.b_implies_a)
-            except Exception as exc:
-                last_error = exc
-        logger.warning("Entailment judgment failed for (%r, %r): %s", a_text, b_text, last_error)
-        return "NO_RELATION", None
-
-    @staticmethod
-    def _group_mentions(
-        claims: list[Claim], entity_types: Optional[tuple[str, ...]] = None
-    ) -> tuple[dict[_MentionKey, list[tuple[int, int]]], dict[_MentionKey, tuple[str, str]]]:
-        """Step 1: collapse identical (entity_type, normalized text) mentions into one group.
-
-        Returns (groups, contexts): `groups[key]` lists (claim_index, entity_index)
-        occurrences; `contexts[key]` is (mention text, context claim text) of the first one.
-        `entity_types`, when given, drops every mention of another type.
-        """
-        groups: dict[_MentionKey, list[tuple[int, int]]] = {}
-        contexts: dict[_MentionKey, tuple[str, str]] = {}
-        for claim_index, claim in enumerate(claims):
-            for entity_index, mention in enumerate(claim.entities):
-                if entity_types is not None and mention.entity_type not in entity_types:
-                    continue
-                key = _mention_key(mention.entity_type, mention.text)
-                groups.setdefault(key, []).append((claim_index, entity_index))
-                contexts.setdefault(key, (mention.text, claim.text))
-        return groups, contexts
-
-    def _define_singletons(
-        self, keys: list[_MentionKey], contexts: dict[_MentionKey, tuple[str, str]]
-    ) -> dict[_MentionKey, str]:
-        """Step 2: batched LLM calls defining every unique mention (1 retry per batch, then raises).
-
-        Mentions go out in batches of `_SINGLETON_BATCH_SIZE`: a single call for 110+
-        mentions was observed to omit trailing IDs (Phase 2a: 2 of 45 benchmark questions).
-        """
-        definitions: dict[_MentionKey, str] = {}
-        for start in range(0, len(keys), _SINGLETON_BATCH_SIZE):
-            batch_keys = keys[start : start + _SINGLETON_BATCH_SIZE]
-            items = [
-                {
-                    "id": i,
-                    "entity_text": contexts[key][0],
-                    "entity_type": key[0],
-                    "context_claim": contexts[key][1],
-                }
-                for i, key in enumerate(batch_keys)
-            ]
-            items_json = json.dumps(items, ensure_ascii=False)
-
-            def_map: dict[int, str] = {}
-            last_error: Optional[Exception] = None
-
-            for attempt in range(1, 3):
-                try:
-                    prediction = self.singleton_definer(entities_json=items_json)
-                    parsed = parse_json_payload(prediction.definitions_json, BatchSingletonSchema)
-                    candidate_map = {
-                        item.id: item.definition.strip()
-                        for item in parsed.definitions
-                        if item.definition and item.definition.strip()
-                    }
-                    missing_ids = [i for i in range(len(batch_keys)) if i not in candidate_map]
-                    if missing_ids:
-                        raise ValueError(f"LLM omitted definitions for entity IDs: {missing_ids}")
-                    def_map = candidate_map
-                    break
-                except Exception as exc:
-                    last_error = exc
-                    if attempt == 2:
-                        raise RuntimeError(
-                            f"Batch Singleton Definition failed after 2 attempts for {len(batch_keys)} entities: {last_error}"
-                        ) from last_error
-
-            for i, key in enumerate(batch_keys):
-                definitions[key] = def_map[i]
-        return definitions
-
-    async def _candidate_pairs(
-        self,
-        keys: list[_MentionKey],
-        definitions: dict[_MentionKey, str],
-        threshold: float = _CONCEPT_ALIGNMENT_SIMILARITY_THRESHOLD,
-    ) -> list[tuple[_MentionKey, _MentionKey, float]]:
-        """Step 3: same-entity_type pairs whose definition embeddings clear the cosine
-        threshold. Without an embedder every same-type pair survives (similarity 0.0)."""
-        vector_by_key: dict[_MentionKey, list[float]] = {}
-        if self.embedder is not None and self.embedder.enabled and len(keys) > 1:
-            vectors = await self.embedder.embed_texts([definitions[key] for key in keys])
-            vector_by_key = dict(zip(keys, vectors))
-
-        candidate_pairs: list[tuple[_MentionKey, _MentionKey, float]] = []
-        for i, key_a in enumerate(keys):
-            for key_b in keys[i + 1 :]:
-                if key_a[0] != key_b[0]:
-                    continue
-                if key_a in vector_by_key and key_b in vector_by_key:
-                    similarity = _cosine_similarity(vector_by_key[key_a], vector_by_key[key_b])
-                    if similarity >= threshold:
-                        candidate_pairs.append((key_a, key_b, similarity))
-                else:
-                    # No embedder configured (e.g. disabled) — fall back to comparing
-                    # every same-type pair directly via the expensive step.
-                    candidate_pairs.append((key_a, key_b, 0.0))
-        return candidate_pairs
-
-    def _cluster_with_llm(
-        self,
-        keys: list[_MentionKey],
-        contexts: dict[_MentionKey, tuple[str, str]],
-        definitions: dict[_MentionKey, str],
-        candidates: list[tuple[_MentionKey, _MentionKey, float]],
-    ) -> tuple[list[list[_MentionKey]], list[tuple[_MentionKey, _MentionKey, float]]]:
-        """Step 4-5 (LLM judge): two-way entailment per candidate, then complete-link clusters
-        (merge only when every cross pair was judged SAME). Edges are scored by block similarity."""
-        same_pairs: dict[frozenset, float] = {}
-        child_parent_edges: list[tuple[_MentionKey, _MentionKey, float]] = []
-        for key_a, key_b, similarity in candidates:
-            label, parent = self.judge_pair(
-                key_a[0],
-                contexts[key_a][0],
-                definitions[key_a],
-                contexts[key_b][0],
-                definitions[key_b],
-            )
-            if label == "SAME_CONCEPT":
-                same_pairs[frozenset((key_a, key_b))] = similarity
-            elif label == "PARENT_CHILD":
-                child, parent_key = (key_b, key_a) if parent == "A" else (key_a, key_b)
-                child_parent_edges.append((child, parent_key, similarity))
-        return complete_link_clusters(keys, same_pairs), child_parent_edges
-
-    @staticmethod
-    def _occurrence_passage(
-        claims: list[Claim],
-        abstracts: dict[str, str],
-        occurrence: tuple[int, int],
-        cache: dict[tuple[int, int], Optional[str]],
-    ) -> Optional[str]:
-        """SciCo passage (sentences x-1, x, x+1, exact marker) of one (claim_index, entity_index)
-        occurrence; None when the paper's abstract is missing, the span no longer matches the
-        mention text in it (P1 Invariant), or the mention does not lie inside a single sentence."""
-        if occurrence not in cache:
-            claim_index, entity_index = occurrence
-            claim = claims[claim_index]
-            mention = claim.entities[entity_index]
-            abstract = abstracts.get(claim.paper_id)
-            start, end = mention.span
-            valid = abstract is not None and abstract[start:end] == mention.text
-            cache[occurrence] = build_context_window(abstract, mention.span) if valid else None
-        return cache[occurrence]
-
-    @classmethod
-    def _passage_pair(
-        cls,
-        key_a: _MentionKey,
-        key_b: _MentionKey,
-        groups: dict[_MentionKey, list[tuple[int, int]]],
-        claims: list[Claim],
-        abstracts: dict[str, str],
-        cache: dict[tuple[int, int], Optional[str]],
-    ) -> Optional[tuple[str, str]]:
-        """Passages for a candidate pair: SciCo was trained on cross-document pairs, so prefer one
-        occurrence of each mention from two different papers; otherwise the first usable occurrences."""
-        usable_a = [
-            (o, p) for o in groups[key_a] if (p := cls._occurrence_passage(claims, abstracts, o, cache)) is not None
-        ]
-        usable_b = [
-            (o, p) for o in groups[key_b] if (p := cls._occurrence_passage(claims, abstracts, o, cache)) is not None
-        ]
-        if not usable_a or not usable_b:
-            return None
-        for occ_a, passage_a in usable_a:
-            for occ_b, passage_b in usable_b:
-                if claims[occ_a[0]].paper_id != claims[occ_b[0]].paper_id:
-                    return passage_a, passage_b
-        return usable_a[0][1], usable_b[0][1]
-
-    async def _cluster_with_scorer(
-        self,
-        keys: list[_MentionKey],
-        groups: dict[_MentionKey, list[tuple[int, int]]],
-        claims: list[Claim],
-        abstracts: dict[str, str],
-        candidates: list[tuple[_MentionKey, _MentionKey, float]],
-    ) -> tuple[list[list[_MentionKey]], list[tuple[_MentionKey, _MentionKey, float]]]:
-        """Step 4-5 (SciCo): score each candidate in both orders from SciCo-style passages, decide
-        SAME / PARENT_CHILD / NO_RELATION by threshold, then agglomerate. Edges and cluster links
-        carry the SciCo probabilities. Pairs with no usable passage are skipped (treated as unrelated)."""
-        scored: list[tuple[_MentionKey, _MentionKey]] = []
-        inputs: list[tuple[str, str]] = []
-        cache: dict[tuple[int, int], Optional[str]] = {}
-        for key_a, key_b, _similarity in candidates:
-            passages = self._passage_pair(key_a, key_b, groups, claims, abstracts, cache)
-            if passages is None:
-                continue
-            scored.append((key_a, key_b))
-            inputs.append(passages)
-        if len(scored) < len(candidates):
-            logger.warning("SciCo scoring skipped %d candidate pairs with no usable passage.", len(candidates) - len(scored))
-
-        scores = await asyncio.to_thread(self.pair_scorer.score_pairs, inputs) if inputs else []
-        same_scores: dict[frozenset, float] = {}
-        child_parent_edges: list[tuple[_MentionKey, _MentionKey, float]] = []
-        for (key_a, key_b), pair_scores in zip(scored, scores):
-            label, parent, score = pair_scores.decide(self.same_threshold, self.parent_threshold)
-            if label == "SAME_CONCEPT":
-                same_scores[frozenset((key_a, key_b))] = score
-            elif label == "PARENT_CHILD":
-                child, parent_key = (key_b, key_a) if parent == "A" else (key_a, key_b)
-                child_parent_edges.append((child, parent_key, score))
-        clusters = agglomerative_clusters(keys, same_scores, self.same_threshold, self.linkage)
-        return clusters, child_parent_edges
-
-    async def forward(
-        self, papers: list[Paper], claims: list[Claim]
-    ) -> tuple[list[Claim], list[CanonicalConcept]]:
-        # 1. Group every mention occurrence by (entity_type, normalized text). This is
-        # the exact-string dedup: identical mentions collapse into one group up front.
-        # Only Task/Method/Metric go through P3 (Phase 2 scope decision).
-        groups, contexts = self._group_mentions(claims, _P3_ENTITY_TYPES)
-        keys = list(groups.keys())
-
-        # 2. Batched Singleton definitions: 1 single LLM call for all K unique groups.
-        definitions = self._define_singletons(keys, contexts)
-
-        # 3. Cheap embedding-similarity filter (blocking), restricted to matching entity_type.
-        candidates = await self._candidate_pairs(keys, definitions)
-
-        # 4-5. Judge the survivors of step 3 and cluster them: SciCo pair scorer when configured
-        # (DEC-ARCH-04), otherwise the LLM two-way entailment judge with complete-link clusters.
-        if self.pair_scorer is not None:
-            abstracts = {paper.id: paper.abstract for paper in papers}
-            clusters, child_parent_edges = await self._cluster_with_scorer(keys, groups, claims, abstracts, candidates)
-        else:
-            clusters, child_parent_edges = self._cluster_with_llm(keys, contexts, definitions, candidates)
-
-        concept_id_by_key: dict[_MentionKey, str] = {}
-        concepts: list[CanonicalConcept] = []
-        for member_keys in clusters:
-            member_mentions = [
-                claims[claim_index].entities[entity_index]
-                for key in member_keys
-                for claim_index, entity_index in groups[key]
-            ]
-            concept = CanonicalConcept(member_mentions=member_mentions, definition=definitions[member_keys[0]])
-            concepts.append(concept)
-            for key in member_keys:
-                concept_id_by_key[key] = concept.concept_id
-
-        # 5b. Lift key-level edges to concept level and build the DAG (multi-parent, cycles
-        # broken by dropping the weakest edge with a warning).
-        concept_edges = [
-            (concept_id_by_key[child], concept_id_by_key[parent_key], score)
-            for child, parent_key, score in child_parent_edges
-        ]
-        parents_by_concept_id, dag_warnings = build_concept_dag(concept_edges)
-        for warning in dag_warnings:
-            logger.warning(warning)
-        if parents_by_concept_id:
-            concepts = [
-                concept.model_copy(update={"parent_concept_ids": parents_by_concept_id[concept.concept_id]})
-                if concept.concept_id in parents_by_concept_id
-                else concept
-                for concept in concepts
-            ]
-
-        # 6. Write concept_id back onto each Claim's entities (in-place style --
-        # model_copy with `update`, never mutate the Pydantic model directly).
-        updated_claims: list[Claim] = []
-        for claim in claims:
-            new_entities: list[EntityMention] = []
-            changed = False
-            for mention in claim.entities:
-                concept_id = concept_id_by_key.get(_mention_key(mention.entity_type, mention.text))
-                if concept_id and mention.concept_id != concept_id:
-                    new_entities.append(mention.model_copy(update={"concept_id": concept_id}))
-                    changed = True
-                else:
-                    new_entities.append(mention)
-            updated_claims.append(claim.model_copy(update={"entities": new_entities}) if changed else claim)
-
-        return updated_claims, concepts
-
-
-# --- Edge-Type Classification for Self-Extracted Claims ---
-# Orchestrates a claim relation classifier and a rule-based graph consistency check.
-
-# Rhetorical-type compatibility matrix for CSAbstruct 5-class schema:
-# BACKGROUND and OTHER are excluded from claim-level graph comparisons.
-# Pairs must match METHOD, RESULT, or OBJECTIVE to be compared.
-_RHETORICAL_COMPATIBLE_PAIRS: set[frozenset[str]] = {
-    frozenset({RhetoricalType.METHOD.value}),
-    frozenset({RhetoricalType.RESULT.value}),
-    frozenset({RhetoricalType.OBJECTIVE.value}),
-}
-
-
-def _rhetorical_types_compatible(type_a: RhetoricalType, type_b: RhetoricalType) -> bool:
-    if type_a in (RhetoricalType.BACKGROUND, RhetoricalType.OTHER) or type_b in (RhetoricalType.BACKGROUND, RhetoricalType.OTHER):
-        return False
-    return frozenset({type_a.value, type_b.value}) in _RHETORICAL_COMPATIBLE_PAIRS
-
-
-def _claim_concept_ids(claim: Claim) -> set[str]:
-    return {mention.concept_id for mention in claim.entities if mention.concept_id}
-
-
-def _generate_candidate_pairs(claims: list[Claim]) -> list[tuple[ClaimPair, str, str]]:
-    """Generate candidate edges between claim pairs that (i) share >=1 canonical
-    concept and (ii) have compatible rhetorical types. Restricted to cross-paper pairs.
-
-    Returns (ClaimPair, source_claim_id, target_claim_id) so the caller can build a GraphEdge.
-    """
-
-    candidates: list[tuple[ClaimPair, str, str]] = []
-    for i, claim_a in enumerate(claims):
-        concepts_a = _claim_concept_ids(claim_a)
-        if not concepts_a:
-            continue
-        for claim_b in claims[i + 1 :]:
-            if claim_a.paper_id == claim_b.paper_id:
-                continue
-            if not _rhetorical_types_compatible(claim_a.rhetorical_type, claim_b.rhetorical_type):
-                continue
-            shared = concepts_a & _claim_concept_ids(claim_b)
-            if not shared:
-                continue
-            pair = ClaimPair(
-                claim_a=claim_a.text,
-                claim_b=claim_b.text,
-                paper_a_id=claim_a.paper_id,
-                paper_b_id=claim_b.paper_id,
-                concept=next(iter(shared)),
-            )
-            candidates.append((pair, claim_a.claim_id, claim_b.claim_id))
-    return candidates
-
-
-class EdgeClassificationAgent:
-    """CandidatePairGenerator -> ClaimClassifier -> GraphConsistencyEngine.
-    UNRELATED-classified pairs never become a GraphEdge — only SUPPORTS/CONTRADICTS/EXTENDS
-    carry real graph meaning. A classification failure for one pair is isolated.
-    """
-
-    def __init__(self, classifier: Optional[ClaimClassifier] = None) -> None:
-        self.classifier = classifier or ClaimClassifier()
-
-    async def run(self, claims: list[Claim]) -> tuple[list[GraphEdge], ConsistencyReport]:
-        candidates = _generate_candidate_pairs(claims)
-        edges: list[GraphEdge] = []
-        for pair, source_claim_id, target_claim_id in candidates:
-            try:
-                prediction = await self.classifier.classify(pair)
-            except Exception:
-                continue
-            if prediction.predicted_label == ClaimRelationEnum.UNRELATED:
-                continue
-            edges.append(
-                GraphEdge(
-                    source_claim_id=source_claim_id,
-                    target_claim_id=target_claim_id,
-                    relation=prediction.predicted_label,
-                    confidence=prediction.confidence,
-                    rationale=prediction.reasoning,
-                )
-            )
-        return edges, check_consistency(edges)
-
-
-class SynthesisSignature(dspy.Signature):
-    """Identify open research gaps from paper claims — questions or directions the
-    given claims do NOT yet address. For each gap, if it corresponds to one of the
-    given canonical concepts, include that concept's concept_id; otherwise leave it
-    null. Consensus/contradiction/extension between papers are NOT this agent's job —
-    those come directly from the evidence graph's typed edges (see EdgeClassificationAgent).
-    Return JSON only.
-    """
-
-    question = dspy.InputField()
-    extractions_json = dspy.InputField()
-    concepts_json = dspy.InputField(desc="Canonical concepts already resolved for this run.")
-    synthesis_json = dspy.OutputField(
-        desc='JSON object: {"open_gaps": [{"text": str, "concept_id": str|null}]}'
-    )
+UnitExtractor = Callable[[Paper, Settings], tuple[list[SentenceUnit], list[str]]]
+
+
+def extract_paper_units(
+    paper: Paper, settings: Settings, llm: Optional[Callable[[str], str]] = None
+) -> tuple[list[SentenceUnit], list[str]]:
+    """P0c -> P1 -> P2 over one abstract (DEC-ARCH-23): gated sentence units, then roles, then mentions.
+    Synchronous (the pipeline runs it in a thread); returns the units and every step's warnings."""
+
+    units_result = decompose_abstract(paper.id, paper.abstract or "", settings, llm)
+    warnings = list(units_result.warnings)
+    if not units_result.units:
+        return [], warnings
+    roles_result = assign_roles(paper.id, units_result.units, settings, llm)
+    warnings.extend(roles_result.warnings)
+    mentions_result = extract_mentions(paper.id, roles_result.units, settings, llm)
+    warnings.extend(mentions_result.warnings)
+    return mentions_result.units, warnings
 
 
 class GraphConditionedWriterSignature(dspy.Signature):
@@ -817,22 +105,6 @@ class GraphConditionedWriterSignature(dspy.Signature):
     markdown = dspy.OutputField(
         desc="Markdown only. Use inline citation labels like [R1], [R2]. End with a '## References' section listing the labels."
     )
-
-
-class SynthesisAgent(dspy.Module):
-    def __init__(self) -> None:
-        super().__init__()
-        self.predictor = dspy.Predict(SynthesisSignature)
-
-    def forward(
-        self, question: str, extractions: list[Claim], concepts: list[CanonicalConcept]
-    ) -> SynthesisOutput:
-        prediction = self.predictor(
-            question=question,
-            extractions_json=json.dumps([item.model_dump(mode="json") for item in extractions], indent=2),
-            concepts_json=json.dumps([concept.model_dump(mode="json") for concept in concepts], indent=2),
-        )
-        return parse_json_payload(prediction.synthesis_json, SynthesisSchema)
 
 
 class GapPhrasingSignature(dspy.Signature):
@@ -875,6 +147,21 @@ class GapPhraser(dspy.Module):
         return gap.template_text()
 
 
+def units_to_claims(units: list[SentenceUnit]) -> list[Claim]:
+    """Pseudo-Claims (claim_id = paper_id:unit_id) so the flat WriterAgent can read sentence units when there is no outline."""
+
+    return [
+        Claim(
+            claim_id=f"{unit.paper_id}:{unit.unit_id}",
+            paper_id=unit.paper_id,
+            text=unit.text,
+            rhetorical_type=unit.role or RhetoricalType.OTHER,
+            entities=unit.mentions,
+        )
+        for unit in units
+    ]
+
+
 _CITATION_TAG_PATTERN = re.compile(r"\[R(\d+)\]")
 
 
@@ -897,8 +184,8 @@ def _flag_untraceable_citations(markdown: str, label_to_paper_id: dict[str, str]
 
 
 class WriterAgent(dspy.Module):
-    """Graph-conditioned Writer: reads the evidence graph (Claim nodes with paper_id,
-    GraphEdge relations) to draft a grounded Related Work section.
+    """Flat writer: reads Claim nodes with paper_id to draft a grounded Related Work section.
+    The signature still has an edges input; no edge stage exists any more, so it always receives an empty list.
     """
 
     def __init__(self) -> None:
@@ -909,7 +196,6 @@ class WriterAgent(dspy.Module):
         self,
         question: str,
         claims: list[Claim],
-        edges: list[GraphEdge],
         open_gaps: list[OpenGapCandidate],
         papers: list[Paper],
     ) -> RelatedWorkDraft:
@@ -933,18 +219,10 @@ class WriterAgent(dspy.Module):
             }
             for claim in claims
         ]
-        edges_payload = [
-            {
-                "source_claim_id": edge.source_claim_id,
-                "target_claim_id": edge.target_claim_id,
-                "relation": edge.relation.value,
-            }
-            for edge in edges
-        ]
         prediction = self.predictor(
             question=question,
             claims_json=json.dumps(claims_payload, indent=2),
-            edges_json=json.dumps(edges_payload, indent=2),
+            edges_json="[]",
             open_gaps_json=json.dumps(
                 [gap.model_dump(mode="json", exclude={"method_concept_id", "task_concept_id"}) for gap in open_gaps],
                 indent=2,
@@ -960,39 +238,362 @@ class WriterAgent(dspy.Module):
         return RelatedWorkDraft(markdown=markdown, citation_flags=flags)
 
 
+# --- P10 sectioned writer (DEC-ARCH-18, design §5.2) ---
+
+SECTIONED_WRITER_ATTEMPTS = 2
+_NO_POSITION = 10**9
+
+
+class SectionedWriterSignature(dspy.Signature):
+    """Write a Related Work section as one paragraph per outline section, grounded ONLY in the evidence given in
+    sections_json. Each entry of sections_json is a section with its papers in the order they must be discussed.
+    A paper has a citation label (for example "R3") and either numbered sentence units (unit_id, role, text) or an
+    abstract.
+
+    Hard rules:
+    1. Write sentences for every section, in the given section order. A section holds at most max_sentences
+       sentences; fewer is fine. A section marked general_context gets a short paragraph.
+    2. Inside a section cite ONLY the papers listed in its "papers". A paper listed in "cross_reference_papers" may
+       be cited in at most one sentence of that section, and only to point to it. Never cite a paper in a section
+       that does not list it.
+    3. Put the citation label immediately after the clause it supports, written as [R3]. Never invent a label.
+    4. Use only what the sentence units (or abstracts) of the cited paper state. Add no fact, number or claim
+       beyond them. For every sentence list in unit_ids the ids of the units of the cited papers that support it
+       (an empty list when the paper came with an abstract only).
+    5. Follow the paper order of the section. Use "relations" (alternative methods for the same task, or the same
+       method applied to another task) to contrast or connect papers of the section; relations are not evidence
+       and carry no citation by themselves.
+    6. Do not write about research gaps, future work or limitations beyond what the units state.
+    """
+
+    question = dspy.InputField()
+    sections_json = dspy.InputField(desc="Ordered sections with papers, evidence, relations and max_sentences.")
+    sections_output = dspy.OutputField(
+        desc='JSON object: {"sections": [{"name": str, "sentences": [{"text": str, "unit_ids": [str]}]}]}. '
+        "name is copied from sections_json; text carries inline [Rn] labels."
+    )
+
+
+def _concept_walk_positions(concepts: list[CanonicalConcept]) -> dict[str, int]:
+    """Position of each concept in a parents-first walk of the P3 tree (heuristic order, design §5.2.4)."""
+
+    known = {concept.concept_id for concept in concepts}
+    children: dict[str, list[str]] = {}
+    roots: list[str] = []
+    for concept in concepts:
+        parents = [parent for parent in concept.parent_concept_ids if parent in known]
+        if not parents:
+            roots.append(concept.concept_id)
+        for parent in parents:
+            children.setdefault(parent, []).append(concept.concept_id)
+    positions: dict[str, int] = {}
+    stack = sorted(roots, reverse=True)
+    while stack:
+        current = stack.pop()
+        if current in positions:
+            continue
+        positions[current] = len(positions)
+        stack.extend(sorted(children.get(current, []), reverse=True))
+    for concept_id in sorted(known - set(positions)):  # cycles are not roots; keep the order deterministic
+        positions[concept_id] = len(positions)
+    return positions
+
+
+def order_papers_in_section(
+    paper_ids: list[str],
+    papers_by_id: dict[str, Paper],
+    units: list[SentenceUnit],
+    concepts: list[CanonicalConcept],
+) -> list[str]:
+    """Publication year ascending, then the paper's first Method concept in the P3 tree (parent first), then paper_id.
+    The priority is an unsourced heuristic. Papers without a year or a Method concept come last."""
+
+    positions = _concept_walk_positions(concepts)
+    method_position: dict[str, int] = {}
+    for unit in units:
+        for mention in unit.mentions:
+            if mention.entity_type == "Method" and mention.concept_id in positions:
+                method_position[unit.paper_id] = min(
+                    method_position.get(unit.paper_id, _NO_POSITION), positions[mention.concept_id]
+                )
+
+    def key(paper_id: str) -> tuple[int, int, str]:
+        year = papers_by_id[paper_id].year
+        return (year if year is not None else _NO_POSITION, method_position.get(paper_id, _NO_POSITION), paper_id)
+
+    return sorted(paper_ids, key=key)
+
+
+def build_section_plan(
+    outline: Outline,
+    papers: list[Paper],
+    units: list[SentenceUnit],
+    concepts: list[CanonicalConcept],
+    relations: list[PaperRelation],
+    evidence: Literal["units", "abstracts"],
+    sentences_per_paper: int,
+) -> tuple[list[dict], list[str]]:
+    """Deterministic plan the writer receives: sections in outline order (General context last), each with its papers in
+    reading order, their evidence, grid relations and a sentence cap. Returns the plan and the ids of papers left out
+    because they have no sentence unit (units evidence only)."""
+
+    label_of = {paper.id: f"R{index}" for index, paper in enumerate(papers, start=1)}
+    papers_by_id = {paper.id: paper for paper in papers}
+    units_by_paper: dict[str, list[SentenceUnit]] = {}
+    for unit in units:
+        units_by_paper.setdefault(unit.paper_id, []).append(unit)
+    left_out = (
+        [paper.id for paper in papers if paper.id not in units_by_paper] if evidence == "units" else []
+    )
+
+    def paper_entry(paper_id: str) -> dict:
+        paper = papers_by_id[paper_id]
+        entry: dict = {"label": label_of[paper_id], "title": paper.title, "year": paper.year}
+        if evidence == "units":
+            entry["units"] = [
+                {"unit_id": unit.unit_id, "role": (unit.role or RhetoricalType.OTHER).value, "text": unit.text}
+                for unit in units_by_paper[paper_id]
+            ]
+        else:
+            entry["abstract"] = paper.abstract
+        return entry
+
+    def usable(paper_ids: list[str]) -> list[str]:
+        return [paper_id for paper_id in paper_ids if paper_id not in left_out]
+
+    primary: dict[str, list[str]] = {}
+    secondary: dict[str, list[str]] = {}
+    for assignment in outline.assignments:
+        primary.setdefault(assignment.primary_section, []).append(assignment.paper_id)
+        for name in assignment.secondary_sections:
+            secondary.setdefault(name, []).append(assignment.paper_id)
+
+    plan: list[dict] = []
+    section_defs = [(s.name, s.definition, False) for s in outline.sections]
+    if GENERAL_CONTEXT_SECTION in primary:
+        section_defs.append((GENERAL_CONTEXT_SECTION, "Papers that fit no other section.", True))
+    for name, definition, is_general in section_defs:
+        members = order_papers_in_section(usable(primary.get(name, [])), papers_by_id, units, concepts)
+        if not members:
+            continue
+        member_set = set(members)
+        entry = {
+            "name": name,
+            "definition": definition,
+            "general_context": is_general,
+            "max_sentences": math.ceil(sentences_per_paper * len(members)),
+            "papers": [paper_entry(paper_id) for paper_id in members],
+            "cross_reference_papers": [
+                paper_entry(paper_id)
+                for paper_id in order_papers_in_section(
+                    usable(secondary.get(name, [])), papers_by_id, units, concepts
+                )
+            ],
+            "relations": [],
+        }
+        if evidence == "units":
+            entry["relations"] = [
+                {
+                    "papers": [label_of[relation.paper_a], label_of[relation.paper_b]],
+                    "kind": relation.kind,
+                    "concept": relation.concept_name,
+                }
+                for relation in relations
+                if relation.paper_a in member_set and relation.paper_b in member_set
+            ]
+        plan.append(entry)
+    return plan, left_out
+
+
+def assemble_sectioned_draft(
+    plan: list[dict],
+    output: WriterOutputSchema,
+    outline: Outline,
+    papers: list[Paper],
+    units: list[SentenceUnit],
+    open_gaps: list[OpenGapCandidate],
+    evidence: Literal["units", "abstracts"],
+    left_out: Optional[list[str]] = None,
+) -> RelatedWorkDraft:
+    """Deterministic post-processing of the writer answer (design §5.2.7): applies the sentence cap, assembles the
+    markdown (section headings, grid gaps without citations, References), records the sidecar and counts leakage.
+    Nothing is dropped except sentences over the cap."""
+
+    label_to_paper_id = {f"R{index}": paper.id for index, paper in enumerate(papers, start=1)}
+    papers_by_id = {paper.id: paper for paper in papers}
+    primary_of = {a.paper_id: a.primary_section for a in outline.assignments}
+    secondary_of = {a.paper_id: set(a.secondary_sections) for a in outline.assignments}
+    unit_ids_by_paper: dict[str, set[str]] = {}
+    for unit in units:
+        unit_ids_by_paper.setdefault(unit.paper_id, set()).add(unit.unit_id)
+    answered = {}
+    for section in output.sections:
+        answered.setdefault(section.name, section.sentences)
+
+    flags: list[str] = []
+    trace: list[WriterSentence] = []
+    blocks: list[str] = []
+    cited_labels: set[str] = set()
+    counters = {"sentences": 0, "citations": 0, "leaked": 0, "secondary": 0, "truncated": 0, "without_units": 0}
+    sentences_per_section: dict[str, int] = {}
+    missing_sections: list[str] = []
+    plan_names = {entry["name"] for entry in plan}
+    for known in output.sections:
+        if known.name not in plan_names:
+            flags.append(f"Writer returned unknown section '{known.name}'; it was ignored.")
+
+    for entry in plan:
+        name = entry["name"]
+        raw = [s for s in answered.get(name, []) if s.text.strip()]
+        if name not in answered or not raw:
+            missing_sections.append(name)
+            flags.append(f"Writer returned no sentences for section '{name}'.")
+        kept = raw[: entry["max_sentences"]]
+        if len(raw) > len(kept):
+            counters["truncated"] += len(raw) - len(kept)
+            flags.append(
+                f"Section '{name}' had {len(raw)} sentences over its cap of {entry['max_sentences']}; "
+                f"{len(raw) - len(kept)} dropped."
+            )
+        sentences_per_section[name] = len(kept)
+        texts: list[str] = []
+        for sentence in kept:
+            text = " ".join(sentence.text.split())
+            labels = list(dict.fromkeys(_extract_citation_labels(text)))
+            counters["sentences"] += 1
+            for label in labels:
+                paper_id = label_to_paper_id.get(label)
+                cited_labels.add(label)
+                counters["citations"] += 1
+                if paper_id is None:
+                    continue  # reported by _flag_untraceable_citations below
+                if primary_of.get(paper_id) == name:
+                    continue
+                if name in secondary_of.get(paper_id, set()):
+                    counters["secondary"] += 1
+                    continue
+                counters["leaked"] += 1
+                flags.append(
+                    f"Leakage: [{label}] is cited in section '{name}' but belongs to "
+                    f"'{primary_of.get(paper_id, 'no section')}'."
+                )
+            unit_ids = list(dict.fromkeys(sentence.unit_ids))
+            if evidence == "units":
+                cited_papers = [label_to_paper_id[l] for l in labels if l in label_to_paper_id]
+                if labels and not unit_ids:
+                    counters["without_units"] += 1
+                for unit_id in unit_ids:
+                    if not any(unit_id in unit_ids_by_paper.get(p, set()) for p in cited_papers):
+                        flags.append(
+                            f"Section '{name}' lists unit id '{unit_id}' that does not belong to a cited paper."
+                        )
+            trace.append(WriterSentence(section=name, text=text, unit_ids=unit_ids))
+            texts.append(text)
+        if texts:
+            blocks.append(f"## {name}\n\n" + " ".join(texts))
+
+    gap_texts = [gap.text.strip() for gap in open_gaps if gap.text.strip()]
+    if gap_texts:
+        blocks.append("## Research gaps\n\n" + " ".join(gap_texts))
+    body = "\n\n".join(blocks)
+
+    reference_lines = []
+    for label in sorted(cited_labels, key=lambda l: int(l[1:])):
+        paper_id = label_to_paper_id.get(label)
+        if paper_id is None:
+            continue
+        paper = papers_by_id[paper_id]
+        line = f"- [{label}] {paper.title}"
+        if paper.year is not None:
+            line += f" ({paper.year})"
+        if paper.url:
+            line += f". {paper.url}"
+        reference_lines.append(line)
+    markdown = body + "\n\n## References\n\n" + "\n".join(reference_lines)
+
+    valid_paper_ids = set(unit_ids_by_paper) if evidence == "units" else set(papers_by_id)
+    flags.extend(_flag_untraceable_citations(markdown, label_to_paper_id, valid_paper_ids))
+
+    citations = counters["citations"]
+    diagnostics = {
+        "evidence": evidence,
+        "sentences": counters["sentences"],
+        "sentences_per_section": sentences_per_section,
+        "citations": citations,
+        "leaked_citations": counters["leaked"],
+        "leakage_rate": counters["leaked"] / citations if citations else 0.0,
+        "secondary_citations": counters["secondary"],
+        "citation_density": citations / counters["sentences"] if counters["sentences"] else 0.0,
+        "truncated_sentences": counters["truncated"],
+        "sentences_without_units": counters["without_units"],
+        "missing_sections": missing_sections,
+        "papers_without_units": list(left_out or []),
+    }
+    return RelatedWorkDraft(markdown=markdown, citation_flags=flags, sentences=trace, diagnostics=diagnostics)
+
+
+class SectionedWriterAgent(dspy.Module):
+    """P10 V0: one call that writes one paragraph per outline section (design §5.2). The model returns sentences with
+    inline [Rn] labels and the unit ids they used; code orders the sections and papers, applies the cap, assembles
+    the markdown and the sidecar and counts leakage."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.predictor = dspy.Predict(SectionedWriterSignature)
+
+    def forward(
+        self,
+        question: str,
+        outline: Outline,
+        papers: list[Paper],
+        units: list[SentenceUnit],
+        concepts: list[CanonicalConcept],
+        open_gaps: list[OpenGapCandidate],
+        relations: Optional[list[PaperRelation]] = None,
+        evidence: Literal["units", "abstracts"] = "units",
+        sentences_per_paper: int = 2,
+    ) -> RelatedWorkDraft:
+        plan, left_out = build_section_plan(
+            outline, papers, units, concepts, relations or [], evidence, sentences_per_paper
+        )
+        if not plan:
+            raise ValueError("No outline section has a paper with evidence for the sectioned writer.")
+        sections_json = json.dumps(plan, indent=2, ensure_ascii=False)
+        last_error: Optional[Exception] = None
+        for _ in range(SECTIONED_WRITER_ATTEMPTS):
+            prediction = self.predictor(question=question, sections_json=sections_json)
+            try:
+                output = parse_json_payload(prediction.sections_output, WriterOutputSchema)
+            except ValueError as exc:
+                last_error = exc
+                continue
+            return assemble_sectioned_draft(plan, output, outline, papers, units, open_gaps, evidence, left_out)
+        raise ValueError(f"Sectioned writer returned unusable JSON {SECTIONED_WRITER_ATTEMPTS} times: {last_error}")
+
+
 class ResearchPipeline:
     def __init__(
         self,
         settings: Settings,
         search_agent: Optional[SearchAgent] = None,
-        extraction_agent: Optional[ExtractionAgent] = None,
-        concept_agent: Optional[ConceptAlignmentAgent] = None,
-        edge_agent: Optional[EdgeClassificationAgent] = None,
-        synthesis_agent: Optional[SynthesisAgent] = None,
         gap_phraser: Optional[GapPhraser] = None,
         writer_agent: Optional[WriterAgent] = None,
         citation_verification_agent: Optional[CitationVerificationAgent] = None,
         artifact_store: Optional[QdrantArtifactStore] = None,
         outline_builder: Optional[OutlineBuilder] = None,
+        unit_extractor: Optional[UnitExtractor] = None,
+        sectioned_writer_agent: Optional[SectionedWriterAgent] = None,
     ) -> None:
         self.settings = settings
+        self.unit_extractor = unit_extractor or extract_paper_units
         self.outline_builder = outline_builder or (build_outline if settings.outline_enabled else None)
         self.embedder = EmbeddingService(settings)
         self.search_agent = search_agent or SearchAgent(
             settings.semantic_scholar_api_key, settings=settings, embedder=self.embedder
         )
-        self.extraction_agent = extraction_agent or ExtractionAgent()
-        self.concept_agent = concept_agent or ConceptAlignmentAgent(
-            embedder=self.embedder,
-            pair_scorer=SciCoPairScorer.get_instance(settings.scico_pair_model) if settings.scico_pair_model else None,
-            same_threshold=settings.concept_same_threshold,
-            parent_threshold=settings.concept_parent_threshold,
-            linkage=settings.concept_linkage,
-        )
-        self.edge_agent = edge_agent or EdgeClassificationAgent()
-        self.synthesis_agent = synthesis_agent or SynthesisAgent()
         self.gap_phraser = gap_phraser or GapPhraser()
         self.writer_agent = writer_agent or WriterAgent()
+        self.sectioned_writer_agent = sectioned_writer_agent or SectionedWriterAgent()
         self.citation_verification_agent = citation_verification_agent or CitationVerificationAgent(embedder=self.embedder)
         self.artifact_store = artifact_store or QdrantArtifactStore(settings.qdrant_url, embedder=self.embedder)
 
@@ -1017,9 +618,9 @@ class ResearchPipeline:
             with dspy_context(self.settings):
                 await status(StatusEvent(event="queued", message="Research request accepted.", report_id=report_id))
 
-                # --- [1/7] SearchAgent ---
+                # --- [1/6] SearchAgent ---
                 current_agent = "SearchAgent"
-                logger.start_agent("SearchAgent", 1, 7, inputs={"question": question, "limit": 10})
+                logger.start_agent("SearchAgent", 1, 6, inputs={"question": question, "limit": PAPER_LIMIT})
                 await status(
                     StatusEvent(
                         event="agent_started",
@@ -1028,7 +629,7 @@ class ResearchPipeline:
                         report_id=report_id,
                     )
                 )
-                search_results: SearchResults = await self.search_agent.run(question, limit=10)
+                search_results: SearchResults = await self.search_agent.run(question, limit=PAPER_LIMIT)
                 papers = search_results.papers
                 warnings = list(search_results.warnings)
                 query_plan = search_results.query_plan
@@ -1056,7 +657,7 @@ class ResearchPipeline:
                 logger.end_agent(
                     "SearchAgent",
                     1,
-                    7,
+                    6,
                     outputs={
                         "total_papers": len(papers),
                         "sources": {
@@ -1079,7 +680,7 @@ class ResearchPipeline:
                     )
                 )
 
-                # --- [2/7] ExtractionAgent ---
+                # --- [2/6] ExtractionAgent ---
                 current_agent = "ExtractionAgent"
                 logger.start_agent(
                     "ExtractionAgent",
@@ -1099,7 +700,7 @@ class ResearchPipeline:
                         report_id=report_id,
                     )
                 )
-                extractions: list[Claim] = []
+                units: list[SentenceUnit] = []
                 for index, paper in enumerate(papers, start=1):
                     paper_start = time.time()
                     await status(
@@ -1112,10 +713,12 @@ class ResearchPipeline:
                         )
                     )
                     try:
-                        paper_claims = self.extraction_agent(question, paper)
-                        extractions.extend(paper_claims)
-                        paper_duration = time.time() - paper_start
-                        logger.log_paper_extraction(index, len(papers), paper, paper_claims, paper_duration)
+                        paper_units, unit_warnings = await asyncio.to_thread(self.unit_extractor, paper, self.settings)
+                        units.extend(paper_units)
+                        for unit_warning in unit_warnings:
+                            warnings.append(f"Paper {paper.id}: {unit_warning}")
+                            logger.log_warning("ExtractionAgent", warnings[-1])
+                        logger.log_paper_extraction(index, len(papers), paper, paper_units, time.time() - paper_start)
                     except Exception as exc:
                         warning = f"ExtractionAgent failed for paper {paper.id} ({paper.title}): {exc}"
                         warnings.append(warning)
@@ -1133,114 +736,78 @@ class ResearchPipeline:
                 logger.end_agent(
                     "ExtractionAgent",
                     2,
-                    7,
+                    6,
                     outputs={
-                        "total_claims": len(extractions),
-                        "claims_by_type": {
-                            rtype.value: sum(1 for c in extractions if c.rhetorical_type == rtype)
-                            for rtype in RhetoricalType
+                        "total_units": len(units),
+                        "units_by_role": {
+                            rtype.value: sum(1 for u in units if u.role == rtype) for rtype in RhetoricalType
                         },
-                        "claims": extractions,
+                        "fallback_units": sum(1 for u in units if u.fallback),
+                        "units": units,
                     },
-                    summary_msg=f"Extracted {len(extractions)} claims from {len(papers)} papers",
+                    summary_msg=f"Extracted {len(units)} sentence units from {len(papers)} papers",
                 )
                 await status(
                     StatusEvent(
                         event="agent_completed",
                         agent="ExtractionAgent",
-                        message=f"Extracted {len(extractions)} claims across {len(papers)} papers.",
+                        message=f"Extracted {len(units)} sentence units across {len(papers)} papers.",
                         report_id=report_id,
                     )
                 )
 
+                concepts: list[CanonicalConcept] = []
                 if pipeline_mode == "flat":
                     # --- [Baseline-Flat Mode: 0% Graph Components] ---
-                    concepts: list[CanonicalConcept] = []
-                    edges: list[GraphEdge] = []
-                    consistency_report = ConsistencyReport(is_consistent=True, violations=[])
-                    logger.log_warning("Pipeline", "Running in Baseline-Flat mode: skipping ConceptAlignment and EdgeClassification.")
+                    logger.log_warning("Pipeline", "Running in Baseline-Flat mode: skipping the concept graph.")
                 else:
-                    # --- [3/7] ConceptAlignmentAgent ---
+                    # --- [3/6] Concept graph over sentence units (P3, DEC-ARCH-24); paper relations come from the grid ---
                     current_agent = "ConceptAlignmentAgent"
                     logger.start_agent(
                         "ConceptAlignmentAgent",
                         3,
-                        7,
-                        inputs={"claims_count": len(extractions), "papers_count": len(papers)},
+                        6,
+                        inputs={"units_count": len(units), "papers_count": len(papers)},
                     )
                     await status(
                         StatusEvent(
                             event="agent_started",
                             agent="ConceptAlignmentAgent",
-                            message="Aligning entity mentions into canonical concepts across papers.",
+                            message="Building the LLM concept graph over sentence units.",
                             report_id=report_id,
                         )
                     )
-                    extractions, concepts = await self.concept_agent(papers, extractions)
+                    units_by_paper: dict[str, list[SentenceUnit]] = {}
+                    for unit in units:
+                        units_by_paper.setdefault(unit.paper_id, []).append(unit)
+                    if units:
+                        graph = await asyncio.to_thread(build_concept_graph, units_by_paper, self.settings)
+                        units, concepts = graph.units, graph.concepts
+                        for graph_warning in graph.warnings:
+                            warnings.append(graph_warning)
+                            logger.log_warning("ConceptAlignmentAgent", graph_warning)
                     logger.end_agent(
                         "ConceptAlignmentAgent",
                         3,
-                        7,
-                        outputs={
-                            "concepts_count": len(concepts),
-                            "concepts": concepts,
-                            "updated_claims": extractions,
-                        },
-                        summary_msg=f"Resolved {len(concepts)} canonical concepts",
+                        6,
+                        outputs={"concepts_count": len(concepts), "concepts": concepts},
+                        summary_msg=f"Resolved {len(concepts)} concepts",
                     )
                     await status(
                         StatusEvent(
                             event="agent_completed",
                             agent="ConceptAlignmentAgent",
-                            message=f"Resolved {len(concepts)} canonical concepts.",
+                            message=f"Resolved {len(concepts)} concepts.",
                             report_id=report_id,
                             data={"concept_count": len(concepts)},
                         )
                     )
 
-                    # --- [4/7] EdgeClassificationAgent ---
-                    current_agent = "EdgeClassificationAgent"
-                    logger.start_agent(
-                        "EdgeClassificationAgent",
-                        4,
-                        7,
-                        inputs={"claims_count": len(extractions), "concepts_count": len(concepts)},
-                    )
-                    await status(
-                        StatusEvent(
-                            event="agent_started",
-                            agent="EdgeClassificationAgent",
-                            message="Classifying candidate claim-pair relations into the evidence graph.",
-                            report_id=report_id,
-                        )
-                    )
-                    edges, consistency_report = await self.edge_agent.run(extractions)
-                    logger.end_agent(
-                        "EdgeClassificationAgent",
-                        4,
-                        7,
-                        outputs={
-                            "edges_count": len(edges),
-                            "edges": edges,
-                            "consistency_report": consistency_report,
-                        },
-                        summary_msg=f"Built {len(edges)} graph edges ({len(consistency_report.violations)} consistency flags)",
-                    )
-                    await status(
-                        StatusEvent(
-                            event="agent_completed",
-                            agent="EdgeClassificationAgent",
-                            message=f"Built {len(edges)} graph edges ({len(consistency_report.violations)} consistency flags).",
-                            report_id=report_id,
-                            data={"edge_count": len(edges), "violation_count": len(consistency_report.violations)},
-                        )
-                    )
-
-                # --- [5/7] OutlineAgent (DEC-ARCH-11; VERA only, skipped in Baseline-Flat mode) ---
+                # --- [4/6] OutlineAgent (DEC-ARCH-11; VERA only, skipped in Baseline-Flat mode) ---
                 outline: Optional[Outline] = None
                 if pipeline_mode == "full" and self.outline_builder is not None:
                     current_agent = "OutlineAgent"
-                    logger.start_agent("OutlineAgent", 5, 7, inputs={"question": question, "papers_count": len(papers)})
+                    logger.start_agent("OutlineAgent", 4, 6, inputs={"question": question, "papers_count": len(papers)})
                     await status(
                         StatusEvent(
                             event="agent_started",
@@ -1251,7 +818,7 @@ class ResearchPipeline:
                     )
                     try:
                         outline = await self.outline_builder(question, papers, self.settings)
-                    except Exception as exc:  # outline is not used by the writer yet: degrade to a warning
+                    except Exception as exc:  # no outline: the flat writer runs instead, so degrade to a warning
                         warning = f"Outline generation failed: {exc}"
                         warnings.append(warning)
                         logger.log_warning("OutlineAgent", warning)
@@ -1270,8 +837,8 @@ class ResearchPipeline:
                             logger.log_warning("OutlineAgent", outline_warning)
                     logger.end_agent(
                         "OutlineAgent",
-                        5,
-                        7,
+                        4,
+                        6,
                         outputs={"outline": outline},
                         summary_msg=(
                             f"Outline with {len(outline.sections)} sections" if outline else "Outline unavailable"
@@ -1289,13 +856,17 @@ class ResearchPipeline:
                         )
                     )
 
-                # --- [6/7] SynthesisAgent ---
+                # --- [5/6] SynthesisAgent ---
                 current_agent = "SynthesisAgent"
                 logger.start_agent(
                     "SynthesisAgent",
+                    5,
                     6,
-                    7,
-                    inputs={"question": question, "claims_count": len(extractions), "concepts_count": len(concepts)},
+                    inputs={
+                        "question": question,
+                        "units_count": len(units),
+                        "concepts_count": len(concepts),
+                    },
                 )
                 await status(
                     StatusEvent(
@@ -1305,7 +876,25 @@ class ResearchPipeline:
                         report_id=report_id,
                     )
                 )
-                grid_gaps = build_coverage_gaps(extractions, concepts, self.settings.coverage_gap_limit)
+                grid_gaps, grid_stats = build_coverage_grid(
+                    units, concepts, self.settings.coverage_gap_limit
+                )
+                grid_summary = (
+                    f"Coverage grid: {grid_stats.methods} methods, {grid_stats.tasks} tasks, "
+                    f"{grid_stats.filled_cells} filled cells, {grid_stats.gaps_found} grounded gaps."
+                )
+                await status(
+                    StatusEvent(
+                        event="agent_progress",
+                        agent="SynthesisAgent",
+                        message=grid_summary,
+                        report_id=report_id,
+                        data=grid_stats.as_dict(),
+                    )
+                )
+                if not grid_stats.gaps_found:
+                    warnings.append(f"{grid_summary} No gap sentence will be written.")
+                    logger.log_warning("SynthesisAgent", warnings[-1])
                 synthesis = SynthesisOutput(
                     open_gaps=[
                         OpenGapCandidate(
@@ -1316,6 +905,8 @@ class ResearchPipeline:
                         for gap in grid_gaps
                     ]
                 )
+                # Grid gaps carry no concept_id, so this filter passes them through; it is kept as a no-op
+                # safety net (the grid already applies the ancestor rule).
                 synthesis, removed_gap_texts = filter_valid_open_gaps(synthesis, concepts)
                 for removed_text in removed_gap_texts:
                     warning = f"Rejected fake open_gap covered by a more specific concept: {removed_text}"
@@ -1332,11 +923,12 @@ class ResearchPipeline:
                     )
                 logger.end_agent(
                     "SynthesisAgent",
+                    5,
                     6,
-                    7,
                     outputs={
                         "synthesis": synthesis,
                         "removed_fake_gaps": removed_gap_texts,
+                        "coverage_grid": grid_stats.as_dict(),
                     },
                     summary_msg=f"Identified {len(synthesis.open_gaps)} open gaps",
                 )
@@ -1349,16 +941,15 @@ class ResearchPipeline:
                     )
                 )
 
-                # --- [7/7] WriterAgent ---
+                # --- [6/6] WriterAgent ---
                 current_agent = "WriterAgent"
                 logger.start_agent(
                     "WriterAgent",
-                    7,
-                    7,
+                    6,
+                    6,
                     inputs={
                         "question": question,
-                        "claims_count": len(extractions),
-                        "edges_count": len(edges),
+                        "units_count": len(units),
                         "open_gaps_count": len(synthesis.open_gaps),
                         "papers_count": len(papers),
                     },
@@ -1371,7 +962,28 @@ class ResearchPipeline:
                         report_id=report_id,
                     )
                 )
-                draft = self.writer_agent(question, extractions, edges, synthesis.open_gaps, papers)
+                draft: Optional[RelatedWorkDraft] = None
+                if outline is not None:
+                    # P10: one paragraph per outline section; falls back to the flat writer, with a warning, when the
+                    # sectioned call cannot produce a usable answer.
+                    try:
+                        draft = self.sectioned_writer_agent(
+                            question,
+                            outline,
+                            papers,
+                            units,
+                            concepts,
+                            synthesis.open_gaps,
+                            relations=paper_relations(units, concepts),
+                            evidence=self.settings.writer_evidence,
+                            sentences_per_paper=self.settings.writer_sentences_per_paper,
+                        )
+                    except Exception as exc:
+                        warning = f"Sectioned writer failed, using the flat writer: {exc}"
+                        warnings.append(warning)
+                        logger.log_warning("WriterAgent", warning)
+                if draft is None:
+                    draft = self.writer_agent(question, units_to_claims(units), synthesis.open_gaps, papers)
                 for flag in draft.citation_flags:
                     warnings.append(flag)
                     logger.log_warning("WriterAgent", flag)
@@ -1386,11 +998,12 @@ class ResearchPipeline:
                     )
                 logger.end_agent(
                     "WriterAgent",
-                    7,
-                    7,
+                    6,
+                    6,
                     outputs={
                         "markdown": draft.markdown,
                         "citation_flags": draft.citation_flags,
+                        "diagnostics": draft.diagnostics,
                     },
                     summary_msg="Related work draft completed",
                 )
@@ -1412,14 +1025,14 @@ class ResearchPipeline:
                     id=report_id,
                     question=question,
                     papers=papers,
-                    extractions=extractions,
+                    units=units,
                     concepts=concepts,
-                    edges=edges,
-                    consistency_report=consistency_report,
                     citation_verification=citation_verification,
                     outline=outline,
                     synthesis=synthesis,
                     related_work_markdown=draft.markdown,
+                    writer_trace=draft.sentences,
+                    writer_diagnostics=draft.diagnostics,
                     warnings=warnings,
                     references=[
                         ReportReference(
@@ -1434,7 +1047,7 @@ class ResearchPipeline:
                     ],
                 )
                 try:
-                    await self.artifact_store.store_papers(report.id, papers, extractions)
+                    await self.artifact_store.store_papers(report.id, papers, units_to_claims(units))
                     await self.artifact_store.store_report(report)
                 except Exception as exc:
                     persistence_warn = f"Artifact persistence warning: {exc}"

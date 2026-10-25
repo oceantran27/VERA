@@ -9,23 +9,21 @@ from app.config import Settings
 from app.models import (
     GENERAL_CONTEXT_SECTION,
     AssignmentDraft,
-    Claim,
-    ConsistencyReport,
     Outline,
     OutlinePlan,
     OutlineSection,
     Paper,
     PaperAssignment,
     RelatedWorkDraft,
-    RhetoricalType,
     SearchResults,
-    SynthesisOutput,
 )
 from app.services import outline as outline_module
 from app.services.outline import (
+    OUTLINE_PLANNER_PROMPT,
     OUTLINE_PROMPT_VERSION,
-    OutlinePlannerSignature,
-    PaperAssignmentSignature,
+    PAPER_ASSIGNMENT_PROMPT,
+    _build_assigner_prompt,
+    _build_planner_prompt,
     _outline_cache_key,
     build_outline,
 )
@@ -231,11 +229,52 @@ async def test_corrupt_cache_is_a_warning_not_a_failure(tmp_path) -> None:
 # --- prompts ---
 
 
-def test_prompt_signatures_expose_expected_fields() -> None:
-    assert list(OutlinePlannerSignature.output_fields) == ["outline_json"]
-    assert list(PaperAssignmentSignature.output_fields) == ["assignment_json"]
-    assert f'"{GENERAL_CONTEXT_SECTION}"' in PaperAssignmentSignature.__doc__
-    assert "arbitrary order" in PaperAssignmentSignature.__doc__
+def test_prompts_conform_to_eight_canonical_sections() -> None:
+    assert OUTLINE_PROMPT_VERSION == "v3"
+
+    expected_sections = [
+        "### 1. ROLE",
+        "### 2. TASK",
+        "### 3. CONTEXT",
+        "### 4. INSTRUCTIONS",
+        "### 5. CHAIN OF THOUGHT",
+        "### 6. OUTPUT FORMAT",
+        "### 7. EXAMPLES",
+        "### 8. STOP CONDITION",
+    ]
+    for header in expected_sections:
+        assert header in OUTLINE_PLANNER_PROMPT, f"Missing {header} in OUTLINE_PLANNER_PROMPT"
+        assert header in PAPER_ASSIGNMENT_PROMPT, f"Missing {header} in PAPER_ASSIGNMENT_PROMPT"
+
+    # Check placeholders and core operational invariants
+    assert "<<QUESTION>>" in OUTLINE_PLANNER_PROMPT
+    assert "<<MAX_SECTIONS>>" in OUTLINE_PLANNER_PROMPT
+    assert "<<PAPERS>>" in OUTLINE_PLANNER_PROMPT
+    assert '{"sections":' in OUTLINE_PLANNER_PROMPT
+    assert "Uniform Conceptual Granularity" in OUTLINE_PLANNER_PROMPT
+    assert "Taxonomic Facet Purity" in OUTLINE_PLANNER_PROMPT
+    assert "Minimum Cluster Cardinality" in OUTLINE_PLANNER_PROMPT
+
+    assert "<<QUESTION>>" in PAPER_ASSIGNMENT_PROMPT
+    assert "<<SECTIONS>>" in PAPER_ASSIGNMENT_PROMPT
+    assert "<<PAPER>>" in PAPER_ASSIGNMENT_PROMPT
+    assert f'"{GENERAL_CONTEXT_SECTION}"' in PAPER_ASSIGNMENT_PROMPT
+    assert "arbitrary order" in PAPER_ASSIGNMENT_PROMPT
+    assert '{"primary_section":' in PAPER_ASSIGNMENT_PROMPT
+    assert "Core Contribution Matching" in PAPER_ASSIGNMENT_PROMPT
+    assert "Conservative Secondary Assignment" in PAPER_ASSIGNMENT_PROMPT
+
+    # Check prompt building helper functions
+    papers = _papers(2)
+    planner_prompt = _build_planner_prompt("What is X?", papers, 3)
+    assert "What is X?" in planner_prompt
+    assert "Paper 0" in planner_prompt
+    assert "Max sections: 3" in planner_prompt
+
+    sections = [_section("Topic A")]
+    assigner_prompt = _build_assigner_prompt("What is X?", sections, papers[0])
+    assert "Topic A" in assigner_prompt
+    assert "Paper 0" in assigner_prompt
 
 
 # --- pipeline wiring ---
@@ -255,20 +294,12 @@ def _pipeline(outline_builder):
         async def store_report(self, *args, **kwargs) -> None:
             pass
 
-    class FakeEdgeAgent:
-        async def run(self, claims):
-            return [], ConsistencyReport(is_consistent=True)
-
     return ResearchPipeline(
         settings=Settings(llm_api_key="test-key"),
         search_agent=FakeSearchAgent(),
-        extraction_agent=MagicMock(
-            side_effect=lambda q, p: [Claim(paper_id=p.id, text=f"claim {p.id}", rhetorical_type=RhetoricalType.RESULT)]
-        ),
-        concept_agent=AsyncMock(side_effect=lambda papers, claims: (claims, [])),
-        edge_agent=FakeEdgeAgent(),
-        synthesis_agent=MagicMock(return_value=SynthesisOutput()),
+        unit_extractor=lambda paper, settings: ([], []),
         writer_agent=MagicMock(return_value=RelatedWorkDraft(markdown="## Related Work")),
+        sectioned_writer_agent=MagicMock(return_value=RelatedWorkDraft(markdown="## Related Work")),
         artifact_store=FakeArtifactStore(),
         outline_builder=outline_builder,
     )
@@ -315,3 +346,21 @@ async def test_pipeline_outline_failure_degrades_to_warning() -> None:
     assert report.outline is None
     assert any("Outline generation failed: llm down" in warning for warning in report.warnings)
     assert report.related_work_markdown == "## Related Work"
+
+
+@pytest.mark.anyio
+async def test_pipeline_asks_the_search_agent_for_twenty_papers() -> None:
+    seen: list[int] = []
+    papers = _papers(4)
+
+    class RecordingSearchAgent:
+        async def run(self, question: str, limit: int) -> SearchResults:
+            seen.append(limit)
+            return SearchResults(papers=papers, warnings=[])
+
+    pipeline = _pipeline(AsyncMock(side_effect=lambda q, p, s: _two_section_outline(p)))
+    pipeline.search_agent = RecordingSearchAgent()
+
+    await pipeline.run("r1", "question", _noop_status)
+
+    assert seen == [20]

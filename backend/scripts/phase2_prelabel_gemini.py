@@ -8,7 +8,7 @@ Three sets are produced (all with A/B positions randomly swapped, seeded):
             pair that touches a paper retrieved for a test run (paper-level split)
 
 The model sees only what the human annotator sees (mention text, entity type, source
-sentence, paper title); the gpt-4.1-mini singleton definitions are withheld. Gemini is a
+sentence, paper title); the gpt-4o-mini singleton definitions are withheld. Gemini is a
 different model family from the generation model (judge-independence rule).
 
 The prompt (instructions + 10 worked examples, with a span check) lives in phase2_concept_prompt.py.

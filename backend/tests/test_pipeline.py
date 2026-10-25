@@ -529,3 +529,321 @@ async def test_plan_queries_parses_only_plan_json_and_ignores_the_reasoning_fiel
     plan = await search.plan_queries("question", Settings())
 
     assert plan == QueryPlan(normalized_query="norm q", sub_queries=["sub one", "sub two"])
+
+
+# --- LLM listwise rerank (DEC-ARCH-26) ---
+
+
+def _cosine_pool() -> tuple[list[list[Paper]], "_FakeEmbedder"]:
+    """Six candidates whose cosine order is A > B > C > D > E > F."""
+    names = "ABCDEF"
+    per_query = [[_scored(name) for name in names[:3]], [_scored(name) for name in names[3:]], []]
+    embedder = _FakeEmbedder({name: 0.9 - 0.1 * index for index, name in enumerate(names)})
+    return per_query, embedder
+
+
+@pytest.mark.anyio
+async def test_rerank_orders_the_cosine_pool_and_receives_the_question() -> None:
+    per_query, embedder = _cosine_pool()
+    seen: dict = {}
+
+    async def reranker(question, papers, keep):
+        seen.update(question=question, abstracts=[p.abstract for p in papers], keep=keep)
+        return [4, 2, 0]
+
+    agent = SearchAgent(embedder=embedder, reranker=reranker)
+
+    papers = await agent._rank_papers("norm q", per_query, limit=3, warnings=[], question="raw question")
+
+    assert [p.abstract for p in papers] == ["E", "C", "A"]
+    assert seen == {"question": "raw question", "abstracts": list("ABCDEF"), "keep": 3}  # pool is in cosine order
+
+
+@pytest.mark.anyio
+async def test_rerank_falls_back_to_the_normalized_query_without_a_question() -> None:
+    per_query, embedder = _cosine_pool()
+    seen: list[str] = []
+
+    async def reranker(question, papers, keep):
+        seen.append(question)
+        return [0, 1, 2]
+
+    await SearchAgent(embedder=embedder, reranker=reranker)._rank_papers("norm q", per_query, 3, [])
+
+    assert seen == ["norm q"]
+
+
+@pytest.mark.anyio
+async def test_rerank_failure_keeps_the_cosine_order_with_a_warning() -> None:
+    per_query, embedder = _cosine_pool()
+
+    async def reranker(question, papers, keep):
+        raise RuntimeError("api down")
+
+    warnings: list[str] = []
+    papers = await SearchAgent(embedder=embedder, reranker=reranker)._rank_papers("q", per_query, 3, warnings)
+
+    assert [p.abstract for p in papers] == ["A", "B", "C"]
+    assert warnings == ["Rerank failed, keeping the cosine order: api down"]
+
+
+@pytest.mark.anyio
+async def test_rerank_without_a_valid_paper_keeps_the_cosine_order() -> None:
+    per_query, embedder = _cosine_pool()
+
+    async def reranker(question, papers, keep):
+        return [99, -1]
+
+    warnings: list[str] = []
+    papers = await SearchAgent(embedder=embedder, reranker=reranker)._rank_papers("q", per_query, 3, warnings)
+
+    assert [p.abstract for p in papers] == ["A", "B", "C"]
+    assert warnings == ["Rerank returned no valid paper, keeping the cosine order."]
+
+
+@pytest.mark.anyio
+async def test_rerank_partial_answer_is_completed_in_cosine_order() -> None:
+    per_query, embedder = _cosine_pool()
+
+    async def reranker(question, papers, keep):
+        return [3, 3, 99]  # repeated and unknown ids are ignored
+
+    warnings: list[str] = []
+    papers = await SearchAgent(embedder=embedder, reranker=reranker)._rank_papers("q", per_query, 3, warnings)
+
+    assert [p.abstract for p in papers] == ["D", "A", "B"]
+    assert warnings == ["Rerank ranked 1 of 3 papers; the rest follow in cosine order."]
+
+
+@pytest.mark.anyio
+async def test_rerank_only_sees_the_cosine_prefilter() -> None:
+    per_query, embedder = _cosine_pool()
+    settings = Settings().model_copy(
+        update={"search_rerank_prefilter": 4, "search_rerank_cache_path": None, "search_planner_enabled": False}
+    )
+    seen: list[list[str]] = []
+
+    async def reranker(question, papers, keep):
+        seen.append([p.abstract for p in papers])
+        return [3, 2, 1, 0]
+
+    agent = SearchAgent(settings=settings, embedder=embedder, reranker=reranker)
+    papers = await agent._rank_papers("q", per_query, limit=2, warnings=[])
+
+    assert seen == [list("ABCD")]
+    assert [p.abstract for p in papers] == ["D", "C"]
+
+
+@pytest.mark.anyio
+async def test_rerank_is_skipped_when_the_prefilter_is_not_larger_than_the_limit() -> None:
+    per_query, embedder = _cosine_pool()
+    settings = Settings().model_copy(update={"search_rerank_prefilter": 2, "search_rerank_cache_path": None})
+
+    async def reranker(question, papers, keep):
+        raise AssertionError("nothing to choose between")
+
+    agent = SearchAgent(settings=settings, embedder=embedder, reranker=reranker)
+    papers = await agent._rank_papers("q", per_query, limit=3, warnings=[])
+
+    assert [p.abstract for p in papers] == ["A", "B", "C"]
+
+
+@pytest.mark.anyio
+async def test_rerank_ranking_is_cached_by_model_question_and_pool(tmp_path) -> None:
+    per_query, embedder = _cosine_pool()
+    settings = Settings().model_copy(
+        update={"search_rerank_cache_path": str(tmp_path / "rerank.json"), "search_planner_enabled": False}
+    )
+    calls: list[int] = []
+
+    async def reranker(question, papers, keep):
+        calls.append(1)
+        return [5, 4, 3]
+
+    first = SearchAgent(settings=settings, embedder=embedder, reranker=reranker)
+    assert [p.abstract for p in await first._rank_papers("q", per_query, 3, [], question="Q")] == ["F", "E", "D"]
+
+    async def must_not_run(question, papers, keep):
+        raise AssertionError("cached ranking expected")
+
+    second = SearchAgent(settings=settings, embedder=embedder, reranker=must_not_run)
+    assert [p.abstract for p in await second._rank_papers("q", per_query, 3, [], question="Q")] == ["F", "E", "D"]
+    assert calls == [1]
+
+    third = SearchAgent(settings=settings, embedder=embedder, reranker=reranker)  # another question is a miss
+    await third._rank_papers("q", per_query, 3, [], question="another question")
+    assert calls == [1, 1]
+
+
+@pytest.mark.anyio
+async def test_rerank_corrupt_cache_is_a_warning_not_a_failure(tmp_path) -> None:
+    per_query, embedder = _cosine_pool()
+    cache = tmp_path / "rerank.json"
+    cache.write_text("{not json", encoding="utf-8")
+    settings = Settings().model_copy(update={"search_rerank_cache_path": str(cache), "search_planner_enabled": False})
+
+    async def reranker(question, papers, keep):
+        return [1, 0, 2]
+
+    warnings: list[str] = []
+    agent = SearchAgent(settings=settings, embedder=embedder, reranker=reranker)
+    papers = await agent._rank_papers("q", per_query, 3, warnings)
+
+    assert [p.abstract for p in papers] == ["B", "A", "C"]
+    assert warnings[0].startswith("Rerank cache unreadable")
+
+
+@pytest.mark.anyio
+async def test_run_hands_the_raw_question_to_the_reranker_not_the_normalized_query() -> None:
+    plan = QueryPlan(normalized_query="norm q", sub_queries=["sub one", "sub two"])
+
+    async def planner(question: str) -> QueryPlan:
+        return plan
+
+    async def fake_s2(client, query, limit):
+        return [_scored(name) for name in "ABC"]
+
+    questions: list[str] = []
+
+    async def reranker(question, papers, keep):
+        questions.append(question)
+        return [2, 1, 0]
+
+    embedder = _FakeEmbedder({"A": 0.9, "B": 0.5, "C": 0.1})
+    agent = SearchAgent(planner=planner, embedder=embedder, reranker=reranker)
+    agent.S2_REQUEST_GAP_SECONDS = 0
+    agent._search_semantic_scholar = fake_s2
+    agent._search_arxiv = AsyncMock(return_value=[])
+
+    results = await agent.run("my question", limit=2)
+
+    assert questions == ["my question"]
+    assert [p.abstract for p in results.papers] == ["C", "B"]
+
+
+def test_rerank_settings_defaults() -> None:
+    assert Settings.model_fields["search_rerank_enabled"].default is True
+    assert Settings.model_fields["search_rerank_model"].default == ""
+    assert Settings.model_fields["search_rerank_prefilter"].default == 40
+
+
+def test_rerank_prompt_lists_numbered_papers_and_truncates_abstracts() -> None:
+    from app.services import search
+
+    long_abstract = "x" * (search.RERANK_ABSTRACT_CHARS + 50)
+    papers = [Paper(id="1", title="T1", abstract=long_abstract, source="arxiv"), _scored("B")]
+
+    prompt = search._build_rerank_prompt("my question", papers, keep=1)
+
+    assert "Research question: my question" in prompt
+    assert f"[P0] T1 :: {'x' * search.RERANK_ABSTRACT_CHARS}\n" in prompt
+    assert "x" * (search.RERANK_ABSTRACT_CHARS + 1) not in prompt
+    assert "[P1] Title of B :: B" in prompt
+    assert "Rank the 1 papers" in prompt
+
+
+def test_parse_rerank_ranking_accepts_id_variants_and_drops_unknown_and_repeated() -> None:
+    from app.services import search
+
+    raw = '```json\n{"ranking": ["P3", "[P0]", 2, "p3", "P9", "junk"]}\n```'
+
+    assert search._parse_rerank_ranking(raw, pool_size=5) == [3, 0, 2]
+
+
+def test_parse_rerank_ranking_rejects_an_answer_without_a_valid_id() -> None:
+    from app.services import search
+
+    with pytest.raises(ValueError, match="no valid paper id"):
+        search._parse_rerank_ranking('{"ranking": ["P9"]}', pool_size=2)
+    with pytest.raises(ValueError):
+        search._parse_rerank_ranking("no json here", pool_size=2)
+
+
+@pytest.mark.anyio
+async def test_rerank_with_llm_uses_the_rerank_model_at_temperature_zero_and_retries_once(monkeypatch) -> None:
+    from app.services import search
+
+    used: list[tuple[str, float]] = []
+    answers = iter(["not json", '{"ranking": ["P1", "P0"]}'])
+
+    def fake_complete(settings, prompt):
+        used.append((settings.llm_model, settings.llm_temperature))
+        return next(answers)
+
+    monkeypatch.setattr(search, "complete_text", fake_complete)
+    settings = Settings().model_copy(update={"search_rerank_model": "rerank-model", "llm_temperature": 0.7})
+
+    order = await search.rerank_with_llm("q", [_scored("A"), _scored("B")], keep=2, settings=settings)
+
+    assert order == [1, 0]
+    assert used == [("rerank-model", 0.0), ("rerank-model", 0.0)]
+
+
+@pytest.mark.anyio
+async def test_rerank_with_llm_uses_the_main_model_when_no_rerank_model_is_set(monkeypatch) -> None:
+    from app.services import search
+
+    used: list[str] = []
+
+    def fake_complete(settings, prompt):
+        used.append(settings.llm_model)
+        return '{"ranking": ["P0"]}'
+
+    monkeypatch.setattr(search, "complete_text", fake_complete)
+    settings = Settings().model_copy(update={"search_rerank_model": "", "llm_model": "main-model"})
+
+    await search.rerank_with_llm("q", [_scored("A")], keep=1, settings=settings)
+
+    assert used == ["main-model"]
+
+
+def test_rerank_prompt_version_is_part_of_the_cache_key(monkeypatch) -> None:
+    from app.services import search
+
+    pool = [_scored("A")]
+    current = search._rerank_cache_key("model", "q", pool)
+    monkeypatch.setattr(search, "RERANK_PROMPT_VERSION", "v0")
+    assert search._rerank_cache_key("model", "q", pool) != current
+
+
+# --- N = 20 (DEC-ARCH-22) ---
+
+
+def test_paper_limit_is_twenty_and_is_the_default_of_run() -> None:
+    import inspect
+
+    from app.services import search
+
+    assert search.PAPER_LIMIT == 20
+    assert inspect.signature(SearchAgent.run).parameters["limit"].default == search.PAPER_LIMIT
+
+
+@pytest.mark.anyio
+async def test_run_without_a_limit_fetches_twenty_per_query_and_keeps_twenty() -> None:
+    plan = QueryPlan(normalized_query="norm q", sub_queries=["sub one", "sub two"])
+    fetch_limits: dict[str, list[int]] = {"s2": [], "arxiv": []}
+
+    async def planner(question: str) -> QueryPlan:
+        return plan
+
+    async def fake_s2(client, query, limit):
+        fetch_limits["s2"].append(limit)
+        return [_scored(f"{query} s2 {i}") for i in range(limit)]
+
+    async def fake_arxiv(client, query, limit):
+        fetch_limits["arxiv"].append(limit)
+        return [_scored(f"{query} ax {i}", "arxiv") for i in range(limit)]
+
+    class SequentialEmbedder:
+        async def embed_texts(self, texts):
+            return [[1.0, 0.0]] + [[1.0, 0.001 * index] for index, _ in enumerate(texts[1:])]
+
+    agent = SearchAgent(planner=planner, embedder=SequentialEmbedder())
+    agent.S2_REQUEST_GAP_SECONDS = 0
+    agent._search_semantic_scholar = fake_s2
+    agent._search_arxiv = fake_arxiv
+
+    results = await agent.run("question")
+
+    assert fetch_limits == {"s2": [20, 20, 20], "arxiv": [20, 20, 20]}
+    assert len(results.papers) == 20

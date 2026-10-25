@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from app.models import CanonicalConcept, Claim, EntityMention, RhetoricalType
-from app.services.hierarchy_resolution import CoverageGap, build_coverage_gaps
+from app.models import CanonicalConcept, Claim, EntityMention, RhetoricalType, SentenceUnit
+from app.services.hierarchy_resolution import CoverageGap, build_coverage_gaps, build_coverage_grid
 from app.services.pipeline import GapPhraser
 
 
@@ -76,6 +76,24 @@ def test_no_gap_without_another_cell_in_row_or_column() -> None:
     assert build_coverage_gaps(claims, [crf, lone, ner, qa], max_gaps=5) == []
 
 
+def test_grid_accepts_sentence_units_from_the_llm_concept_graph() -> None:
+    crf, bert = _concept("CRF", "Method"), _concept("BERT", "Method")
+    ner, qa = _concept("NER", "Task"), _concept("QA", "Task")
+
+    def unit(paper_id: str, *concepts: CanonicalConcept) -> SentenceUnit:
+        mentions = [
+            EntityMention(text=c.definition, entity_type=c.member_mentions[0].entity_type, span=(0, len(c.definition)), concept_id=c.concept_id)
+            for c in concepts
+        ]
+        return SentenceUnit(
+            unit_id="s1.1", paper_id=paper_id, sentence_id=1, parent_start=0, parent_end=1, text="x", mentions=mentions
+        )
+
+    units = [unit("p1", crf, ner), unit("p2", bert, ner), unit("p3", bert, qa)]
+
+    assert _names(build_coverage_gaps(units, [crf, bert, ner, qa], max_gaps=5)) == {("CRF", "QA")}
+
+
 def test_ranking_and_cap() -> None:
     a, b = _concept("A", "Method"), _concept("B", "Method")
     t1, t2, t3 = _concept("T1", "Task"), _concept("T2", "Task"), _concept("T3", "Task")
@@ -92,6 +110,56 @@ def test_ranking_and_cap() -> None:
 
 def test_empty_inputs() -> None:
     assert build_coverage_gaps([], [], max_gaps=5) == []
+
+
+def test_grid_stats_explain_the_gap_count() -> None:
+    crf, bert = _concept("CRF", "Method"), _concept("BERT", "Method")
+    ner, qa = _concept("NER", "Task"), _concept("QA", "Task")
+    claims = [_paper("p1", crf, ner), _paper("p2", bert, ner), _paper("p3", bert, qa)]
+
+    gaps, stats = build_coverage_grid(claims, [crf, bert, ner, qa], max_gaps=5)
+
+    assert len(gaps) == 1
+    assert (stats.methods, stats.tasks, stats.filled_cells, stats.empty_cells) == (2, 2, 3, 1)
+    assert (stats.dropped_no_neighbor, stats.dropped_by_ancestor, stats.gaps_found) == (0, 0, 1)
+
+
+def test_grid_stats_count_ancestor_drops_and_pre_cut_gaps() -> None:
+    lstm = _concept("LSTM", "Method")
+    bilstm = _concept("BiLSTM", "Method", parents=[lstm.concept_id])
+    ner, qa = _concept("NER", "Task"), _concept("QA", "Task")
+    claims = [_paper("p1", lstm, ner), _paper("p2", lstm, qa), _paper("p3", bilstm, ner)]
+
+    gaps, stats = build_coverage_grid(claims, [lstm, bilstm, ner, qa], max_gaps=5)
+
+    assert gaps == []
+    assert stats.dropped_by_ancestor == 1 and stats.gaps_found == 0
+
+    a, b = _concept("A", "Method"), _concept("B", "Method")
+    t1, t2, t3 = _concept("T1", "Task"), _concept("T2", "Task"), _concept("T3", "Task")
+    many = [_paper("p1", a, t1), _paper("p2", a, t2), _paper("p3", b, t2), _paper("p4", b, t3), _paper("p5", a, t3)]
+    capped, capped_stats = build_coverage_grid(many, [a, b, t1, t2, t3], max_gaps=1)
+    assert len(capped) == 1 and capped_stats.gaps_found == 1
+
+
+def test_grid_stats_for_a_grid_without_gaps_and_for_no_input() -> None:
+    crf = _concept("CRF", "Method")
+    ner = _concept("NER", "Task")
+    _, stats = build_coverage_grid([_paper("p1", crf, ner)], [crf, ner], max_gaps=5)
+    assert (stats.methods, stats.tasks, stats.filled_cells, stats.gaps_found) == (1, 1, 1, 0)
+
+    _, empty = build_coverage_grid([], [], max_gaps=5)
+    assert empty.as_dict() == {k: 0 for k in empty.as_dict()}
+
+
+def test_ties_are_ordered_by_name() -> None:
+    b, a, c = _concept("B", "Method"), _concept("A", "Method"), _concept("C", "Method")
+    t1, t2 = _concept("T1", "Task"), _concept("T2", "Task")
+    claims = [_paper("p1", a, t1), _paper("p2", b, t2), _paper("p3", c, t1), _paper("p4", c, t2)]
+
+    gaps = build_coverage_gaps(claims, [b, a, c, t1, t2], max_gaps=5)
+
+    assert [(g.method_name, g.task_name, g.support) for g in gaps] == [("A", "T2", 1), ("B", "T1", 1)]
 
 
 def _gap() -> CoverageGap:
