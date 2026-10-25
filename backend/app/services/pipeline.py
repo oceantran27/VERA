@@ -43,8 +43,10 @@ from app.services.claim_classifier import ClaimClassifier
 from app.services.extraction_adapters import build_claims_with_entities
 from app.services.graph_consistency import check_consistency
 from app.services.hierarchy_resolution import (
+    CoverageGap,
     agglomerative_clusters,
     build_concept_dag,
+    build_coverage_gaps,
     complete_link_clusters,
     entailment_verdict,
     filter_valid_open_gaps,
@@ -833,6 +835,46 @@ class SynthesisAgent(dspy.Module):
         return parse_json_payload(prediction.synthesis_json, SynthesisSchema)
 
 
+class GapPhrasingSignature(dspy.Signature):
+    """Phrase one grounded research gap as a single plain sentence. The gap is already established:
+    no paper in the surveyed set applies the method to the task. Mention both the method and the task
+    exactly as given, optionally contrasting with other_tasks and other_methods. Never add facts, never
+    cite papers, never use bracketed labels. Return the sentence only.
+    """
+
+    method = dspy.InputField()
+    task = dspy.InputField()
+    other_tasks = dspy.InputField(desc="Tasks the method is used for in the surveyed set.")
+    other_methods = dspy.InputField(desc="Methods used for the task in the surveyed set.")
+    sentence = dspy.OutputField(desc="One sentence, no citation labels.")
+
+
+class GapPhraser(dspy.Module):
+    """P7: the LLM only phrases a gap the coverage grid already found (design §5.1). The sentence must
+    contain the method and task names verbatim and no citation label; otherwise (or on LLM failure) the
+    fixed template is used."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.predictor = dspy.Predict(GapPhrasingSignature)
+
+    def forward(self, gap: CoverageGap) -> str:
+        try:
+            prediction = self.predictor(
+                method=gap.method_name,
+                task=gap.task_name,
+                other_tasks=json.dumps(list(gap.other_tasks), ensure_ascii=False),
+                other_methods=json.dumps(list(gap.other_methods), ensure_ascii=False),
+            )
+            sentence = " ".join(str(prediction.sentence).split())
+        except Exception as exc:
+            logger.warning("Gap phrasing failed for (%r, %r): %s", gap.method_name, gap.task_name, exc)
+            return gap.template_text()
+        if gap.method_name in sentence and gap.task_name in sentence and "[R" not in sentence:
+            return sentence
+        return gap.template_text()
+
+
 _CITATION_TAG_PATTERN = re.compile(r"\[R(\d+)\]")
 
 
@@ -903,7 +945,10 @@ class WriterAgent(dspy.Module):
             question=question,
             claims_json=json.dumps(claims_payload, indent=2),
             edges_json=json.dumps(edges_payload, indent=2),
-            open_gaps_json=json.dumps([gap.model_dump(mode="json") for gap in open_gaps], indent=2),
+            open_gaps_json=json.dumps(
+                [gap.model_dump(mode="json", exclude={"method_concept_id", "task_concept_id"}) for gap in open_gaps],
+                indent=2,
+            ),
             bibliography_json=json.dumps(bibliography, indent=2),
         )
         markdown = prediction.markdown.strip()
@@ -924,6 +969,7 @@ class ResearchPipeline:
         concept_agent: Optional[ConceptAlignmentAgent] = None,
         edge_agent: Optional[EdgeClassificationAgent] = None,
         synthesis_agent: Optional[SynthesisAgent] = None,
+        gap_phraser: Optional[GapPhraser] = None,
         writer_agent: Optional[WriterAgent] = None,
         citation_verification_agent: Optional[CitationVerificationAgent] = None,
         artifact_store: Optional[QdrantArtifactStore] = None,
@@ -945,6 +991,7 @@ class ResearchPipeline:
         )
         self.edge_agent = edge_agent or EdgeClassificationAgent()
         self.synthesis_agent = synthesis_agent or SynthesisAgent()
+        self.gap_phraser = gap_phraser or GapPhraser()
         self.writer_agent = writer_agent or WriterAgent()
         self.citation_verification_agent = citation_verification_agent or CitationVerificationAgent(embedder=self.embedder)
         self.artifact_store = artifact_store or QdrantArtifactStore(settings.qdrant_url, embedder=self.embedder)
@@ -1254,11 +1301,21 @@ class ResearchPipeline:
                     StatusEvent(
                         event="agent_started",
                         agent="SynthesisAgent",
-                        message="Synthesizing consensus, contradictions, and gaps.",
+                        message="Building the Method x Task coverage grid and grounded gaps.",
                         report_id=report_id,
                     )
                 )
-                synthesis = self.synthesis_agent(question, extractions, concepts)
+                grid_gaps = build_coverage_gaps(extractions, concepts, self.settings.coverage_gap_limit)
+                synthesis = SynthesisOutput(
+                    open_gaps=[
+                        OpenGapCandidate(
+                            text=self.gap_phraser(gap),
+                            method_concept_id=gap.method_concept_id,
+                            task_concept_id=gap.task_concept_id,
+                        )
+                        for gap in grid_gaps
+                    ]
+                )
                 synthesis, removed_gap_texts = filter_valid_open_gaps(synthesis, concepts)
                 for removed_text in removed_gap_texts:
                     warning = f"Rejected fake open_gap covered by a more specific concept: {removed_text}"

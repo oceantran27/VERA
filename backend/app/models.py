@@ -118,6 +118,9 @@ class GraphEdge(BaseModel):
 class OpenGapCandidate(BaseModel):
     text: str
     concept_id: Optional[str] = None
+    # Coverage-grid gaps (P7): the empty Method x Task cell this gap comes from.
+    method_concept_id: Optional[str] = None
+    task_concept_id: Optional[str] = None
 
 
 class SynthesisOutput(BaseModel):

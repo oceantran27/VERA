@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     outline_enabled: bool = Field(default=True, alias="OUTLINE_ENABLED")
     outline_model: str = Field(default="", alias="OUTLINE_MODEL")
     outline_cache_path: Optional[str] = Field(default="data/outlines.json", alias="OUTLINE_CACHE_PATH")
+    # P7 coverage grid: at most this many grounded gaps go to the writer, ranked by support (heuristic, no source).
+    coverage_gap_limit: int = Field(default=5, alias="COVERAGE_GAP_LIMIT")
     gemini_api_key: Optional[str] = Field(default=None, alias="GEMINI_API_KEY")
     qdrant_url: str = Field(default="http://localhost:6333", alias="QDRANT_URL")
     report_db_path: str = Field(default="data/researchpilot.db", alias="REPORT_DB_PATH")

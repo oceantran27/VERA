@@ -6,9 +6,11 @@ is valid only if no more specific child concept in the graph already covers it.
 
 from __future__ import annotations
 
+from collections import Counter
+from dataclasses import dataclass
 from typing import Hashable, TypeVar
 
-from app.models import CanonicalConcept, SynthesisOutput
+from app.models import CanonicalConcept, Claim, SynthesisOutput
 
 K = TypeVar("K", bound=Hashable)
 
@@ -201,3 +203,124 @@ def filter_valid_open_gaps(
 
     filtered = synthesis.model_copy(update={"open_gaps": kept})
     return filtered, removed_gap_texts
+
+
+@dataclass(frozen=True)
+class CoverageGap:
+    """An empty Method x Task cell (P7_CoverageGrid) with the context needed to phrase it."""
+
+    method_concept_id: str
+    task_concept_id: str
+    method_name: str
+    task_name: str
+    other_tasks: tuple[str, ...]  # tasks the method is used for, most supported first
+    other_methods: tuple[str, ...]  # methods used for the task, most supported first
+    support: int  # min(papers using the method, papers on the task)
+
+    def template_text(self) -> str:
+        return (
+            f"In the surveyed set, no paper applies {self.method_name} to {self.task_name}, although "
+            f"{self.method_name} is used for other tasks and {self.task_name} is addressed with other methods."
+        )
+
+
+def _concept_type_and_name(concept: CanonicalConcept) -> tuple[str, str]:
+    types = Counter(mention.entity_type for mention in concept.member_mentions)
+    entity_type = types.most_common(1)[0][0] if types else ""
+    texts = Counter(mention.text for mention in concept.member_mentions)
+    name = min(texts, key=lambda text: (-texts[text], len(text), text)) if texts else concept.definition
+    return entity_type, name
+
+
+def build_coverage_gaps(
+    claims: list[Claim], concepts: list[CanonicalConcept], max_gaps: int
+) -> list[CoverageGap]:
+    """Method x Task grid over the surveyed set; returns the best-supported grounded gaps.
+
+    A paper fills cell (m, t) when it has a mention of m (or of any descendant concept of m in the
+    P3 tree) and a mention of t (or of a descendant) in its abstract. A gap is an empty cell whose
+    row and column each have another filled cell, unless an ancestor of m (or of t) already fills the
+    cell. Gaps are ranked by min(papers of m, papers of t), ties by name, and cut at `max_gaps`.
+    """
+
+    if max_gaps <= 0:
+        return []
+    info = {concept.concept_id: _concept_type_and_name(concept) for concept in concepts}
+    children: dict[str, list[str]] = {}
+    for concept in concepts:
+        for parent_id in concept.parent_concept_ids:
+            children.setdefault(parent_id, []).append(concept.concept_id)
+
+    direct: dict[str, set[str]] = {}
+    for claim in claims:
+        for mention in claim.entities:
+            if mention.concept_id is not None:
+                direct.setdefault(mention.concept_id, set()).add(claim.paper_id)
+
+    def descendants(concept_id: str) -> set[str]:
+        seen: set[str] = set()
+        stack = list(children.get(concept_id, []))
+        while stack:
+            current = stack.pop()
+            if current not in seen:
+                seen.add(current)
+                stack.extend(children.get(current, []))
+        return seen
+
+    papers_of: dict[str, set[str]] = {}
+    for concept_id in info:
+        papers = set(direct.get(concept_id, set()))
+        for descendant in descendants(concept_id):
+            papers |= direct.get(descendant, set())
+        papers_of[concept_id] = papers
+
+    parents_of = {concept.concept_id: concept.parent_concept_ids for concept in concepts}
+
+    def ancestors(concept_id: str) -> set[str]:
+        seen: set[str] = set()
+        stack = list(parents_of.get(concept_id, []))
+        while stack:
+            current = stack.pop()
+            if current not in seen:
+                seen.add(current)
+                stack.extend(parents_of.get(current, []))
+        return seen
+
+    methods = sorted(cid for cid, (kind, _) in info.items() if kind == "Method" and papers_of[cid])
+    tasks = sorted(cid for cid, (kind, _) in info.items() if kind == "Task" and papers_of[cid])
+
+    def filled(method_id: str, task_id: str) -> bool:
+        return bool(papers_of[method_id] & papers_of[task_id])
+
+    def by_support(concept_ids: list[str]) -> tuple[str, ...]:
+        ordered = sorted(concept_ids, key=lambda cid: (-len(papers_of[cid]), info[cid][1]))
+        return tuple(info[cid][1] for cid in ordered)
+
+    gaps: list[CoverageGap] = []
+    for method_id in methods:
+        row = [task_id for task_id in tasks if filled(method_id, task_id)]
+        if not row:
+            continue
+        for task_id in tasks:
+            if filled(method_id, task_id):
+                continue
+            column = [other for other in methods if filled(other, task_id)]
+            if not column:
+                continue
+            if any(filled(anc, task_id) for anc in ancestors(method_id) if anc in papers_of and info[anc][0] == "Method"):
+                continue
+            if any(filled(method_id, anc) for anc in ancestors(task_id) if anc in papers_of and info[anc][0] == "Task"):
+                continue
+            gaps.append(
+                CoverageGap(
+                    method_concept_id=method_id,
+                    task_concept_id=task_id,
+                    method_name=info[method_id][1],
+                    task_name=info[task_id][1],
+                    other_tasks=by_support(row)[:3],
+                    other_methods=by_support(column)[:3],
+                    support=min(len(papers_of[method_id]), len(papers_of[task_id])),
+                )
+            )
+    gaps.sort(key=lambda gap: (-gap.support, gap.method_name, gap.task_name))
+    return gaps[:max_gaps]
