@@ -15,7 +15,7 @@ VERA is a graduation-thesis project developed as a fork of, and on top of, [Rese
 
 ## Pipeline
 
-Search (`P0a`) → sentence roles (`P1`) → entity spans (`P2`) → concept hierarchy (`P3`) → outline (`P6`) → coverage grid (`P7`) → writer (`P10`), with offline citation verification. Stage status, decisions and the roadmap: [`.claude/docs/plan.md`](.claude/docs/plan.md); algorithms: [`design.md`](.claude/docs/design.md); code layout: [`architecture.md`](.claude/docs/architecture.md). Extraction guarantees a provenance invariant: every claim and entity is an exact verbatim substring of the source abstract.
+Search (`P0a`) → sentence roles (`P1`) → entity spans (`P2`) → concept hierarchy (`P3`) → outline (`P6`) → coverage grid (`P7`) → writer (`P10`), with an offline faithfulness evaluation. Stage status, decisions and the roadmap: [`.claude/docs/plan.md`](.claude/docs/plan.md); algorithms: [`design.md`](.claude/docs/design.md); code layout: [`architecture.md`](.claude/docs/architecture.md). Extraction guarantees a provenance invariant: every sentence unit is tied to its original sentence and every entity is a verbatim substring of its unit text.
 
 ## Stack
 
@@ -87,7 +87,7 @@ CORS_ORIGINS=http://localhost:3000
 - `SEMANTIC_SCHOLAR_API_KEY` is optional but recommended; arXiv needs no key.
 - `SEARCH_PLANNER_MODEL` rewrites the question into search queries; an empty `OUTLINE_MODEL` uses `LLM_MODEL` for the outline. Plans and outlines are cached under `data/`. After the embedding step the search ranks the 40 closest papers with one LLM call (`SEARCH_RERANK_MODEL`, empty uses `LLM_MODEL`; `SEARCH_RERANK_ENABLED=false` turns it off) and caches the ranking.
 - The full list of variables (`SEARCH_PLANNER_ENABLED`, `LLM_TEMPERATURE`, `GEMINI_API_KEY`, `PIPELINE_LOG_DIR`, ...) is in `backend/.env.example` and `backend/app/config.py`.
-- Sentence units, roles, mentions and the concept graph are extracted with LLM calls (per-step models `UNITS_MODEL`, `ROLES_MODEL`, `MENTIONS_MODEL`, `CONCEPTS_MODEL`; empty uses `LLM_MODEL`) and the Related Work is written one paragraph per outline section. `WRITER_EVIDENCE=abstracts` gives the writer raw abstracts instead of units.
+- Sentence units, roles, mentions and the concept graph are extracted with LLM calls (per-step models `UNITS_MODEL`, `ROLES_MODEL`, `MENTIONS_MODEL`, `CONCEPTS_MODEL`; empty uses `LLM_MODEL`) and the Related Work is written one paragraph per outline section. `WRITER_EVIDENCE=abstracts` gives the writer raw abstracts instead of units; `CONCEPTS_BLOCK_SIZE` (default 0) optionally splits the concept-graph calls into blocks of that many mentions.
 - Embedding modes: `auto` (remote if configured, else local), `remote`, `local`.
 
 ## API
@@ -105,7 +105,7 @@ cd backend && python -m pytest      # collection takes about a minute
 cd frontend && npm test
 ```
 
-`make test` runs both (the Makefile assumes `python3` and `/tmp`; on Windows run the commands above). Offline evaluation scripts (`backend/eval_report.py`, `backend/run_benchmark_pipeline.py`) are not part of the request path.
+`make test` runs both (the Makefile assumes `python3` and `/tmp`; on Windows run the commands above). Offline evaluation tools are not part of the request path: `backend/eval_report.py` scores one saved report; `backend/run_benchmark_pipeline.py` runs the 45 benchmark questions per arm (`--arm`, `--search-only`); `python -m app.evaluation.eval_runner` scores an arm and `python -m app.evaluation.eval_compare` compares two. They call paid LLM APIs; the protocol is in [`design.md`](.claude/docs/design.md) §7.
 
 ## Troubleshooting
 

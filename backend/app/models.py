@@ -229,27 +229,6 @@ class RuntimeSettings(BaseModel):
     semantic_scholar_api_key: Optional[str] = None
 
 
-class CitationVerdict(str, Enum):
-    SUPPORTS = "SUPPORTS"
-    CONTRADICTS = "CONTRADICTS"
-    NEUTRAL = "NEUTRAL"
-
-
-class CitationVerification(BaseModel):
-    label: str
-    paper_id: str
-    sentence: str
-    verdict: CitationVerdict
-    confidence: float
-    evidence_snippet: str = ""
-
-
-class CitationVerificationReport(BaseModel):
-    verifications: list[CitationVerification] = Field(default_factory=list)
-    citation_precision: float = 0.0
-    citation_recall: float = 0.0
-
-
 GENERAL_CONTEXT_SECTION = "General context"
 
 
@@ -344,7 +323,6 @@ class ResearchReport(BaseModel):
     # stays only until the Claim consumers move to units.
     units: list[SentenceUnit] = Field(default_factory=list)
     concepts: list[CanonicalConcept] = Field(default_factory=list)
-    citation_verification: Optional[CitationVerificationReport] = None
     outline: Optional[Outline] = None
     synthesis: SynthesisOutput
     related_work_markdown: str

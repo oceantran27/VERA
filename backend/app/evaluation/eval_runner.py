@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Benchmark Suite Runner to evaluate Baseline reports and generate thesis ablation Row 1 metrics."""
+"""Benchmark Suite Runner: scores the saved reports of one arm (Tier 1 structure, Tier 2 judge) and writes
+`results_<arm>.json`, the input of `app.evaluation.eval_compare`. Each report is scored `--repeats` times (DEC-EVAL-04)."""
 
 from __future__ import annotations
 
@@ -12,7 +13,9 @@ from typing import Any, Optional
 
 from app.config import Settings, get_settings
 from app.evaluation.context_validator import ContextValidatorEngine
+from app.evaluation.eval_compare import report_metrics
 from app.evaluation.exemplar_store import FixedExemplarStore
+from app.evaluation.integrity_checker import evaluate_structural_integrity
 from app.evaluation.semantic_checker import evaluate_full_report
 from app.models import ResearchReport
 from app.store import SQLiteReportStore
@@ -85,8 +88,10 @@ async def run_benchmark(
     questions_file: str = "app/evaluation/data/benchmark_questions.json",
     limit: Optional[int] = None,
     log_dir: str = "logs/evaluations",
+    arm: str = "arm",
+    repeats: int = 3,
 ) -> dict[str, Any]:
-    """Evaluate benchmark reports from database against Tier 1 and Tier 2 criteria."""
+    """Evaluate the benchmark reports of one arm against Tier 1 and Tier 2 criteria; the judge runs `repeats` times."""
     q_path = Path(questions_file)
     if not q_path.exists():
         print(f"[ERROR] Benchmark questions file not found at: {q_path.resolve()}")
@@ -133,12 +138,13 @@ async def run_benchmark(
         return {}
 
     print("=" * 75)
-    print("        VERA CITATION EVALUATION BENCHMARK SUITE")
+    print(f"        VERA CITATION EVALUATION BENCHMARK SUITE  [{arm}]")
     print("=" * 75)
     print(f"Matched reports:     {len(matched_pairs)} / {len(questions)}")
     print(f"Database source:     {db_path}")
     print(f"Output target:       {output_file}")
-    print(f"Evaluator LLM:       gemini/gemini-2.5-flash (VeriFact-CoT)")
+    print(f"Evaluator LLM:       gemini/gemini-2.5-flash (VeriFact-CoT), {repeats} repeat(s)")
+    print("AI judge not calibrated (DEC-EVAL-14): internal reference only.")
     print("=" * 75)
 
     print("\n[INFO] Loading Fixed Few-Shot Exemplar Store (CS-domain only)...")
@@ -158,18 +164,20 @@ async def run_benchmark(
         print(f"  Report ID: {report.id}")
         print(f"  Evaluating Tier 1 (Structural) & Tier 2 (Semantic VeriFact-CoT)...")
 
-        full_eval = await evaluate_full_report(
-            report=report,
-            exemplar_store=exemplar_store,
-            validator_engine=validator,
-        )
+        repeat_evals = [
+            await evaluate_full_report(report=report, exemplar_store=exemplar_store, validator_engine=validator)
+            for _ in range(max(1, repeats))
+        ]
+        full_eval = repeat_evals[-1]  # structure is deterministic; the judge scores are averaged over the repeats
 
         vcr = full_eval.structural_scores.valid_citation_ratio
         bc = full_eval.structural_scores.bibliography_coverage
         pcr = full_eval.structural_scores.phantom_citation_rate
         rsp = full_eval.structural_scores.reference_section_parity
-        cp = full_eval.semantic_scores.citation_precision
-        cr = full_eval.semantic_scores.citation_recall
+        cp = sum(e.semantic_scores.citation_precision for e in repeat_evals) / len(repeat_evals)
+        cr = sum(e.semantic_scores.citation_recall for e in repeat_evals) / len(repeat_evals)
+        _, parsed = evaluate_structural_integrity(report)
+        extra = report_metrics(report, parsed)
 
         print(f"  -> Scores: VCR={vcr*100:.1f}% | BC={bc*100:.1f}% | RSP={'TRUE' if rsp else 'FALSE'} | CP={cp:.3f} | CR={cr:.3f}")
 
@@ -185,10 +193,13 @@ async def run_benchmark(
             "rsp": rsp,
             "cp": cp,
             "cr": cr,
+            "repeat_cp": [e.semantic_scores.citation_precision for e in repeat_evals],
+            "repeat_cr": [e.semantic_scores.citation_recall for e in repeat_evals],
             "total_claims": full_eval.semantic_scores.total_claims_evaluated,
             "supported_claims": full_eval.semantic_scores.supported_claims_count,
             "total_attributions": full_eval.semantic_scores.total_attributions_evaluated,
             "supported_attributions": full_eval.semantic_scores.supported_attributions_count,
+            **extra,
         })
 
         # Deep BC Analysis: collect uncited paper details
@@ -285,8 +296,10 @@ async def run_benchmark(
         "sample_count": len(reports_evaluated),
         "overall_metrics": overall_metrics,
         "domain_breakdown": domain_breakdown,
-        "baseline_row1_summary": {
-            "configuration": "ResearchPilot Base (Row 1)",
+        "arm": arm,
+        "repeats": repeats,
+        "scorecard": {
+            "configuration": arm,
             "VCR": f"{overall_metrics['mean_vcr'] * 100:.1f}%",
             "BC": f"{overall_metrics['mean_bc'] * 100:.1f}%",
             "RSP": f"{overall_metrics['rsp_parity_rate'] * 100:.1f}%",
@@ -312,7 +325,7 @@ async def run_benchmark(
 
     # Print Final Scorecard
     print("\n" + "=" * 75)
-    print("      VERA BASELINE (ROW 1) BENCHMARK SUMMARY REPORT")
+    print(f"      VERA BENCHMARK SUMMARY REPORT  [{arm}]")
     print("=" * 75)
     print(f"Total Evaluated Samples:     {len(reports_evaluated)}")
     print(f"Valid Citation Ratio (VCR):  {overall_metrics['mean_vcr'] * 100:.1f}%")
@@ -336,8 +349,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run VERA Citation Evaluation Benchmark.")
     parser.add_argument(
         "--output",
-        default="app/evaluation/data/baseline_row1_results.json",
-        help="Đường dẫn lưu kết quả JSON của benchmark.",
+        default=None,
+        help="Đường dẫn lưu kết quả JSON (mặc định app/evaluation/data/results_<arm>.json).",
+    )
+    parser.add_argument(
+        "--arm",
+        default=None,
+        help="Tên arm (mặc định lấy từ tên file db: bench_<arm>.db).",
+    )
+    parser.add_argument(
+        "--repeats",
+        type=int,
+        default=3,
+        help="Số lần chấm judge cho mỗi report; điểm CP/CR là trung bình (mặc định 3).",
     )
     parser.add_argument(
         "--questions-file",
@@ -364,14 +388,18 @@ def main() -> None:
     args = parser.parse_args()
     settings = get_settings()
     db_path = args.db_path or settings.report_db_path
+    arm = args.arm or Path(db_path).stem.removeprefix("bench_")
+    output = args.output or f"app/evaluation/data/results_{arm}.json"
 
     asyncio.run(
         run_benchmark(
             db_path=db_path,
-            output_file=args.output,
+            output_file=output,
             questions_file=args.questions_file,
             limit=args.limit,
             log_dir=args.log_dir,
+            arm=arm,
+            repeats=args.repeats,
         )
     )
 

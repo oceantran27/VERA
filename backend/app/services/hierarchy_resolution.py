@@ -1,8 +1,4 @@
-"""Hierarchy Resolution: real open gap vs. fake gap validation.
-
-Rule-based concept subsumption validator: an open gap candidate at a given concept
-is valid only if no more specific child concept in the graph already covers it.
-"""
+"""P7 coverage grid: Method x Task cells over the P3 concept tree, grounded gaps and paper-to-paper relations."""
 
 from __future__ import annotations
 
@@ -10,39 +6,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Sequence
 
-from app.models import CanonicalConcept, Claim, SentenceUnit, SynthesisOutput
-
-
-def is_valid_open_gap(concept_id: str, concepts: list[CanonicalConcept]) -> bool:
-    """False if some concept in `concepts` is a child (lists `concept_id` among its
-    parent_concept_ids) of the given concept — a more specific concept already covers
-    this gap.
-    """
-
-    return not any(concept_id in concept.parent_concept_ids for concept in concepts)
-
-
-def filter_valid_open_gaps(
-    synthesis: SynthesisOutput, concepts: list[CanonicalConcept]
-) -> tuple[SynthesisOutput, list[str]]:
-    """Drop open_gap candidates whose concept_id is covered by a more specific child
-    concept. Gaps with no concept_id (couldn't be matched to a resolved concept) pass
-    through unchanged — there's no structural signal to reject them on.
-    """
-
-    kept = []
-    removed_gap_texts: list[str] = []
-    for gap in synthesis.open_gaps:
-        if gap.concept_id is not None and not is_valid_open_gap(gap.concept_id, concepts):
-            removed_gap_texts.append(gap.text)
-            continue
-        kept.append(gap)
-
-    if not removed_gap_texts:
-        return synthesis, []
-
-    filtered = synthesis.model_copy(update={"open_gaps": kept})
-    return filtered, removed_gap_texts
+from app.models import CanonicalConcept, Claim, SentenceUnit
 
 
 @dataclass(frozen=True)

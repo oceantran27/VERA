@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Automated batch runner to execute benchmark questions sequentially via ResearchPipeline."""
+"""Automated batch runner to execute benchmark questions sequentially via ResearchPipeline.
+
+Arms (DEC-EVAL-03): `vera-core` is the default pipeline; `baseline-outline` gives the sectioned writer the raw abstracts
+of the same outline (WRITER_EVIDENCE=abstracts). Each arm writes to its own SQLite file (`data/bench_<arm>.db`).
+`Baseline-Flat` is the original ResearchPilot and is run from a git worktree (see the run-pipeline skill).
+`--search-only` checks every question against the search at N=20 without calling the rest of the pipeline.
+"""
 
 from __future__ import annotations
 
@@ -15,9 +21,77 @@ from typing import Any, Optional
 from uuid import uuid4
 
 from app.config import Settings, get_settings
+from app.embeddings import EmbeddingService
+from app.llm import dspy_context
 from app.models import ResearchReport, StatusEvent
 from app.services.pipeline import ResearchPipeline
+from app.services.search import PAPER_LIMIT, SearchAgent
 from app.store import SQLiteReportStore
+
+ARMS = ("vera-core", "baseline-outline")
+SEARCH_CHECK_PATH = "app/evaluation/data/benchmark_search_check.json"
+MIN_PAPERS = 10  # design section 7: a question needs at least this many papers with an abstract
+
+
+def settings_for_arm(settings: Settings, arm: str) -> Settings:
+    """`baseline-outline`: same outline, assignment, cap and N, but the writer reads raw abstracts (DEC-EVAL-15)."""
+    if arm == "baseline-outline":
+        return settings.model_copy(update={"writer_evidence": "abstracts"})
+    return settings
+
+
+def load_questions(questions_file: str, start_id: Optional[str] = None, limit: Optional[int] = None) -> list[dict[str, str]]:
+    q_path = Path(questions_file)
+    if not q_path.exists():
+        print(f"[ERROR] Questions file not found at: {q_path.resolve()}")
+        sys.exit(1)
+    with open(q_path, "r", encoding="utf-8") as f:
+        questions: list[dict[str, str]] = json.load(f)
+    if start_id:
+        idx_start = next((i for i, q in enumerate(questions) if q.get("id") == start_id), None)
+        if idx_start is not None:
+            questions = questions[idx_start:]
+        else:
+            print(f"[WARN] Start ID '{start_id}' not found. Starting from beginning.")
+    if limit is not None:
+        questions = questions[:limit]
+    return questions
+
+
+async def run_search_check(
+    questions_file: str,
+    output_path: str = SEARCH_CHECK_PATH,
+    limit: Optional[int] = None,
+    start_id: Optional[str] = None,
+    delay: float = 3.0,
+) -> list[dict]:
+    """Run only the search for each question and record how many papers (with an abstract) it returns."""
+    questions = load_questions(questions_file, start_id, limit)
+    settings = get_settings()
+    agent = SearchAgent(settings.semantic_scholar_api_key, settings=settings, embedder=EmbeddingService(settings))
+    rows: list[dict] = []
+    for index, item in enumerate(questions, start=1):
+        try:
+            with dspy_context(settings):
+                results = await agent.run(item["question"], limit=PAPER_LIMIT)
+            with_abstract = sum(1 for paper in results.papers if (paper.abstract or "").strip())
+            row = {"id": item.get("id"), "topic": item.get("topic"), "papers": len(results.papers), "with_abstract": with_abstract}
+        except Exception as exc:  # per-question fault isolation: record and continue
+            row = {"id": item.get("id"), "topic": item.get("topic"), "papers": 0, "with_abstract": 0, "error": str(exc)[:200]}
+        row["enough"] = row["with_abstract"] >= MIN_PAPERS
+        row["full"] = row["with_abstract"] >= PAPER_LIMIT
+        rows.append(row)
+        print(f"[{index:02d}/{len(questions)}] {row['id']} {row['topic']}: {row['with_abstract']}/{row['papers']} with abstract")
+        await asyncio.sleep(delay)
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
+    short = [row["id"] for row in rows if not row["enough"]]
+    print(f"\nReached {MIN_PAPERS}+ papers: {len(rows) - len(short)}/{len(rows)}; reached {PAPER_LIMIT}: {sum(1 for r in rows if r['full'])}/{len(rows)}")
+    if short:
+        print(f"Below {MIN_PAPERS} papers (ask the author before replacing any question): {', '.join(short)}")
+    print(f"Saved to {out.resolve()}")
+    return rows
 
 
 class BenchmarkProgressLogger:
@@ -92,30 +166,16 @@ async def run_benchmark_batch(
     delay_between_questions: float = 3.0,
     max_retries: int = 1,
     skip_existing: bool = False,
+    arm: str = "vera-core",
 ) -> None:
-    """Run sequential benchmark questions through the standard research pipeline."""
-    q_path = Path(questions_file)
-    if not q_path.exists():
-        print(f"[ERROR] Questions file not found at: {q_path.resolve()}")
-        sys.exit(1)
-
-    with open(q_path, "r", encoding="utf-8") as f:
-        questions: list[dict[str, str]] = json.load(f)
-
-    if start_id:
-        idx_start = next((i for i, q in enumerate(questions) if q.get("id") == start_id), None)
-        if idx_start is not None:
-            questions = questions[idx_start:]
-        else:
-            print(f"[WARN] Start ID '{start_id}' not found. Starting from beginning.")
-
-    if limit is not None:
-        questions = questions[:limit]
+    """Run sequential benchmark questions through the research pipeline in the given arm."""
+    questions = load_questions(questions_file, start_id, limit)
 
     total = len(questions)
     print("=" * 75)
     print("         VERA BATCH BENCHMARK PIPELINE RUNNER")
     print("=" * 75)
+    print(f"Arm:                {arm}")
     print(f"Questions to run:   {total}")
     print(f"Database target:    {db_path}")
     print(f"Delay between runs: {delay_between_questions}s")
@@ -123,8 +183,9 @@ async def run_benchmark_batch(
     print(f"Skip existing:      {skip_existing}")
     print("=" * 75)
 
-    settings = get_settings()
+    settings = settings_for_arm(get_settings(), arm)
     pipeline = ResearchPipeline(settings)
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     store = SQLiteReportStore(db_path)
 
     # Collect existing questions if skip_existing is enabled
@@ -188,7 +249,7 @@ async def run_benchmark_batch(
     print(f"Failed:           {failed_count}")
     print(f"Total Time:       {minutes}m {seconds}s")
     print("=" * 75)
-    print(f"To evaluate reports, run: python -m app.evaluation.eval_runner\n")
+    print(f"To evaluate reports, run: python -m app.evaluation.eval_runner --db-path {db_path} --arm {arm}\n")
 
 
 def main() -> None:
@@ -198,12 +259,23 @@ def main() -> None:
     parser.add_argument(
         "--questions-file",
         default="app/evaluation/data/benchmark_questions.json",
-        help="Đường dẫn file JSON chứa 25 câu hỏi benchmark.",
+        help="Đường dẫn file JSON chứa các câu hỏi benchmark.",
     )
     parser.add_argument(
         "--db-path",
         default=None,
-        help="Đường dẫn SQLite database (mặc định lấy từ Settings.report_db_path).",
+        help="Đường dẫn SQLite database (mặc định data/bench_<arm>.db, mỗi arm một file).",
+    )
+    parser.add_argument(
+        "--arm",
+        choices=ARMS,
+        default="vera-core",
+        help="vera-core (mặc định) hoặc baseline-outline (cùng dàn ý, writer chỉ đọc abstract thô).",
+    )
+    parser.add_argument(
+        "--search-only",
+        action="store_true",
+        help="Chỉ chạy bước tìm kiếm cho từng câu hỏi (N=20) và ghi số bài có abstract; không chạy phần còn lại.",
     )
     parser.add_argument(
         "--limit",
@@ -236,8 +308,10 @@ def main() -> None:
     )
 
     args = parser.parse_args()
-    settings = get_settings()
-    db_path = args.db_path or settings.report_db_path
+    if args.search_only:
+        asyncio.run(run_search_check(args.questions_file, limit=args.limit, start_id=args.start_id, delay=args.delay))
+        return
+    db_path = args.db_path or f"data/bench_{args.arm}.db"
 
     asyncio.run(
         run_benchmark_batch(
@@ -248,6 +322,7 @@ def main() -> None:
             delay_between_questions=args.delay,
             max_retries=args.max_retries,
             skip_existing=args.skip_existing,
+            arm=args.arm,
         )
     )
 

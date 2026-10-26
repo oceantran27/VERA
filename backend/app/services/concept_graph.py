@@ -16,8 +16,9 @@ from app.config import Settings
 from app.llm import complete_text, parse_json_payload
 from app.models import CanonicalConcept, ConceptsDraft, EntityMention, SentenceUnit
 
-# Bump when the prompt below or the validation rules change: it invalidates cached graphs (DEC-ARCH-24, DEC-ARCH-25).
-CONCEPTS_PROMPT_VERSION = "v2"
+# Bump when the prompt below, the validation rules or the block logic change: it invalidates cached graphs
+# (DEC-ARCH-24, DEC-ARCH-25, DEC-ARCH-28).
+CONCEPTS_PROMPT_VERSION = "v3"
 CONCEPTS_ATTEMPTS = 2  # unsourced heuristic, same as the other LLM steps
 
 CONCEPT_TYPES = ("Method", "Task")
@@ -120,16 +121,17 @@ JSON:
 
 ### 8. STOP CONDITION
 Terminate generation immediately upon closing the JSON object with "}". Do NOT append any post-hoc commentary, markdown backticks, or trailing explanations.
-<<EXISTING>>
 ### ABSTRACTS
 <<UNITS>>
 """
 
 _EXISTING_BLOCK = """
 ### EXISTING CONCEPTS
-A previous answer already grouped the other mentions of these abstracts into the concepts below. The abstracts under ABSTRACTS are only the units that still contain unplaced ids. Place the unplaced ids: either add them to an existing concept by repeating its id (name and parents may be left as they are) or create a new concept with a new id. A new or repeated concept may list existing concept ids as parents.
+Concepts already built from other mentions of these abstracts are listed below. The abstracts under ABSTRACTS are only the units that contain the ids to place now. Place each id to place: either add it to an existing concept by repeating that concept's id (name and parents may be left as they are) or create a new concept with a new id that is not in the list. A new or repeated concept may list existing concept ids as parents.
 <<LIST>>
 """
+
+_OTHER_BLOCKS_NOTE = " Other marked ids in the text belong to other blocks: leave them out of your answer."
 
 
 class ConceptGraphResult(BaseModel):
@@ -310,9 +312,11 @@ def _renumber(entity_type: str, concepts: list[_Concept]) -> list[_Concept]:
 _CACHE_LOCK = threading.Lock()
 
 
-def _cache_key(model: str, entity_type: str, marked: _Marked) -> str:
+def _cache_key(model: str, entity_type: str, marked: _Marked, block_size: int) -> str:
     digest = hashlib.sha1(_render(marked.lines).encode("utf-8")).hexdigest()
-    return hashlib.sha1(f"{CONCEPTS_PROMPT_VERSION}|{model}|{entity_type}|{digest}".encode("utf-8")).hexdigest()
+    return hashlib.sha1(
+        f"{CONCEPTS_PROMPT_VERSION}|{model}|{entity_type}|{block_size}|{digest}".encode("utf-8")
+    ).hexdigest()
 
 
 def _load_cached(path: Optional[str], key: str) -> Optional[dict]:
@@ -375,7 +379,85 @@ def _new_counters() -> dict:
         "missing_first_pass": 0,
         "missing_after_reask": 0,
         "reask_failed": False,
+        "blocks": 0,
+        "blocks_failed": 0,
     }
+
+
+def _blocks(ids: list[int], block_size: int) -> list[list[int]]:
+    """Consecutive blocks of `block_size` ids in reading order; 0 (or a short list) is one block (DEC-ARCH-28)."""
+    if block_size <= 0 or len(ids) <= block_size:
+        return [ids]
+    return [ids[start : start + block_size] for start in range(0, len(ids), block_size)]
+
+
+def _listing(state: dict[str, _Concept], marked: _Marked) -> str:
+    existing = _finalize({k: _copy(c) for k, c in state.items()}, marked, _new_counters(), [])
+    return "\n".join(f"- {c.key}: {c.name}" for c in existing)
+
+
+def _run_block(
+    entity_type: str,
+    marked: _Marked,
+    block: list[int],
+    partial: bool,
+    state: dict[str, _Concept],
+    assigned: set[int],
+    counters: dict,
+    warnings: list[str],
+    llm: LLMCall,
+) -> Optional[Exception]:
+    """Place the ids of one block into `state` (design §3.5). Returns the last error when no attempt was usable, else
+    None; the re-ask for ids missing from the answer is best effort."""
+    block_ids = set(block)
+    note = _OTHER_BLOCKS_NOTE if partial else ""
+    existing = _EXISTING_BLOCK.replace("<<LIST>>", _listing(state, marked)) if state else ""
+    lines = [line for line in marked.lines if line.ids & block_ids]
+    prompt = _build_prompt(entity_type, lines, _ids_note(block) + note, existing)
+
+    last_error: Optional[Exception] = None
+    for _ in range(CONCEPTS_ATTEMPTS):
+        attempt_state = {k: _copy(c) for k, c in state.items()}
+        attempt_assigned = set(assigned)
+        attempt_counters = _new_counters()
+        try:
+            counters["calls"] += 1
+            counters["prompt_chars"] += len(prompt)
+            draft = parse_json_payload(llm(prompt), ConceptsDraft)
+            _apply(draft, block_ids, attempt_state, attempt_assigned, attempt_counters)
+            if attempt_assigned == assigned:
+                raise ValueError("answer places none of the marked mention ids")
+        except Exception as exc:  # bad JSON / schema / unusable answer / transient LLM error: counts as an attempt
+            last_error = exc
+            continue
+        state.clear()
+        state.update(attempt_state)
+        assigned.update(attempt_assigned)
+        for name in ("unknown_id", "duplicate_id"):
+            counters[name] += attempt_counters[name]
+        last_error = None
+        break
+    if last_error is not None:
+        return last_error
+
+    missing = sorted(block_ids - assigned)
+    counters["missing_first_pass"] += len(missing)
+    if missing:  # one smaller call for the unplaced ids (design §3.5b)
+        reask_lines = [line for line in marked.lines if line.ids & set(missing)]
+        reask_prompt = _build_prompt(
+            entity_type,
+            reask_lines,
+            _ids_note(missing) + note,
+            _EXISTING_BLOCK.replace("<<LIST>>", _listing(state, marked)),
+        )
+        try:
+            counters["calls"] += 1
+            counters["prompt_chars"] += len(reask_prompt)
+            _apply(parse_json_payload(llm(reask_prompt), ConceptsDraft), block_ids, state, assigned, counters)
+        except Exception as exc:  # what stays unplaced becomes singletons
+            counters["reask_failed"] = True
+            warnings.append(f"Concept graph ({entity_type}): re-ask for missing ids failed: {exc}")
+    return None
 
 
 def _run_type(
@@ -388,7 +470,8 @@ def _run_type(
     if not marked.occurrences:
         return result
 
-    key = _cache_key(model, entity_type, marked)
+    block_size = settings.concepts_block_size
+    key = _cache_key(model, entity_type, marked, block_size)
     try:
         cached = _load_cached(settings.concepts_cache_path, key)
     except (OSError, ValueError) as exc:  # unreadable or corrupt cache: treat as a miss
@@ -403,56 +486,28 @@ def _run_type(
             result.warnings.append(f"Concept-graph cache entry unusable, regenerating: {exc}")
 
     counters = result.counters
-    all_ids = set(marked.occurrences)
-    prompt = _build_prompt(entity_type, marked.lines, _ids_note(sorted(all_ids)))
+    all_ids = sorted(marked.occurrences)
     state: dict[str, _Concept] = {}
     assigned: set[int] = set()
-    last_error: Optional[Exception] = None
-    for _ in range(CONCEPTS_ATTEMPTS):
-        attempt_state: dict[str, _Concept] = {}
-        attempt_assigned: set[int] = set()
-        attempt_counters = _new_counters()
-        try:
-            counters["calls"] += 1
-            counters["prompt_chars"] += len(prompt)
-            draft = parse_json_payload(llm(prompt), ConceptsDraft)
-            _apply(draft, all_ids, attempt_state, attempt_assigned, attempt_counters)
-            if not attempt_assigned:
-                raise ValueError("answer places none of the marked mention ids")
-        except Exception as exc:  # bad JSON / schema / unusable answer / transient LLM error: counts as an attempt
-            last_error = exc
-            continue
-        state, assigned = attempt_state, attempt_assigned
-        for name in ("unknown_id", "duplicate_id"):
-            counters[name] += attempt_counters[name]
-        last_error = None
-        break
-
-    if last_error is not None:
-        result.failed = True
-        result.warnings.append(f"Concept graph ({entity_type}): LLM answer unusable after {CONCEPTS_ATTEMPTS} attempts: {last_error}")
-        return result
-
-    missing = sorted(all_ids - assigned)
-    counters["missing_first_pass"] = len(missing)
-    if missing:  # one smaller call for the unplaced ids (design §3.5b)
-        existing = _finalize({k: _copy(c) for k, c in state.items()}, marked, _new_counters(), [])
-        listing = "\n".join(f"- {c.key}: {c.name}" for c in existing)
-        reask_lines = [line for line in marked.lines if line.ids & set(missing)]
-        reask_prompt = _build_prompt(
-            entity_type, reask_lines, _ids_note(missing), _EXISTING_BLOCK.replace("<<LIST>>", listing)
+    blocks = _blocks(all_ids, block_size)
+    counters["blocks"] = len(blocks)
+    for index, block in enumerate(blocks):
+        error = _run_block(
+            entity_type, marked, block, len(blocks) > 1, state, assigned, counters, result.warnings, llm
         )
-        try:
-            counters["calls"] += 1
-            counters["prompt_chars"] += len(reask_prompt)
-            _apply(parse_json_payload(llm(reask_prompt), ConceptsDraft), all_ids, state, assigned, counters)
-        except Exception as exc:  # the re-ask is best effort: what stays unplaced becomes singletons
-            counters["reask_failed"] = True
-            result.warnings.append(f"Concept graph ({entity_type}): re-ask for missing ids failed: {exc}")
+        if error is None:
+            continue
+        message = f"LLM answer unusable after {CONCEPTS_ATTEMPTS} attempts: {error}"
+        if index == 0:  # nothing anchors the later blocks: the whole type fails
+            result.failed = True
+            result.warnings.append(f"Concept graph ({entity_type}): {message}")
+            return result
+        counters["blocks_failed"] += 1  # a later block: its ids become singleton concepts
+        result.warnings.append(f"Concept graph ({entity_type}): block {index + 1} of {len(blocks)} {message}")
 
     concepts = _finalize(state, marked, counters, result.warnings)
     placed = {mention_id for concept in concepts for mention_id in concept.mentions}
-    leftover = sorted(all_ids - placed)
+    leftover = sorted(set(all_ids) - placed)
     counters["missing_after_reask"] = len(leftover)
     for mention_id in leftover:  # decision: an id the model never placed is a singleton concept without parents
         name = marked.occurrences[mention_id][0][2].text

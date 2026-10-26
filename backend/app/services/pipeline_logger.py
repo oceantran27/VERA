@@ -12,7 +12,6 @@ from pydantic import BaseModel
 
 from app.models import (
     CanonicalConcept,
-    CitationVerificationReport,
     Claim,
     Paper,
     RelatedWorkDraft,
@@ -233,11 +232,6 @@ class PipelineExecutionLogger:
                 f"- **References Cited**: {len(report.references)}\n"
                 f"- **Warnings Recorded**: {len(report.warnings)}\n"
             )
-            if report.citation_verification:
-                summary_stats += (
-                    f"- **Citation Precision**: {report.citation_verification.citation_precision}\n"
-                    f"- **Citation Recall**: {report.citation_verification.citation_recall}\n"
-                )
 
         footer = (
             "================================================================================\n"

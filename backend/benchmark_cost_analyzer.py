@@ -43,7 +43,6 @@ AGENTS = [
     "SearchAgent",
     "ExtractionAgent",
     "ConceptAlignmentAgent",
-    "EdgeClassificationAgent",
     "SynthesisAgent",
     "WriterAgent",
 ]
@@ -175,7 +174,6 @@ def parse_sqlite_report_fallback(
         papers = report.get("papers", [])
         claims = report.get("extractions", [])
         concepts = report.get("concepts", [])
-        edges = report.get("edges", [])
         synthesis = report.get("synthesis", {})
         markdown = report.get("related_work_markdown", "")
 
@@ -183,7 +181,6 @@ def parse_sqlite_report_fallback(
         paper_abstracts = "\n\n".join([p.get("abstract", "") for p in papers])
         claims_json = json.dumps(claims)
         concepts_json = json.dumps(concepts)
-        edges_json = json.dumps(edges)
         open_gaps_json = json.dumps(synthesis.get("open_gaps", []))
 
         ext_prompt_tok = tokenizer.count_tokens(paper_abstracts)
@@ -192,13 +189,10 @@ def parse_sqlite_report_fallback(
         conc_prompt_tok = tokenizer.count_tokens(claims_json)
         conc_comp_tok = tokenizer.count_tokens(concepts_json)
 
-        edge_prompt_tok = tokenizer.count_tokens(claims_json + concepts_json)
-        edge_comp_tok = tokenizer.count_tokens(edges_json)
-
         syn_prompt_tok = tokenizer.count_tokens(claims_json + concepts_json)
         syn_comp_tok = tokenizer.count_tokens(open_gaps_json)
 
-        wri_prompt_tok = tokenizer.count_tokens(claims_json + edges_json + open_gaps_json)
+        wri_prompt_tok = tokenizer.count_tokens(claims_json + open_gaps_json)
         wri_comp_tok = tokenizer.count_tokens(markdown)
 
         return {
@@ -209,7 +203,6 @@ def parse_sqlite_report_fallback(
                 "SearchAgent": {"duration": 15.0, "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
                 "ExtractionAgent": {"duration": 12.0, "prompt_tokens": ext_prompt_tok, "completion_tokens": ext_comp_tok, "total_tokens": ext_prompt_tok + ext_comp_tok},
                 "ConceptAlignmentAgent": {"duration": 70.0, "prompt_tokens": conc_prompt_tok, "completion_tokens": conc_comp_tok, "total_tokens": conc_prompt_tok + conc_comp_tok},
-                "EdgeClassificationAgent": {"duration": 35.0, "prompt_tokens": edge_prompt_tok, "completion_tokens": edge_comp_tok, "total_tokens": edge_prompt_tok + edge_comp_tok},
                 "SynthesisAgent": {"duration": 8.0, "prompt_tokens": syn_prompt_tok, "completion_tokens": syn_comp_tok, "total_tokens": syn_prompt_tok + syn_comp_tok},
                 "WriterAgent": {"duration": 10.0, "prompt_tokens": wri_prompt_tok, "completion_tokens": wri_comp_tok, "total_tokens": wri_prompt_tok + wri_comp_tok},
             },
@@ -378,7 +371,7 @@ def export_results(summary: Dict[str, Any], questions: List[Dict[str, Any]]) -> 
             "Gen Prompt Tokens", "Gen Completion Tokens", "Gen Total Tokens",
             "Eval Prompt Tokens", "Eval Completion Tokens", "Eval Total Tokens",
             "Search Duration (s)", "Extraction Duration (s)", "Extraction Tokens",
-            "Concept Duration (s)", "Concept Tokens", "Edge Duration (s)", "Edge Tokens",
+            "Concept Duration (s)", "Concept Tokens",
             "Synthesis Duration (s)", "Synthesis Tokens", "Writer Duration (s)", "Writer Tokens"
         ]
         f.write(",".join(headers) + "\n")
@@ -400,8 +393,6 @@ def export_results(summary: Dict[str, Any], questions: List[Dict[str, Any]]) -> 
                 str(ag.get("ExtractionAgent", {}).get("total_tokens", 0)),
                 f'{ag.get("ConceptAlignmentAgent", {}).get("duration", 0):.2f}',
                 str(ag.get("ConceptAlignmentAgent", {}).get("total_tokens", 0)),
-                f'{ag.get("EdgeClassificationAgent", {}).get("duration", 0):.2f}',
-                str(ag.get("EdgeClassificationAgent", {}).get("total_tokens", 0)),
                 f'{ag.get("SynthesisAgent", {}).get("duration", 0):.2f}',
                 str(ag.get("SynthesisAgent", {}).get("total_tokens", 0)),
                 f'{ag.get("WriterAgent", {}).get("duration", 0):.2f}',
@@ -445,8 +436,8 @@ def export_results(summary: Dict[str, Any], questions: List[Dict[str, Any]]) -> 
 
     lines.append("\n---\n")
     lines.append("## 3. Bảng Chi Tiết 25 Câu Hỏi Benchmark (Q01 – Q25)\n")
-    lines.append("| ID | Chủ đề (Topic) | Thời gian (s) | Generation Tokens | Evaluation Tokens | Extraction (s) | Concept (s) | Edge (s) | Writer (s) |")
-    lines.append("| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
+    lines.append("| ID | Chủ đề (Topic) | Thời gian (s) | Generation Tokens | Evaluation Tokens | Extraction (s) | Concept (s) | Writer (s) |")
+    lines.append("| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |")
 
     for q in questions:
         ag = q["agent_metrics"]
@@ -455,7 +446,6 @@ def export_results(summary: Dict[str, Any], questions: List[Dict[str, Any]]) -> 
             f"{q['generation_tokens']['total_tokens']:,} | {q['evaluation_tokens']['total_tokens']:,} | "
             f"{ag.get('ExtractionAgent', {}).get('duration', 0):.1f}s | "
             f"{ag.get('ConceptAlignmentAgent', {}).get('duration', 0):.1f}s | "
-            f"{ag.get('EdgeClassificationAgent', {}).get('duration', 0):.1f}s | "
             f"{ag.get('WriterAgent', {}).get('duration', 0):.1f}s |"
         )
 

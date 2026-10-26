@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+import re
 
 from app.config import Settings
 from app.models import EntityMention, SentenceUnit
 from app.services import concept_graph as graph_module
-from app.services.concept_graph import _mark, build_concept_graph
+from app.services.concept_graph import _cache_key, _mark, build_concept_graph
 
 
 def _settings(tmp_path=None) -> Settings:
@@ -245,3 +246,141 @@ def test_two_type_strings_are_reported():
     result = build_concept_graph(papers, _settings(), llm=llm)
 
     assert result.diagnostics["two_type_strings"] == ["Parsing"]
+
+
+# --- blocks (DEC-ARCH-28) ---
+
+
+def _many(count: int) -> dict[str, list[SentenceUnit]]:
+    """One paper, `count` units, unit i holds the Method mention `m{i}` (mention id i)."""
+    return {
+        "p1": [_unit("p1", f"We use m{i} here.", [(f"m{i}", "Method")], unit_id=f"s{i}.1") for i in range(1, count + 1)]
+    }
+
+
+def _block_settings(size: int, tmp_path=None) -> Settings:
+    cache = str(tmp_path / "concepts.json") if tmp_path is not None else None
+    return Settings(llm_api_key="test-key", concepts_cache_path=cache, concepts_block_size=size)
+
+
+class BlockLLM:
+    """Places every id of the prompt in its own new concept `k{call}-{id}`."""
+
+    def __init__(self):
+        self.prompts: list[str] = []
+
+    def __call__(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        ids = [int(i) for i in re.search(r"ids to place are: ([0-9, ]+)\.", prompt).group(1).split(", ")]
+        call = len(self.prompts)
+        return json.dumps(
+            {"concepts": [{"id": f"k{call}-{i}", "name": f"m{i}", "mentions": [i], "parents": []} for i in ids]}
+        )
+
+
+class ScriptedLLM:
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.prompts: list[str] = []
+
+    def __call__(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        answer = self.answers[len(self.prompts) - 1]
+        return answer if isinstance(answer, str) else json.dumps(answer)
+
+
+def _one(concept_id: str, name: str, mentions: list[int], parents: list[str] | None = None) -> dict:
+    return {"id": concept_id, "name": name, "mentions": mentions, "parents": parents or []}
+
+
+def test_many_mentions_are_split_into_blocks_that_see_the_concepts_built_so_far():
+    llm = BlockLLM()
+    result = build_concept_graph(_many(250), _block_settings(100), llm=llm)
+
+    assert len(llm.prompts) == 3
+    assert "EXISTING CONCEPTS" not in llm.prompts[0]
+    assert "EXISTING CONCEPTS" in llm.prompts[1] and "- k1-1: m1" in llm.prompts[1]
+    assert "- k2-101: m101" in llm.prompts[2]
+    assert ">m101<" in llm.prompts[1] and ">m5<" not in llm.prompts[1]  # only the units of the block
+    assert "Other marked ids in the text belong to other blocks" in llm.prompts[1]
+    assert len(result.concepts) == 250 and not result.graph_dropped and not result.warnings
+    assert sorted(m.concept_id for u in result.units for m in u.mentions) == sorted(c.concept_id for c in result.concepts)
+    assert result.diagnostics["method"]["blocks"] == 3 and result.diagnostics["method"]["calls"] == 3
+
+
+def test_block_size_zero_is_one_call_per_type():
+    llm = BlockLLM()
+    result = build_concept_graph(_many(250), _block_settings(0), llm=llm)
+
+    assert len(llm.prompts) == 1 and len(result.concepts) == 250
+    assert result.diagnostics["method"]["blocks"] == 1
+
+
+def test_a_later_block_joins_an_existing_concept_by_repeating_its_id():
+    llm = ScriptedLLM(
+        [
+            {"concepts": [_one("c1", "m1", [1]), _one("c2", "m2", [2])]},
+            {"concepts": [_one("c1", "m1", [3]), _one("c3", "m4", [4], ["c2"])]},
+        ]
+    )
+    result = build_concept_graph(_many(4), _block_settings(2), llm=llm)
+
+    concepts = _by_name(result)
+    assert [m.text for m in concepts["method-1"].member_mentions] == ["m1", "m3"]
+    assert [m.text for m in concepts["method-2"].member_mentions] == ["m2"]
+    assert concepts["method-3"].parent_concept_ids == ["method-2"]  # a parent may be an earlier block's concept
+    assert not result.graph_dropped
+
+
+def test_a_failing_later_block_leaves_singletons_and_does_not_drop_the_graph():
+    llm = ScriptedLLM(
+        [{"concepts": [_one("c1", "m1", [1])]}, "no json", "{broken", {"concepts": [_one("c3", "m3", [3])]}]
+    )
+    result = build_concept_graph(_many(3), _block_settings(1), llm=llm)
+
+    assert not result.graph_dropped and len(llm.prompts) == 4
+    assert [m.text for c in result.concepts for m in c.member_mentions] == ["m1", "m3", "m2"]  # singletons come last
+    assert result.diagnostics["method"]["blocks_failed"] == 1
+    assert result.diagnostics["method"]["missing_after_reask"] == 1
+    assert any("block 2 of 3" in w for w in result.warnings)
+
+
+def test_a_failing_first_block_drops_the_graph():
+    llm = ScriptedLLM(["no json", "{broken"])
+    result = build_concept_graph(_many(2), _block_settings(1), llm=llm)
+
+    assert result.graph_dropped and result.concepts == []
+    assert len(llm.prompts) == 2  # the later block is never tried
+    assert any("dropped" in w for w in result.warnings)
+
+
+def test_a_missing_id_inside_a_block_is_re_asked_with_that_blocks_ids_only():
+    llm = ScriptedLLM(
+        [
+            {"concepts": [_one("c1", "m1", [1])]},
+            {"concepts": [_one("c2", "m2", [2])]},  # block 2 answers 3 only, 4 is missing
+            {"concepts": [_one("c3", "m3", [3])]},
+            {"concepts": [_one("c4", "m4", [4])]},
+        ]
+    )
+    # blocks [1, 2] and [3, 4]; block 1 misses id 2
+    result = build_concept_graph(_many(4), _block_settings(2), llm=llm)
+
+    assert "The marked ids to place are: 2." in llm.prompts[1]
+    assert "The marked ids to place are: 3, 4." in llm.prompts[2]
+    assert result.diagnostics["method"]["missing_first_pass"] == 1 + 1
+    assert result.diagnostics["method"]["missing_after_reask"] == 0
+
+
+def test_block_size_is_part_of_the_cache_key_and_a_changed_size_misses(tmp_path):
+    marked = _mark(_many(4), "Method")
+    assert _cache_key("m", "Method", marked, 100) != _cache_key("m", "Method", marked, 0)
+
+    first = BlockLLM()
+    build_concept_graph(_many(4), _block_settings(100, tmp_path), llm=first)
+    again = BlockLLM()
+    build_concept_graph(_many(4), _block_settings(100, tmp_path), llm=again)
+    other = BlockLLM()
+    build_concept_graph(_many(4), _block_settings(2, tmp_path), llm=other)
+
+    assert len(first.prompts) == 1 and again.prompts == [] and len(other.prompts) == 2

@@ -367,3 +367,37 @@ async def test_pipeline_without_an_outline_uses_the_flat_writer(monkeypatch) -> 
 
     assert report.related_work_markdown == "## Flat"
     sectioned.predictor.assert_not_called()
+
+
+def test_sectioned_draft_is_scored_cleanly_by_the_evaluation_harness() -> None:
+    """Headings and the uncited gap paragraph must not become cited sentences; References parity must hold."""
+    from app.evaluation.integrity_checker import evaluate_structural_integrity
+    from app.models import ReportReference, ResearchReport
+
+    output = _output(  # sentences start with a capital letter, as written prose does: the harness splitter needs it
+        {
+            "A": [{"text": "Paper one does X [R1].", "unit_ids": ["s1.1"]}, {"text": "Paper two does Y [R2].", "unit_ids": ["s1.1"]}],
+            "B": [{"text": "Papers three and four differ [R3][R4].", "unit_ids": ["s1.1"]}],
+            GENERAL_CONTEXT_SECTION: [{"text": "Paper five is background [R5].", "unit_ids": ["s1.1"]}],
+        }
+    )
+    draft = _assemble(output, gaps=[OpenGapCandidate(text="No paper applies X to Y.")])
+    report = ResearchReport(
+        question="q",
+        papers=PAPERS,
+        synthesis=SynthesisOutput(),
+        related_work_markdown=draft.markdown,
+        references=[
+            ReportReference(label=f"R{i}", paper_id=p.id, title=p.title, source=p.source, year=p.year, url=p.url)
+            for i, p in enumerate(PAPERS, start=1)
+        ],
+    )
+
+    scores, parsed = evaluate_structural_integrity(report)
+
+    assert scores.valid_citation_ratio == 1.0 and scores.phantom_citation_rate == 0.0
+    assert scores.reference_section_parity is True and scores.bibliography_coverage == 1.0
+    cited = [s for s in parsed.sentences if s.citation_labels]
+    assert len(cited) == 4
+    assert all(not s.text.lstrip().startswith("#") for s in parsed.sentences)
+    assert any("No paper applies X to Y" in s.text and not s.citation_labels for s in parsed.sentences)

@@ -64,3 +64,21 @@ def test_canonical_concept_defaults() -> None:
 
     assert concept.concept_id
     assert len(concept.member_mentions) == 1
+
+
+def test_report_saved_before_the_graph_and_verification_fields_were_removed_still_loads() -> None:
+    from app.models import ResearchReport
+
+    report = ResearchReport.model_validate(
+        {
+            "question": "q",
+            "papers": [],
+            "synthesis": {"open_gaps": []},
+            "related_work_markdown": "x",
+            "edges": [{"edge_id": "e", "relation": "SUPPORTS"}],
+            "consistency_report": {"is_consistent": True, "violations": []},
+            "citation_verification": {"verifications": [], "citation_precision": 0.9, "citation_recall": 0.8},
+        }
+    )
+
+    assert not hasattr(report, "citation_verification") and not hasattr(report, "edges")

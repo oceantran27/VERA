@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     # DEC-ARCH-24: P3 LLM concept graph over sentence units (concept_graph.py). An empty CONCEPTS_MODEL uses LLM_MODEL.
     concepts_model: str = Field(default="", alias="CONCEPTS_MODEL")
     concepts_cache_path: Optional[str] = Field(default="data/concept_graph.json", alias="CONCEPTS_CACHE_PATH")
+    # DEC-ARCH-28: mentions per concept-graph call; later blocks see the concepts built so far. 0 (default) sends all
+    # mentions of a type in one call: a first A/B on 3 questions showed no benefit of blocks of 100 (taken from SPARROW's
+    # block size, no source for scientific mentions), see evidence.md.
+    concepts_block_size: int = Field(default=0, alias="CONCEPTS_BLOCK_SIZE")
     # P7 coverage grid: at most this many grounded gaps go to the writer, ranked by support (heuristic, no source).
     coverage_gap_limit: int = Field(default=5, alias="COVERAGE_GAP_LIMIT")
     # DEC-ARCH-18: sectioned writer. At most this many sentences per paper in a section (heuristic, no source, tuned

@@ -62,7 +62,12 @@ def _flat_draft(report: ResearchReport) -> str:
     from app.services.pipeline import WriterAgent, units_to_claims
 
     with dspy_context(get_settings()):
-        draft = WriterAgent()(report.question, units_to_claims(report.units), [], report.synthesis.open_gaps, report.papers)
+        draft = WriterAgent()(
+            question=report.question,
+            claims=units_to_claims(report.units),
+            open_gaps=report.synthesis.open_gaps,
+            papers=report.papers,
+        )
     return draft.markdown
 
 

@@ -22,7 +22,6 @@ from app.models import (
     GENERAL_CONTEXT_SECTION,
     CanonicalConcept,
     Claim,
-    CitationVerdict,
     OpenGapCandidate,
     Outline,
     Paper,
@@ -37,13 +36,11 @@ from app.models import (
     WriterOutputSchema,
     WriterSentence,
 )
-from app.services.citation_verification import CitationVerificationAgent
 from app.services.concept_graph import build_concept_graph
 from app.services.hierarchy_resolution import (
     CoverageGap,
     PaperRelation,
     build_coverage_grid,
-    filter_valid_open_gaps,
     paper_relations,
 )
 from app.services.outline import OutlineBuilder, build_outline
@@ -578,7 +575,6 @@ class ResearchPipeline:
         search_agent: Optional[SearchAgent] = None,
         gap_phraser: Optional[GapPhraser] = None,
         writer_agent: Optional[WriterAgent] = None,
-        citation_verification_agent: Optional[CitationVerificationAgent] = None,
         artifact_store: Optional[QdrantArtifactStore] = None,
         outline_builder: Optional[OutlineBuilder] = None,
         unit_extractor: Optional[UnitExtractor] = None,
@@ -594,7 +590,6 @@ class ResearchPipeline:
         self.gap_phraser = gap_phraser or GapPhraser()
         self.writer_agent = writer_agent or WriterAgent()
         self.sectioned_writer_agent = sectioned_writer_agent or SectionedWriterAgent()
-        self.citation_verification_agent = citation_verification_agent or CitationVerificationAgent(embedder=self.embedder)
         self.artifact_store = artifact_store or QdrantArtifactStore(settings.qdrant_url, embedder=self.embedder)
 
     async def run(
@@ -905,29 +900,12 @@ class ResearchPipeline:
                         for gap in grid_gaps
                     ]
                 )
-                # Grid gaps carry no concept_id, so this filter passes them through; it is kept as a no-op
-                # safety net (the grid already applies the ancestor rule).
-                synthesis, removed_gap_texts = filter_valid_open_gaps(synthesis, concepts)
-                for removed_text in removed_gap_texts:
-                    warning = f"Rejected fake open_gap covered by a more specific concept: {removed_text}"
-                    warnings.append(warning)
-                    logger.log_warning("SynthesisAgent", warning)
-                    await status(
-                        StatusEvent(
-                            event="agent_progress",
-                            agent="SynthesisAgent",
-                            message=warning,
-                            report_id=report_id,
-                            data={"warning": True},
-                        )
-                    )
                 logger.end_agent(
                     "SynthesisAgent",
                     5,
                     6,
                     outputs={
                         "synthesis": synthesis,
-                        "removed_fake_gaps": removed_gap_texts,
                         "coverage_grid": grid_stats.as_dict(),
                     },
                     summary_msg=f"Identified {len(synthesis.open_gaps)} open gaps",
@@ -1016,9 +994,6 @@ class ResearchPipeline:
                     )
                 )
 
-                # --- [Temporarily Disabled] CitationVerificationAgent ---
-                citation_verification = None
-
                 # --- Assembly & Persistence ---
                 current_agent = "Persistence"
                 report = ResearchReport(
@@ -1027,7 +1002,6 @@ class ResearchPipeline:
                     papers=papers,
                     units=units,
                     concepts=concepts,
-                    citation_verification=citation_verification,
                     outline=outline,
                     synthesis=synthesis,
                     related_work_markdown=draft.markdown,
