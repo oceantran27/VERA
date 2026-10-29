@@ -3,22 +3,23 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, RootModel
 
 from app.config import Settings
 from app.llm import complete_text, parse_json_payload
-from app.models import CanonicalConcept, ConceptsDraft, EntityMention, SentenceUnit
+from app.models import CanonicalConcept, ConceptDraft, ConceptsDraft, EntityMention, SentenceUnit
 
 # Bump when the prompt below, the validation rules or the block logic change: it invalidates cached graphs
 # (DEC-ARCH-24, DEC-ARCH-25, DEC-ARCH-28).
-CONCEPTS_PROMPT_VERSION = "v3"
+CONCEPTS_PROMPT_VERSION = "v5"
 CONCEPTS_ATTEMPTS = 2  # unsourced heuristic, same as the other LLM steps
 
 CONCEPT_TYPES = ("Method", "Task")
@@ -26,21 +27,21 @@ CONCEPT_TYPES = ("Method", "Task")
 # (prompt) -> raw answer text. Synchronous; tests inject fakes.
 LLMCall = Callable[[str], str]
 
-# The examples are hand-written from the definition cases of Cattan et al. (2021), not copied from SciCo's training
-# data; replace them with verbatim SciCo examples once the author has chosen them (plan.md, DEC-ARCH-24).
 CONCEPTS_PROMPT = """### 1. ROLE
-You are a Principal Scientific Knowledge Engineer and NLP Researcher specializing in scientific information extraction, multi-document cross-coreference resolution, and taxonomy induction (strictly grounded in the SciCo theoretical framework by Cattan et al., AKBC 2021).
+You are a Senior Computational Ontologist and Scholarly Knowledge Graph Specialist expert in concept coreference resolution and scientific taxonomy induction.
 
 ### 2. TASK
-Given scientific abstracts with code-marked <<TYPE>> mentions, perform two coordinated operations:
+Given academic text propositions with code-marked <<TYPE>> mentions, perform two coordinated operations:
 1. Coreference Clustering: Group all mentions that refer to the same underlying <<TYPE>> into canonical concept clusters.
 2. Taxonomic Hierarchy Resolution: Establish directed parent-child links between these concepts based on semantic entailment, forming a Directed Acyclic Graph (DAG).
 
 ### 3. CONTEXT
-- Academic Setting: You are analyzing abstracts from up to 20 computer science research papers to build a structured concept graph for a Related Work section.
-- Input Formatting: Abstracts are delineated under "Paper N" headers, segmented into numbered sentence units (e.g., `[s1] s1.1:`).
-- Pre-marked Mentions: Every <<TYPE>> mention has been pre-located and tagged deterministically by code as <m id="K">surface text</m>, where K is an integer and a mention is identified only by it.
-- Boundary Note: Mentions of other types are not marked and serve solely as background context.
+- Input: Academic computer-science propositions containing pre-marked entity mentions of type <<TYPE>>.
+- Input Structure: The text is presented under the INPUT section as a JSON array of objects, where each object has:
+  - "id": an integer identifier of the proposition unit (1 to X),
+  - "paper": the document identifier (e.g., "Paper 1"),
+  - "text": the proposition text with pre-located <<TYPE>> mentions tagged as <m id="K">surface text</m>.
+- Pre-marked Mentions: Every <<TYPE>> mention has been pre-located deterministically by code, where K is a unique integer ID. Mentions of other types are not marked and serve solely as background context.
 <<IDS>>
 <<EXISTING>>
 
@@ -48,7 +49,7 @@ Given scientific abstracts with code-marked <<TYPE>> mentions, perform two coord
 Strictly enforce the following scientific constraints and invariants:
 1. ID Completeness & Uniqueness: Every marked ID in the target list MUST appear in EXACTLY ONE concept. Never omit an ID, never duplicate an ID across concepts, and never introduce unmentioned IDs.
 2. Canonical Name Invariant: The "name" of each concept MUST be copied character-for-character from the exact surface string of one of its member mentions. Do not normalize, paraphrase, or invent abstract umbrella terms.
-3. SciCo Coreference Criterion: Two mentions belong to the same concept if they designate the same <<TYPE>> within the scientific discourse, allowing for subtle lexical variants, abbreviations defined in the abstract, or singular/plural forms (e.g., "CRF model" and "CRF tagger").
+3. Scholarly Coreference Criterion: Two mentions belong to the same concept if they designate the same <<TYPE>> within the scientific discourse, allowing for subtle lexical variants, abbreviations defined in the abstract, or singular/plural forms (e.g., "CRF model" and "CRF tagger").
 4. Semantic Entailment Hierarchy (Parent Criterion): Concept A is a parent of Concept B IF AND ONLY IF a reference to B logically entails a reference to A.
    - Example (Method): Invoking "BERT" entails invoking a "neural language model", so "neural language model" is a parent of "BERT".
    - Non-example: "BERT" does not entail "RoBERTa"; they are parallel peers (co-hyponyms) sharing a common parent, not parent and child.
@@ -58,80 +59,87 @@ Strictly enforce the following scientific constraints and invariants:
    - Parent links must NEVER form a cycle.
    - Roots & Singletons: A concept with no broader hypernym in the provided text must have an empty parent list `[]`. Isolated mentions form singleton concepts with `parents: []`.
 
-### 5. CHAIN OF THOUGHT (CoT)
-Before generating the final JSON payload, you MUST provide a structured, step-by-step analysis under the `Analysis:` header:
-- Step 1 (Inventory Verification): Confirm the target ID list and ensure all IDs are accounted for.
-- Step 2 (Contextual Coreference): Read the sentence units for each mention, distinguish polysemous terms, and cluster coreferent mentions together.
-- Step 3 (Entailment Induction): Evaluate directional entailment between clusters. Identify hypernym concepts that broader children necessarily invoke.
-- Step 4 (Integrity Audit): Verify that: (a) no cycle exists, (b) no ID is lost, and (c) all names are verbatim substrings.
+### 5. INTERNAL VERIFICATION
+Before generating output, internally verify each of the following:
+1. Confirm the target ID list and ensure all marked IDs are accounted for exactly once.
+2. Verify coreference clustering: polysemous terms are distinguished and true variants are grouped.
+3. Verify directional entailment: parents are strictly broader hypernym concepts logically entailed by children.
+4. Verify structural integrity: no cycles exist, and all concept names are verbatim substrings of their member mentions.
+Do NOT output your verification steps, planning, or reasoning.
 
 ### 6. OUTPUT FORMAT
-Write your concise reasoning under `Analysis:`. Then, output strictly ONE JSON object under `JSON:` matching the schema:
-{
-  "concepts": [
-    {
-      "id": "c1",
-      "name": "<exact text of a member mention>",
-      "mentions": [<int>, ...],
-      "parents": ["<parent concept id>", ...]
-    }
-  ]
-}
+Output strictly ONE JSON array of concept objects matching the schema:
+[
+  {
+    "id": "c1",
+    "name": "<exact text of a member mention>",
+    "mentions": [<int>, ...],
+    "parents": ["<parent concept id>", ...]
+  }
+]
 
 ### 7. EXAMPLE
 
 Example 1 (Method):
-Paper 1
-[s1]
-  s1.1: We tag entities with a <m id="1">CRF model</m> over <m id="2">BERT</m> features.
-Paper 2
-[s1]
-  s1.1: A <m id="3">CRF tagger</m> is compared with a <m id="4">neural language model</m> baseline.
-  s1.2: <m id="5">RoBERTa</m> reaches the best score.
-Analysis:
-- Inventory: IDs [1, 2, 3, 4, 5].
-- Coreference: Mention (1) "CRF model" and (3) "CRF tagger" designate the same probabilistic method -> Concept c1.
-- Entailment: Mentions (2) "BERT" and (5) "RoBERTa" each represent transformer-based instances that entail (4) "neural language model" -> c2 is parent to c3 and c4.
-- Peers: BERT and RoBERTa do not entail each other; no direct link between c3 and c4.
-JSON:
-{"concepts": [
+INPUT:
+[
+  {"id": 1, "paper": "Paper 1", "text": "We tag entities with a <m id=\\"1\\">CRF model</m> over <m id=\\"2\\">BERT</m> features."},
+  {"id": 2, "paper": "Paper 2", "text": "A <m id=\\"3\\">CRF tagger</m> is compared with a <m id=\\"4\\">neural language model</m> baseline."},
+  {"id": 3, "paper": "Paper 2", "text": "<m id=\\"5\\">RoBERTa</m> reaches the best score."}
+]
+Output:
+[
   {"id": "c1", "name": "CRF model", "mentions": [1, 3], "parents": []},
   {"id": "c2", "name": "neural language model", "mentions": [4], "parents": []},
   {"id": "c3", "name": "BERT", "mentions": [2], "parents": ["c2"]},
   {"id": "c4", "name": "RoBERTa", "mentions": [5], "parents": ["c2"]}
-]}
+]
 
 Example 2 (Task):
-Paper 1
-[s1]
-  s1.1: <m id="1">Named entity recognition</m> is a core step of <m id="2">information extraction</m>.
-Paper 2
-[s1]
-  s1.1: We study <m id="3">named-entity recognition</m> on clinical notes and <m id="4">machine translation</m> of abstracts.
-Analysis:
-- Inventory: IDs [1, 2, 3, 4].
-- Coreference: (1) "Named entity recognition" and (3) "named-entity recognition" refer to the same task -> Concept c1.
-- Entailment: Performing NER entails performing information extraction -> c2 is parent to c1. Mention (4) "machine translation" is independent.
-JSON:
-{"concepts": [
+INPUT:
+[
+  {"id": 1, "paper": "Paper 1", "text": "<m id=\\"1\\">Named entity recognition</m> is a core step of <m id=\\"2\\">information extraction</m>."},
+  {"id": 2, "paper": "Paper 2", "text": "We study <m id=\\"3\\">named-entity recognition</m> on clinical notes and <m id=\\"4\\">machine translation</m> of abstracts."}
+]
+Output:
+[
   {"id": "c1", "name": "Named entity recognition", "mentions": [1, 3], "parents": ["c2"]},
   {"id": "c2", "name": "information extraction", "mentions": [2], "parents": []},
   {"id": "c3", "name": "machine translation", "mentions": [4], "parents": []}
-]}
+]
 
 ### 8. STOP CONDITION
-Terminate generation immediately upon closing the JSON object with "}". Do NOT append any post-hoc commentary, markdown backticks, or trailing explanations.
-### ABSTRACTS
-<<UNITS>>
+Terminate generation immediately upon closing the JSON array with "]". Do NOT append any post-hoc commentary, markdown backticks, or trailing explanations.
+### INPUT
+<<INPUT>>
 """
 
 _EXISTING_BLOCK = """
-### EXISTING CONCEPTS
-Concepts already built from other mentions of these abstracts are listed below. The abstracts under ABSTRACTS are only the units that contain the ids to place now. Place each id to place: either add it to an existing concept by repeating that concept's id (name and parents may be left as they are) or create a new concept with a new id that is not in the list. A new or repeated concept may list existing concept ids as parents.
+### INPUT: EXISTING CONCEPTS
+Concepts already built from other mentions of these abstracts are listed below. The text units under INPUT are only the propositions that contain the ids to place now. Place each id to place: either add it to an existing concept by repeating that concept's id (name and parents may be left as they are) or create a new concept with a new id that is not in the list. A new or repeated concept may list existing concept ids as parents.
 <<LIST>>
 """
 
 _OTHER_BLOCKS_NOTE = " Other marked ids in the text belong to other blocks: leave them out of your answer."
+
+_JSON_PREFIX = re.compile(r"(?:^|\n)\s*(?:###\s*)?JSON:\s*", re.IGNORECASE)
+
+
+def _extract_json_text(raw: str) -> str:
+    match = _JSON_PREFIX.search(raw)
+    if match:
+        return raw[match.end() :]
+    return raw
+
+
+class _ConceptsPayload(RootModel[Union[list[ConceptDraft], ConceptsDraft]]):
+    pass
+
+
+def _extract_concepts(parsed: _ConceptsPayload) -> ConceptsDraft:
+    if isinstance(parsed.root, list):
+        return ConceptsDraft(concepts=parsed.root)
+    return parsed.root
 
 
 class ConceptGraphResult(BaseModel):
@@ -199,18 +207,11 @@ def _mark(units_by_paper: dict[str, list[SentenceUnit]], entity_type: str) -> _M
 
 
 def _render(lines: list[_Line]) -> str:
-    out: list[str] = []
-    paper: Optional[int] = None
-    sentence: Optional[int] = None
-    for line in lines:
-        if line.paper_no != paper:
-            paper, sentence = line.paper_no, None
-            out.append(f"Paper {paper}")
-        if line.sentence_id != sentence:
-            sentence = line.sentence_id
-            out.append(f"[s{sentence}]")
-        out.append(f"  {line.unit_id}: {line.text}")
-    return "\n".join(out)
+    payload = [
+        {"id": i, "paper": f"Paper {line.paper_no}", "text": line.text}
+        for i, line in enumerate(lines, start=1)
+    ]
+    return json.dumps(payload, indent=2, ensure_ascii=False)
 
 
 def _build_prompt(entity_type: str, lines: list[_Line], ids_note: str, existing: str = "") -> str:
@@ -218,7 +219,7 @@ def _build_prompt(entity_type: str, lines: list[_Line], ids_note: str, existing:
         CONCEPTS_PROMPT.replace("<<TYPE>>", entity_type)
         .replace("<<IDS>>", ids_note)
         .replace("<<EXISTING>>", existing)
-        .replace("<<UNITS>>", _render(lines))
+        .replace("<<INPUT>>", _render(lines))
     )
 
 
@@ -423,7 +424,7 @@ def _run_block(
         try:
             counters["calls"] += 1
             counters["prompt_chars"] += len(prompt)
-            draft = parse_json_payload(llm(prompt), ConceptsDraft)
+            draft = _extract_concepts(parse_json_payload(_extract_json_text(llm(prompt)), _ConceptsPayload))
             _apply(draft, block_ids, attempt_state, attempt_assigned, attempt_counters)
             if attempt_assigned == assigned:
                 raise ValueError("answer places none of the marked mention ids")
@@ -453,7 +454,8 @@ def _run_block(
         try:
             counters["calls"] += 1
             counters["prompt_chars"] += len(reask_prompt)
-            _apply(parse_json_payload(llm(reask_prompt), ConceptsDraft), block_ids, state, assigned, counters)
+            draft = _extract_concepts(parse_json_payload(_extract_json_text(llm(reask_prompt)), _ConceptsPayload))
+            _apply(draft, block_ids, state, assigned, counters)
         except Exception as exc:  # what stays unplaced becomes singletons
             counters["reask_failed"] = True
             warnings.append(f"Concept graph ({entity_type}): re-ask for missing ids failed: {exc}")

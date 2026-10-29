@@ -108,6 +108,24 @@ def test_graph_clusters_parents_definitions_and_concept_ids_on_mentions():
     assert len(llm.prompts["Method"]) == 1 and len(llm.prompts["Task"]) == 1
 
 
+def test_graph_accepts_direct_json_array_output():
+    # Directly returned JSON array instead of {"concepts": [...]}
+    method_array = [
+        {"id": "c1", "name": "CRF model", "mentions": [1, 3], "parents": []},
+        {"id": "c2", "name": "neural language model", "mentions": [4], "parents": []},
+        {"id": "c3", "name": "BERT", "mentions": [2], "parents": ["c2"]},
+    ]
+    task_array = [{"id": "c1", "name": "named entity recognition", "mentions": [1, 2], "parents": []}]
+    llm = FakeLLM(method=[method_array], task=[task_array])
+    result = build_concept_graph(_papers(), _settings(), llm=llm)
+
+    assert not result.graph_dropped and not result.warnings
+    concepts = _by_name(result)
+    assert set(concepts) == {"method-1", "method-2", "method-3", "task-1"}
+    assert [m.text for m in concepts["method-1"].member_mentions] == ["CRF model", "CRF tagger"]
+    assert concepts["method-3"].parent_concept_ids == ["method-2"]
+
+
 def test_validation_repairs_and_counts_bad_answers():
     method = {
         "concepts": [
