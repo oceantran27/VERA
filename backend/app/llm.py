@@ -102,9 +102,19 @@ def parse_json_payload(raw_text: str, schema: type[BaseModel]) -> BaseModel:
         if match:
             text = match.group(1).strip()
 
-    start = text.find("{")
-    end = text.rfind("}")
-    if start == -1 or end == -1 or end < start:
+    start_brace = text.find("{")
+    start_bracket = text.find("[")
+
+    if start_brace != -1 and (start_bracket == -1 or start_brace < start_bracket):
+        start = start_brace
+        end = text.rfind("}")
+    elif start_bracket != -1:
+        start = start_bracket
+        end = text.rfind("]")
+    else:
+        raise ValueError(f"Model output did not contain JSON: {raw_text}")
+
+    if end == -1 or end < start:
         raise ValueError(f"Model output did not contain JSON: {raw_text}")
 
     json_str = text[start : end + 1]

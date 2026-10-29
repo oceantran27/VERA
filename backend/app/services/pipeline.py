@@ -737,7 +737,6 @@ class ResearchPipeline:
                         "units_by_role": {
                             rtype.value: sum(1 for u in units if u.role == rtype) for rtype in RhetoricalType
                         },
-                        "fallback_units": sum(1 for u in units if u.fallback),
                         "units": units,
                     },
                     summary_msg=f"Extracted {len(units)} sentence units from {len(papers)} papers",

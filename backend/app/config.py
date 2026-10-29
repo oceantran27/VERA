@@ -38,16 +38,12 @@ class Settings(BaseSettings):
     outline_enabled: bool = Field(default=True, alias="OUTLINE_ENABLED")
     outline_model: str = Field(default="", alias="OUTLINE_MODEL")
     outline_cache_path: Optional[str] = Field(default="data/outlines.json", alias="OUTLINE_CACHE_PATH")
-    # DEC-ARCH-20: LLM decomposition of an abstract into gated sentence units. An empty UNITS_MODEL uses LLM_MODEL.
-    # Results are cached by (prompt version, model, abstract hash).
+    # DEC-ARCH-20: LLM rewrite of an abstract into sentence units. An empty UNITS_MODEL uses LLM_MODEL.
     units_model: str = Field(default="", alias="UNITS_MODEL")
-    units_cache_path: Optional[str] = Field(default="data/sentence_units.json", alias="UNITS_CACHE_PATH")
     # DEC-ARCH-23: LLM roles over sentence units. An empty ROLES_MODEL uses LLM_MODEL.
     roles_model: str = Field(default="", alias="ROLES_MODEL")
-    roles_cache_path: Optional[str] = Field(default="data/sentence_roles.json", alias="ROLES_CACHE_PATH")
     # DEC-ARCH-23: LLM mentions over sentence units. An empty MENTIONS_MODEL uses LLM_MODEL.
     mentions_model: str = Field(default="", alias="MENTIONS_MODEL")
-    mentions_cache_path: Optional[str] = Field(default="data/sentence_mentions.json", alias="MENTIONS_CACHE_PATH")
     # DEC-ARCH-24: P3 LLM concept graph over sentence units (concept_graph.py). An empty CONCEPTS_MODEL uses LLM_MODEL.
     concepts_model: str = Field(default="", alias="CONCEPTS_MODEL")
     concepts_cache_path: Optional[str] = Field(default="data/concept_graph.json", alias="CONCEPTS_CACHE_PATH")

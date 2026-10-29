@@ -5,7 +5,7 @@ from enum import Enum
 from typing import Any, Literal, Optional
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class Paper(BaseModel):
@@ -55,16 +55,8 @@ class Claim(BaseModel):
     entities: list[EntityMention] = Field(default_factory=list)
 
 
-class UnitLink(BaseModel):
-    """Link of a sentence unit to the previous unit of the same sentence (DEC-ARCH-20)."""
-
-    to: str
-    marker: str  # the connective verbatim from the parent sentence
-    relation: Optional[str] = None  # low-trust label from a closed list, never used for decisions
-
-
 class SentenceUnit(BaseModel):
-    """A gated, self-contained clause tied to exactly one original sentence (DEC-ARCH-20, design §2.1)."""
+    """A self-contained rewrite of one clause of exactly one original sentence (DEC-ARCH-20, design §2.1)."""
 
     unit_id: str  # for example "s2.1"
     paper_id: str
@@ -72,57 +64,8 @@ class SentenceUnit(BaseModel):
     parent_start: int  # offsets of the parent sentence in the original abstract
     parent_end: int
     text: str
-    from_spans: list[tuple[int, int]] = Field(default_factory=list)  # verbatim fragments, offsets in the abstract
-    link: Optional[UnitLink] = None
     role: Optional[RhetoricalType] = None  # filled by P1
     mentions: list[EntityMention] = Field(default_factory=list)  # filled by P2; spans are offsets in `text`
-    fallback: bool = False  # the unit is the original sentence because the gate failed
-
-
-class UnitLinkDraft(BaseModel):
-    to: str
-    marker: str
-    relation: Optional[str] = None
-
-
-class UnitDraft(BaseModel):
-    """Raw LLM unit: ids and verbatim strings only, never offsets."""
-
-    model_config = ConfigDict(populate_by_name=True)
-
-    id: str
-    text: str
-    from_: list[str] = Field(default_factory=list, alias="from")
-    link: Optional[UnitLinkDraft] = None
-
-
-class SentenceDraft(BaseModel):
-    id: str
-    units: list[UnitDraft]
-
-
-class UnitsDraft(BaseModel):
-    """Raw LLM answer of the sentence-unit step, before the gate."""
-
-    sentences: list[SentenceDraft]
-
-
-class RolesDraft(BaseModel):
-    """Raw LLM answer of the sentence-role step: unit id -> label string, validated by code."""
-
-    roles: dict[str, str]
-
-
-class MentionDraft(BaseModel):
-    """Raw LLM mention: unit id and verbatim text, never offsets."""
-
-    unit: str
-    text: str
-    type: str
-
-
-class MentionsDraft(BaseModel):
-    mentions: list[MentionDraft] = Field(default_factory=list)
 
 
 class ConceptDraft(BaseModel):
