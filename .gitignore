@@ -24,10 +24,6 @@ backend/app/evaluation/data/*
 **/evaluation/data/*
 # keep the central 45 CS/AI benchmark questions under version control
 !backend/app/evaluation/data/benchmark_questions.json
-# keep the fixed few-shot NLI judge exemplars under version control
-!backend/app/evaluation/data/exemplars/
-backend/app/evaluation/data/exemplars/*
-!backend/app/evaluation/data/exemplars/*.json
 # keep the small hand-labeled span audit files (P2 span quality, DEC-MODEL-07) and gold blind set under version control
 !backend/app/evaluation/data/phase2/
 backend/app/evaluation/data/phase2/*

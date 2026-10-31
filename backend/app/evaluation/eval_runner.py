@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Benchmark Suite Runner: scores the saved reports of one arm (Tier 1 structure, Tier 2 judge) and writes
-`results_<arm>.json`, the input of `app.evaluation.eval_compare`. Each report is scored `--repeats` times (DEC-EVAL-04)."""
+"""Benchmark Suite Runner: scores the saved reports of one arm (deterministic Tier 1 structure
+and multi-source synthesis metrics) and writes `results_<arm>.json`, the input of
+`app.evaluation.eval_compare` (DEC-EVAL-18).
+"""
 
 from __future__ import annotations
 
@@ -12,11 +14,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from app.config import Settings, get_settings
-from app.evaluation.context_validator import ContextValidatorEngine
-from app.evaluation.eval_compare import report_metrics
-from app.evaluation.exemplar_store import FixedExemplarStore
-from app.evaluation.integrity_checker import evaluate_structural_integrity
-from app.evaluation.semantic_checker import evaluate_full_report
+from app.evaluation.integrity_checker import evaluate_full_report, evaluate_structural_integrity
 from app.models import ResearchReport
 from app.store import SQLiteReportStore
 
@@ -31,16 +29,20 @@ def calculate_metrics_group(reports: list[dict[str, Any]]) -> dict[str, Any]:
             "mean_bc": 0.0,
             "mean_pcr": 0.0,
             "rsp_parity_rate": 0.0,
-            "mean_citation_precision": 0.0,
-            "mean_citation_recall": 0.0,
+            "mean_multi_paper_share": 0.0,
+            "mean_citation_density": 0.0,
+            "mean_words": 0.0,
+            "mean_cited_sentences": 0.0,
         }
 
     mean_vcr = sum(r["vcr"] for r in reports) / n
     mean_bc = sum(r["bc"] for r in reports) / n
     mean_pcr = sum(r["pcr"] for r in reports) / n
     mean_rsp = sum(1 for r in reports if r["rsp"]) / n
-    mean_cp = sum(r["cp"] for r in reports) / n
-    mean_cr = sum(r["cr"] for r in reports) / n
+    mean_mps = sum(r.get("multi_paper_share", 0.0) or 0.0 for r in reports) / n
+    mean_cd = sum(r.get("citation_density", 0.0) or 0.0 for r in reports) / n
+    mean_words = sum(r.get("words", 0.0) or 0.0 for r in reports) / n
+    mean_cs = sum(r.get("cited_sentences", 0.0) or 0.0 for r in reports) / n
 
     return {
         "sample_count": n,
@@ -48,8 +50,10 @@ def calculate_metrics_group(reports: list[dict[str, Any]]) -> dict[str, Any]:
         "mean_bc": round(mean_bc, 4),
         "mean_pcr": round(mean_pcr, 4),
         "rsp_parity_rate": round(mean_rsp, 4),
-        "mean_citation_precision": round(mean_cp, 4),
-        "mean_citation_recall": round(mean_cr, 4),
+        "mean_multi_paper_share": round(mean_mps, 4),
+        "mean_citation_density": round(mean_cd, 4),
+        "mean_words": round(mean_words, 2),
+        "mean_cited_sentences": round(mean_cs, 2),
     }
 
 
@@ -57,10 +61,9 @@ def save_detailed_evaluation_log(
     detailed_eval_records: list[dict[str, Any]],
     overall_metrics: dict[str, Any],
     domain_breakdown: dict[str, dict[str, Any]],
-    evaluator_model: str = "gemini/gemini-2.5-flash",
     log_dir: str = "logs/evaluations",
 ) -> Path:
-    """Save full hierarchical sentence-level and paper-level evaluation trace to JSON."""
+    """Save full structural and synthesis evaluation trace to JSON."""
     dir_path = Path(log_dir)
     dir_path.mkdir(parents=True, exist_ok=True)
 
@@ -69,7 +72,6 @@ def save_detailed_evaluation_log(
 
     payload = {
         "benchmark_timestamp": datetime.now(timezone.utc).isoformat(),
-        "evaluator_model": evaluator_model,
         "sample_count": len(detailed_eval_records),
         "overall_metrics": overall_metrics,
         "domain_breakdown": domain_breakdown,
@@ -89,9 +91,9 @@ async def run_benchmark(
     limit: Optional[int] = None,
     log_dir: str = "logs/evaluations",
     arm: str = "arm",
-    repeats: int = 3,
+    repeats: int = 1,
 ) -> dict[str, Any]:
-    """Evaluate the benchmark reports of one arm against Tier 1 and Tier 2 criteria; the judge runs `repeats` times."""
+    """Evaluate benchmark reports of one arm against deterministic structural and synthesis criteria."""
     q_path = Path(questions_file)
     if not q_path.exists():
         print(f"[ERROR] Benchmark questions file not found at: {q_path.resolve()}")
@@ -110,13 +112,8 @@ async def run_benchmark(
         print("Run 'python run_benchmark_pipeline.py' first to generate benchmark reports.")
         return {}
 
-    # Map question text (normalized) to benchmark metadata
-    bm_lookup = {q["question"].strip().lower(): q for q in questions}
-
     # Fetch full report objects from DB matching benchmark questions
     matched_pairs: list[tuple[dict[str, str], ResearchReport]] = []
-    
-    # We want to find a report for each benchmark question
     for q_item in questions:
         target_q = q_item["question"].strip().lower()
         matched_report: Optional[ResearchReport] = None
@@ -143,14 +140,8 @@ async def run_benchmark(
     print(f"Matched reports:     {len(matched_pairs)} / {len(questions)}")
     print(f"Database source:     {db_path}")
     print(f"Output target:       {output_file}")
-    print(f"Evaluator LLM:       gemini/gemini-2.5-flash (VeriFact-CoT), {repeats} repeat(s)")
-    print("AI judge not calibrated (DEC-EVAL-14): internal reference only.")
+    print(f"Evaluation mode:     Deterministic Structural & Multi-Source Synthesis")
     print("=" * 75)
-
-    print("\n[INFO] Loading Fixed Few-Shot Exemplar Store (CS-domain only)...")
-    exemplar_store = FixedExemplarStore()
-    exemplar_store.load_exemplars()
-    validator = ContextValidatorEngine()
 
     reports_evaluated: list[dict[str, Any]] = []
     detailed_eval_records: list[dict[str, Any]] = []
@@ -162,24 +153,19 @@ async def run_benchmark(
 
         print(f"\n[{idx:02d}/{len(matched_pairs)}] Evaluating {q_id} [{domain.upper()}] - {topic}")
         print(f"  Report ID: {report.id}")
-        print(f"  Evaluating Tier 1 (Structural) & Tier 2 (Semantic VeriFact-CoT)...")
 
-        repeat_evals = [
-            await evaluate_full_report(report=report, exemplar_store=exemplar_store, validator_engine=validator)
-            for _ in range(max(1, repeats))
-        ]
-        full_eval = repeat_evals[-1]  # structure is deterministic; the judge scores are averaged over the repeats
+        full_eval = evaluate_full_report(report)
+        scores = full_eval.structural_scores
+        extra = full_eval.synthesis_metrics
 
-        vcr = full_eval.structural_scores.valid_citation_ratio
-        bc = full_eval.structural_scores.bibliography_coverage
-        pcr = full_eval.structural_scores.phantom_citation_rate
-        rsp = full_eval.structural_scores.reference_section_parity
-        cp = sum(e.semantic_scores.citation_precision for e in repeat_evals) / len(repeat_evals)
-        cr = sum(e.semantic_scores.citation_recall for e in repeat_evals) / len(repeat_evals)
-        _, parsed = evaluate_structural_integrity(report)
-        extra = report_metrics(report, parsed)
+        vcr = scores.valid_citation_ratio
+        bc = scores.bibliography_coverage
+        pcr = scores.phantom_citation_rate
+        rsp = scores.reference_section_parity
+        mps = extra.get("multi_paper_share", 0.0) or 0.0
+        cd = extra.get("citation_density", 0.0) or 0.0
 
-        print(f"  -> Scores: VCR={vcr*100:.1f}% | BC={bc*100:.1f}% | RSP={'TRUE' if rsp else 'FALSE'} | CP={cp:.3f} | CR={cr:.3f}")
+        print(f"  -> Scores: VCR={vcr*100:.1f}% | BC={bc*100:.1f}% | RSP={'TRUE' if rsp else 'FALSE'} | Multi-Paper Share={mps*100:.1f}% | Citation Density={cd:.2f}")
 
         reports_evaluated.append({
             "question_id": q_id,
@@ -191,19 +177,10 @@ async def run_benchmark(
             "bc": bc,
             "pcr": pcr,
             "rsp": rsp,
-            "cp": cp,
-            "cr": cr,
-            "repeat_cp": [e.semantic_scores.citation_precision for e in repeat_evals],
-            "repeat_cr": [e.semantic_scores.citation_recall for e in repeat_evals],
-            "total_claims": full_eval.semantic_scores.total_claims_evaluated,
-            "supported_claims": full_eval.semantic_scores.supported_claims_count,
-            "total_attributions": full_eval.semantic_scores.total_attributions_evaluated,
-            "supported_attributions": full_eval.semantic_scores.supported_attributions_count,
             **extra,
         })
 
-        # Deep BC Analysis: collect uncited paper details
-        uncited_labels = full_eval.structural_scores.parity_details.get("uncited_body_labels", [])
+        uncited_labels = scores.parity_details.get("uncited_body_labels", [])
         uncited_papers: list[dict[str, Any]] = []
         for u_label in uncited_labels:
             ref_entry = next((r for r in report.references if r.label == u_label), None)
@@ -221,32 +198,6 @@ async def run_benchmark(
                     "abstract": matching_paper.abstract if matching_paper else "",
                 })
 
-        # Deep CP & CR Analysis: sentence-level CoT reasoning and premise trace
-        sentence_traces: list[dict[str, Any]] = []
-        for s_eval in full_eval.sentence_evaluations:
-            attributions_data: list[dict[str, Any]] = []
-            for a in s_eval.attributions:
-                attributions_data.append({
-                    "citation_label": a.citation_label,
-                    "paper_id": a.paper_id,
-                    "paper_title": a.paper_title,
-                    "premise_text": a.premise_text,
-                    "verdict": a.verdict,
-                    "confidence": a.confidence,
-                    "cot_reasoning": a.cot_reasoning,
-                    "evidence_snippet": a.evidence_snippet,
-                })
-
-            sentence_traces.append({
-                "sentence_id": s_eval.sentence_id,
-                "raw_text": s_eval.raw_text,
-                "clean_hypothesis": s_eval.clean_hypothesis,
-                "citation_labels": s_eval.citation_labels,
-                "has_valid_support": s_eval.has_valid_support,
-                "sentence_precision": round(s_eval.sentence_precision, 4),
-                "attributions": attributions_data,
-            })
-
         detailed_eval_records.append({
             "question_id": q_id,
             "domain": domain,
@@ -258,28 +209,18 @@ async def run_benchmark(
                 "bc": bc,
                 "pcr": pcr,
                 "rsp": rsp,
-                "cp": cp,
-                "cr": cr,
-                "total_claims": full_eval.semantic_scores.total_claims_evaluated,
-                "supported_claims": full_eval.semantic_scores.supported_claims_count,
-                "total_attributions": full_eval.semantic_scores.total_attributions_evaluated,
-                "supported_attributions": full_eval.semantic_scores.supported_attributions_count,
-                "contradicted_attributions": full_eval.semantic_scores.contradicted_attributions_count,
-                "neutral_attributions": full_eval.semantic_scores.neutral_attributions_count,
+                **extra,
             },
             "bc_analysis": {
-                "cited_paper_count": full_eval.structural_scores.cited_paper_count,
-                "available_paper_count": full_eval.structural_scores.available_paper_count,
-                "cited_labels": full_eval.structural_scores.parity_details.get("cited_body_labels", []),
+                "cited_paper_count": scores.cited_paper_count,
+                "available_paper_count": scores.available_paper_count,
+                "cited_labels": scores.parity_details.get("cited_body_labels", []),
                 "uncited_papers": uncited_papers,
             },
-            "cp_cr_sentence_traces": sentence_traces,
         })
 
-    # 1. Overall Metrics
     overall_metrics = calculate_metrics_group(reports_evaluated)
 
-    # 2. Domain-stratified Breakdown
     domain_groups: dict[str, list[dict[str, Any]]] = {}
     for r in reports_evaluated:
         d = r["domain"]
@@ -289,22 +230,20 @@ async def run_benchmark(
     for d, group_reports in sorted(domain_groups.items()):
         domain_breakdown[d] = calculate_metrics_group(group_reports)
 
-    # 3. Final Summary Structure
     summary = {
         "benchmark_timestamp": datetime.now(timezone.utc).isoformat(),
-        "evaluator_model": "gemini/gemini-2.5-flash",
         "sample_count": len(reports_evaluated),
         "overall_metrics": overall_metrics,
         "domain_breakdown": domain_breakdown,
         "arm": arm,
-        "repeats": repeats,
         "scorecard": {
             "configuration": arm,
             "VCR": f"{overall_metrics['mean_vcr'] * 100:.1f}%",
             "BC": f"{overall_metrics['mean_bc'] * 100:.1f}%",
+            "PCR": f"{overall_metrics['mean_pcr'] * 100:.1f}%",
             "RSP": f"{overall_metrics['rsp_parity_rate'] * 100:.1f}%",
-            "Citation_Precision_CP": f"{overall_metrics['mean_citation_precision']:.3f}",
-            "Citation_Recall_CR": f"{overall_metrics['mean_citation_recall']:.3f}",
+            "Multi_Paper_Share": f"{overall_metrics['mean_multi_paper_share'] * 100:.1f}%",
+            "Citation_Density": f"{overall_metrics['mean_citation_density']:.2f}",
         },
         "detailed_reports": reports_evaluated,
     }
@@ -314,16 +253,13 @@ async def run_benchmark(
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2, ensure_ascii=False)
 
-    # 4. Save detailed debugging log (silent in background)
     log_file_path = save_detailed_evaluation_log(
         detailed_eval_records=detailed_eval_records,
         overall_metrics=overall_metrics,
         domain_breakdown=domain_breakdown,
-        evaluator_model="gemini/gemini-2.5-flash",
         log_dir=log_dir,
     )
 
-    # Print Final Scorecard
     print("\n" + "=" * 75)
     print(f"      VERA BENCHMARK SUMMARY REPORT  [{arm}]")
     print("=" * 75)
@@ -332,12 +268,13 @@ async def run_benchmark(
     print(f"Bibliography Coverage (BC):  {overall_metrics['mean_bc'] * 100:.1f}%")
     print(f"Phantom Citation Rate (PCR): {overall_metrics['mean_pcr'] * 100:.1f}%")
     print(f"Ref Section Parity (RSP):    {overall_metrics['rsp_parity_rate'] * 100:.1f}%")
-    print(f"Citation Precision (CP):     {overall_metrics['mean_citation_precision']:.3f} (AutoSurvey: 0.623, DeepSurvey: 0.681)")
-    print(f"Citation Recall (CR):        {overall_metrics['mean_citation_recall']:.3f} (AutoSurvey: 0.648, DeepSurvey: 0.728)")
+    print(f"Multi-Paper Share:           {overall_metrics['mean_multi_paper_share'] * 100:.1f}%")
+    print(f"Citation Density:            {overall_metrics['mean_citation_density']:.2f}")
+    print(f"Mean Words:                  {overall_metrics['mean_words']:.1f}")
     print("-" * 75)
     print("DOMAIN-STRATIFIED BREAKDOWN:")
     for d, m in domain_breakdown.items():
-        print(f"  • {d.upper():<14} ({m['sample_count']:02d} samples): CP = {m['mean_citation_precision']:.3f} | CR = {m['mean_citation_recall']:.3f} | BC = {m['mean_bc']*100:.1f}%")
+        print(f"  • {d.upper():<14} ({m['sample_count']:02d} samples): Multi-Paper Share = {m['mean_multi_paper_share']*100:.1f}% | BC = {m['mean_bc']*100:.1f}%")
     print("=" * 75)
     print(f"Results saved to:      {out_path.resolve()}")
     print(f"Detailed trace log:    {log_file_path.resolve()}\n")
@@ -360,8 +297,8 @@ def main() -> None:
     parser.add_argument(
         "--repeats",
         type=int,
-        default=3,
-        help="Số lần chấm judge cho mỗi report; điểm CP/CR là trung bình (mặc định 3).",
+        default=1,
+        help="Số lần chạy đánh giá (giữ tương thích tham số; đánh giá cấu trúc là tất định).",
     )
     parser.add_argument(
         "--questions-file",

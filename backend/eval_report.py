@@ -4,22 +4,16 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import sys
 from typing import Optional
 
 from app.config import Settings
 from app.evaluation import (
-    ContextValidatorEngine,
+    FullCitationEvaluationReport,
     ParsedMarkdownReport,
     StructuralIntegrityScores,
     evaluate_full_report,
     evaluate_structural_integrity,
-)
-from app.evaluation.eval_models import (
-    FullCitationEvaluationReport,
-    SemanticReliabilityScores,
-    SentenceAttributionEval,
 )
 from app.models import ResearchReport
 from app.store import SQLiteReportStore
@@ -29,8 +23,7 @@ def format_report_evaluation(
     report: ResearchReport,
     scores: StructuralIntegrityScores,
     parsed: ParsedMarkdownReport,
-    semantic_scores: Optional[SemanticReliabilityScores] = None,
-    sentence_evals: Optional[list[SentenceAttributionEval]] = None,
+    synthesis_metrics: Optional[dict[str, Optional[float]]] = None,
     verbose: bool = False,
 ) -> str:
     """Format evaluation results into a clean terminal report."""
@@ -47,8 +40,8 @@ def format_report_evaluation(
     lines.append(f"Paper Pool:   {len(report.papers)} papers retrieved")
     lines.append(sub_sep)
 
-    # 1. Tier 1 Scorecard
-    lines.append("1. BẢNG ĐIỂM TẦNG 1: TÍNH TOÀN VẸN CẤU TRÚC (STRUCTURAL INTEGRITY):")
+    # 1. Structural Integrity Scorecard
+    lines.append("1. BẢNG ĐIỂM TÍNH TOÀN VẸN CẤU TRÚC (STRUCTURAL INTEGRITY):")
     vcr_pct = scores.valid_citation_ratio * 100
     bc_pct = scores.bibliography_coverage * 100
     pcr_pct = scores.phantom_citation_rate * 100
@@ -63,19 +56,21 @@ def format_report_evaluation(
     lines.append(f"  • Reference Section Parity (RSP): {'TRUE':<6}  {rsp_status}  (Khớp mục ## References)")
     lines.append(sub_sep)
 
-    # 2. Tier 2 Scorecard (if available)
-    if semantic_scores is not None:
-        lines.append("2. BẢNG ĐIỂM TẦNG 2: ĐỘ TIN CẬY NGỮ NGHĨA (SEMANTIC RELIABILITY):")
-        cp_pct = semantic_scores.citation_precision * 100
-        cr_pct = semantic_scores.citation_recall * 100
+    # 2. Multi-source Synthesis Scorecard
+    if synthesis_metrics:
+        lines.append("2. BẢNG ĐIỂM TỔNG HỢP ĐA NGUỒN & CHẤT LƯỢNG (SYNTHESIS & TRACE):")
+        mps = synthesis_metrics.get("multi_paper_share", 0.0) or 0.0
+        cd = synthesis_metrics.get("citation_density", 0.0) or 0.0
+        words = synthesis_metrics.get("words", 0.0) or 0.0
+        cited_s = synthesis_metrics.get("cited_sentences", 0.0) or 0.0
+        leakage = synthesis_metrics.get("leakage_rate")
 
-        cp_status = "[PASS]" if semantic_scores.citation_precision >= 0.7 else "[WARN]"
-        cr_status = "[PASS]" if semantic_scores.citation_recall >= 0.7 else "[WARN]"
-
-        lines.append(f"  • Citation Precision (CP):        {cp_pct:5.1f}%  {cp_status}  ({semantic_scores.supported_attributions_count}/{semantic_scores.total_attributions_evaluated} trích dẫn được support)")
-        lines.append(f"  • Citation Recall (CR):           {cr_pct:5.1f}%  {cr_status}  ({semantic_scores.supported_claims_count}/{semantic_scores.total_claims_evaluated} câu có căn cứ hợp lệ)")
-        lines.append(f"  • Contradiction Findings:         {semantic_scores.contradicted_attributions_count:<5}  [INFO]  (Số trích dẫn bị mâu thuẫn/refuted)")
-        lines.append(f"  • Neutral / Unsupported Citations: {semantic_scores.neutral_attributions_count:<5}  [INFO]  (Số trích dẫn thiếu căn cứ)")
+        lines.append(f"  • Multi-Paper Sentence Share:     {mps*100:5.1f}%  [INFO]  (Tỷ lệ câu tổng hợp >= 2 bài)")
+        lines.append(f"  • Citation Density:               {cd:5.2f}   [INFO]  (Số nhãn cite / câu)")
+        lines.append(f"  • Cited Sentences:                {int(cited_s):<5}  [INFO]  (Số câu mang trích dẫn)")
+        lines.append(f"  • Total Words:                    {int(words):<5}  [INFO]  (Độ dài thân bài)")
+        if leakage is not None:
+            lines.append(f"  • Section Leakage Rate:           {leakage*100:5.1f}%  [INFO]  (Trích dẫn ngoài phân mục)")
         lines.append(sub_sep)
 
     # 3. References Parity Details
@@ -108,21 +103,12 @@ def format_report_evaluation(
     # 5. Verbose Sentence-level breakdown
     if verbose:
         lines.append(sub_sep)
-        lines.append(f"5. BÓC TÁCH TỪNG CÂU & NLI VERDICT ({len(parsed.sentences)} CÂU):")
-        sentence_eval_map = {s.sentence_id: s for s in (sentence_evals or [])}
-
+        lines.append(f"5. BÓC TÁCH TỪNG CÂU VÀ TRÍCH DẪN ({len(parsed.sentences)} CÂU):")
         for s in parsed.sentences:
             cite_str = f"[{', '.join(s.citation_labels)}]" if s.citation_labels else "[Không cite]"
             lines.append(f"  [{s.sentence_id:02d}] {cite_str}")
             lines.append(f"       Raw:   {s.text}")
             lines.append(f"       Clean: {s.clean_text}")
-
-            s_eval = sentence_eval_map.get(s.sentence_id)
-            if s_eval and s_eval.attributions:
-                for attr in s_eval.attributions:
-                    verdict_mark = "✓" if attr.verdict == "SUPPORTS" else ("✗" if attr.verdict == "CONTRADICTS" else "•")
-                    lines.append(f"       -> [{attr.citation_label}] {verdict_mark} {attr.verdict} (conf: {attr.confidence:.2f})")
-                    lines.append(f"          Reasoning: {attr.cot_reasoning}")
 
     lines.append(sep)
     return "\n".join(lines)
@@ -144,40 +130,29 @@ def list_reports(store: SQLiteReportStore, limit: int = 10) -> None:
         print(f"{idx:<3} {s.id:<38} {s.paper_count:<7} {dt_str:<20}")
         print(f"    Q: {s.question}")
         print("-" * 80)
-    print("\nĐể đánh giá báo cáo nào, hãy chạy: python eval_report.py <report_id> [--tier 1|2|all]")
+    print("\nĐể đánh giá báo cáo nào, hãy chạy: python eval_report.py <report_id>")
 
 
-async def evaluate_and_print(
+def evaluate_and_print(
     report: ResearchReport,
-    tier: str,
     verbose: bool,
 ) -> None:
-    """Run evaluation based on selected tier."""
-    if tier == "1":
-        scores, parsed = evaluate_structural_integrity(report)
-        output = format_report_evaluation(report, scores, parsed, verbose=verbose)
-        print(output)
-    else:
-        print("[INFO] Đang khởi chạy Tầng 2 Semantic Reliability (gemini/gemini-2.5-flash)...")
-        full_eval: FullCitationEvaluationReport = await evaluate_full_report(report)
-        scores = full_eval.structural_scores
-        parsed = ParsedMarkdownReport(body_text="", sentences=[])
-        # Generate parsed representation for verbose
-        _, parsed = evaluate_structural_integrity(report)
-        output = format_report_evaluation(
-            report=report,
-            scores=scores,
-            parsed=parsed,
-            semantic_scores=full_eval.semantic_scores,
-            sentence_evals=full_eval.sentence_evaluations,
-            verbose=verbose,
-        )
-        print(output)
+    """Run deterministic structural and synthesis evaluation."""
+    scores, parsed = evaluate_structural_integrity(report)
+    full_eval = evaluate_full_report(report)
+    output = format_report_evaluation(
+        report=report,
+        scores=scores,
+        parsed=parsed,
+        synthesis_metrics=full_eval.synthesis_metrics,
+        verbose=verbose,
+    )
+    print(output)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Đánh giá độ tin cậy trích dẫn (Tầng 1 & Tầng 2) cho báo cáo trong DB."
+        description="Đánh giá tính toàn vẹn cấu trúc và tổng hợp đa nguồn cho báo cáo trong DB."
     )
     parser.add_argument(
         "report_id",
@@ -188,9 +163,8 @@ def main() -> None:
     parser.add_argument(
         "-t",
         "--tier",
-        choices=["1", "2", "all"],
-        default="all",
-        help="Chọn tầng đánh giá: 1 (Structural Integrity), 2 (Semantic Reliability), all (Cả hai). Mặc định là all.",
+        default=None,
+        help="Không còn sử dụng (giữ tương thích CLI; hệ thống đánh giá cấu trúc và tổng hợp tự động).",
     )
     parser.add_argument(
         "-l",
@@ -202,7 +176,7 @@ def main() -> None:
         "-v",
         "--verbose",
         action="store_true",
-        help="Hiển thị chi tiết từng câu văn, lý luận CoT và phán quyết NLI.",
+        help="Hiển thị chi tiết từng câu văn và nhãn trích dẫn.",
     )
     parser.add_argument(
         "--db-path",
@@ -237,12 +211,9 @@ def main() -> None:
         print("Chạy 'python eval_report.py --list' để xem danh sách các ID hợp lệ.")
         sys.exit(1)
 
-    asyncio.run(
-        evaluate_and_print(
-            report=report,
-            tier=args.tier,
-            verbose=args.verbose,
-        )
+    evaluate_and_print(
+        report=report,
+        verbose=args.verbose,
     )
 
 

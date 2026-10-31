@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Literal, Optional
+from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from app.utils.sentence_tokenizer import ParsedSentence
@@ -39,49 +39,9 @@ class StructuralIntegrityScores(BaseModel):
     parity_details: dict[str, Any] = Field(default_factory=dict)
 
 
-VerdictType = Literal["SUPPORTS", "CONTRADICTS", "NEUTRAL"]
-
-
-class SingleCitationAttribution(BaseModel):
-    """Kết quả kiểm chứng cho 1 nhãn trích dẫn đính kèm 1 câu luận điểm."""
-    citation_label: str
-    paper_id: Optional[str] = None
-    paper_title: str
-    premise_text: str = ""
-    verdict: VerdictType
-    confidence: float
-    cot_reasoning: str
-    evidence_snippet: str
-
-
-class SentenceAttributionEval(BaseModel):
-    """Kết quả kiểm chứng toàn bộ các trích dẫn của 1 câu văn."""
-    sentence_id: int
-    raw_text: str
-    clean_hypothesis: str
-    citation_labels: list[str]
-    has_valid_support: bool  # True nếu có ít nhất 1 citation SUPPORTS (CR contribution = 1.0)
-    sentence_precision: float  # Số citation SUPPORTS / Tổng số citation trong câu (CP contribution, e.g. 1/3)
-    attributions: list[SingleCitationAttribution] = Field(default_factory=list)
-
-
-class SemanticReliabilityScores(BaseModel):
-    """Bộ chỉ số đánh giá độ tin cậy ngữ nghĩa (Tầng 2)."""
-    citation_precision: float  # CP (Tổng SUPPORTS attributions / Tổng attributions)
-    citation_recall: float  # CR (Số câu có has_valid_support=True / Tổng số câu)
-    total_claims_evaluated: int  # Tổng số câu được đánh giá
-    supported_claims_count: int  # Số câu đạt has_valid_support = True
-    total_attributions_evaluated: int  # Tổng số cặp (Câu, Nhãn cite)
-    supported_attributions_count: int  # Số cặp đạt SUPPORTS
-    contradicted_attributions_count: int  # Số cặp đạt CONTRADICTS
-    neutral_attributions_count: int  # Số cặp đạt NEUTRAL
-
-
 class FullCitationEvaluationReport(BaseModel):
-    """Báo cáo đánh giá tổng hợp cả 2 Tầng cho 1 ResearchReport."""
+    """Báo cáo đánh giá toàn vẹn cấu trúc và tổng hợp đa nguồn cho 1 ResearchReport."""
     report_id: str
     question: str
-    evaluator_model: str = "gemini/gemini-2.5-flash"
     structural_scores: StructuralIntegrityScores
-    semantic_scores: SemanticReliabilityScores
-    sentence_evaluations: list[SentenceAttributionEval] = Field(default_factory=list)
+    synthesis_metrics: dict[str, Optional[float]] = Field(default_factory=dict)

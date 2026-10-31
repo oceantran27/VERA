@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 from app.evaluation.ast_parser import parse_markdown_report
 from app.evaluation.eval_models import (
+    FullCitationEvaluationReport,
     ParsedMarkdownReport,
     ParsedReferenceEntry,
     StructuralIntegrityScores,
@@ -49,43 +50,39 @@ def verify_reference_parity(
 ) -> tuple[bool, dict[str, Any]]:
     """Verify Reference Section Parity (Citation-Aligned Parity).
 
-    Criteria:
-    1. Coverage: Every valid paper cited in the body must be listed in the ## References section.
-    2. No Phantoms: No label in ## References should be outside the valid reference pool.
-    3. Metadata Consistency: Reference titles in markdown must match ground truth titles (>= 50% token overlap).
+    Parity is satisfied iff:
+    1. Every valid paper cited in the body is present in ## References.
+    2. No phantom/hallucinated citation labels appear in ## References.
+    3. Every entry in ## References matches its expected paper title metadata.
     """
-    valid_labels = {ref.label for ref in valid_references}
+    valid_labels = {r.label for r in valid_references}
     cited_valid_labels = set(unique_body_citations).intersection(valid_labels)
-    rendered_labels = {entry.label for entry in reference_entries}
 
-    missing_in_refs = sorted(list(cited_valid_labels - rendered_labels))
-    phantom_in_refs = sorted(list(rendered_labels - valid_labels))
-    corrupted_metadata_entries = [
-        entry.label
-        for entry in reference_entries
-        if entry.label in valid_labels and not entry.is_metadata_valid
-    ]
+    ref_map = {r.label: r for r in reference_entries}
+    ref_labels = set(ref_map.keys())
+
+    missing_in_refs = cited_valid_labels - ref_labels
+    phantom_in_refs = ref_labels - valid_labels
+
+    corrupted_metadata = []
+    for label in ref_labels.intersection(valid_labels):
+        entry = ref_map[label]
+        if not entry.is_metadata_valid:
+            corrupted_metadata.append(label)
 
     is_parity = (
         len(missing_in_refs) == 0
         and len(phantom_in_refs) == 0
-        and len(corrupted_metadata_entries) == 0
+        and len(corrupted_metadata) == 0
     )
-
-    # If body has citations, references section must not be empty
-    if cited_valid_labels and not reference_entries:
-        is_parity = False
-
-    uncited_labels = sorted(list(valid_labels - cited_valid_labels))
 
     details = {
         "cited_body_labels": sorted(list(cited_valid_labels)),
-        "uncited_body_labels": uncited_labels,
-        "rendered_reference_labels": sorted(list(rendered_labels)),
-        "missing_in_references": missing_in_refs,
-        "phantom_in_references": phantom_in_refs,
-        "corrupted_metadata_labels": corrupted_metadata_entries,
-        "is_parity": is_parity,
+        "uncited_body_labels": sorted(list(valid_labels - cited_valid_labels)),
+        "reference_labels": sorted(list(ref_labels)),
+        "missing_in_references": sorted(list(missing_in_refs)),
+        "phantom_in_references": sorted(list(phantom_in_refs)),
+        "corrupted_metadata_labels": sorted(corrupted_metadata),
     }
 
     return is_parity, details
@@ -95,7 +92,7 @@ def evaluate_markdown_integrity(
     markdown_text: str,
     references: list[ReportReference],
 ) -> tuple[StructuralIntegrityScores, ParsedMarkdownReport]:
-    """Evaluate structural integrity on raw markdown text and ground truth references."""
+    """Parse markdown report and compute structural integrity metrics."""
     parsed_report = parse_markdown_report(markdown_text, references)
     valid_labels = {ref.label for ref in references}
 
@@ -137,4 +134,17 @@ def evaluate_structural_integrity(
     return evaluate_markdown_integrity(
         report.related_work_markdown,
         report.references,
+    )
+
+
+def evaluate_full_report(report: ResearchReport) -> FullCitationEvaluationReport:
+    """Evaluate structural integrity and report-level multi-source synthesis metrics deterministically."""
+    from app.evaluation.eval_compare import report_metrics
+    scores, parsed = evaluate_structural_integrity(report)
+    synthesis = report_metrics(report, parsed)
+    return FullCitationEvaluationReport(
+        report_id=report.id,
+        question=report.question,
+        structural_scores=scores,
+        synthesis_metrics=synthesis,
     )

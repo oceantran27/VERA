@@ -4,8 +4,9 @@
     cd backend && python -m app.evaluation.eval_compare --a results_baseline-flat.json --b results_vera-core.json
 
 `--a` is the baseline arm and `--b` the proposed arm; both files come from `python -m app.evaluation.eval_runner`.
-Primary: CR per question, paired Wilcoxon signed-rank, two-sided, alpha 0.05, plus the BC guardrail. Secondary metrics
-are Holm-corrected. Results are paired by question id. Negative results are printed the same way as positive ones.
+Primary: multi_paper_share (multi-source synthesis rate) per question, paired Wilcoxon signed-rank, two-sided,
+alpha 0.05, plus the BC guardrail. Secondary metrics are Holm-corrected. Results are paired by question id.
+Negative results are printed the same way as positive ones.
 """
 
 from __future__ import annotations
@@ -23,10 +24,9 @@ from app.models import ResearchReport
 
 ALPHA = 0.05
 BC_GUARDRAIL = 0.05  # the proposed arm may lose at most 5 absolute points of bibliography coverage
-PRIMARY = "cr"
-SECONDARY = ("cp", "vcr", "pcr", "citation_density", "multi_paper_share", "words")
+PRIMARY = "multi_paper_share"
+SECONDARY = ("vcr", "pcr", "citation_density", "words")
 DESCRIPTIVE = ("bc", "leakage_rate", "cited_sentences")
-NOTICE = "AI judge not calibrated (DEC-EVAL-14): internal reference only."
 
 
 def report_metrics(report: ResearchReport, parsed: ParsedMarkdownReport) -> dict[str, Optional[float]]:
@@ -123,7 +123,7 @@ def format_comparison(result: dict[str, Any], name_a: str, name_b: str) -> str:
     direction = "" if primary["delta"] is None else (" (proposed arm higher)" if primary["delta"] > 0 else " (proposed arm not higher)")
     lines = [
         f"Arms: baseline = {name_a}, proposed = {name_b}; paired questions: {primary['n']}",
-        f"Primary CR: {_fmt(primary['mean_a'])} -> {_fmt(primary['mean_b'])}, delta {_fmt(primary['delta'])}, "
+        f"Primary {PRIMARY}: {_fmt(primary['mean_a'])} -> {_fmt(primary['mean_b'])}, delta {_fmt(primary['delta'])}, "
         f"Wilcoxon p = {_fmt(primary['p'])} ({verdict} at alpha {ALPHA}){direction}",
         f"Guardrail (BC drop <= {BC_GUARDRAIL * 100:.0f} points): {'OK' if result['guardrail_ok'] else 'VIOLATED'}",
         "Secondary (Holm-adjusted p):",
@@ -135,7 +135,6 @@ def format_comparison(result: dict[str, Any], name_a: str, name_b: str) -> str:
         lines.append(f"  {metric:<18} {_fmt(r['mean_a'])} -> {_fmt(r['mean_b'])}  delta {_fmt(r['delta'])}  (n={r['n']})")
     if result["unmatched_a"] or result["unmatched_b"]:
         lines.append(f"Unmatched questions excluded: only in {name_a}: {result['unmatched_a']}; only in {name_b}: {result['unmatched_b']}")
-    lines.append(NOTICE)
     return "\n".join(lines)
 
 

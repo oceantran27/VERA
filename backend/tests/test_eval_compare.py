@@ -9,7 +9,6 @@ from app.config import Settings
 from app.evaluation import eval_compare, eval_runner
 from app.evaluation.eval_models import (
     FullCitationEvaluationReport,
-    SemanticReliabilityScores,
     StructuralIntegrityScores,
 )
 from app.models import Paper, ReportReference, ResearchReport, SynthesisOutput
@@ -38,11 +37,28 @@ def test_wilcoxon_is_one_for_identical_pairs_and_small_for_a_consistent_gain() -
 
 def _arms(gain: float, bc_drop: float = 0.0):
     ids = [f"Q{i:02d}" for i in range(1, 11)]
-    base = {q: {"cr": 0.5 + 0.01 * i, "cp": 0.5, "bc": 0.6, "vcr": 1.0, "pcr": 0.0, "citation_density": 1.2,
-                "multi_paper_share": 0.1, "words": 300, "cited_sentences": 10, "leakage_rate": None}
-            for i, q in enumerate(ids)}
-    prop = {q: {**m, "cr": m["cr"] + gain + 0.002 * i, "bc": 0.6 - bc_drop, "leakage_rate": 0.05}
-            for i, (q, m) in enumerate(base.items())}
+    base = {
+        q: {
+            "multi_paper_share": 0.1 + 0.01 * i,
+            "bc": 0.6,
+            "vcr": 1.0,
+            "pcr": 0.0,
+            "citation_density": 1.2,
+            "words": 300,
+            "cited_sentences": 10,
+            "leakage_rate": None,
+        }
+        for i, q in enumerate(ids)
+    }
+    prop = {
+        q: {
+            **m,
+            "multi_paper_share": m["multi_paper_share"] + gain + 0.002 * i,
+            "bc": 0.6 - bc_drop,
+            "leakage_rate": 0.05,
+        }
+        for i, (q, m) in enumerate(base.items())
+    }
     return _records(base), _records(prop)
 
 
@@ -54,7 +70,7 @@ def test_compare_reports_a_significant_gain_and_a_passing_guardrail() -> None:
     assert result["primary"]["delta"] > 0.1 and result["primary"]["n"] == 10
     assert result["descriptive"]["leakage_rate"]["mean_a"] is None  # the baseline has no sections
     assert result["descriptive"]["leakage_rate"]["mean_b"] == pytest.approx(0.05)
-    assert "p_holm" in result["secondary"]["cp"]
+    assert "p_holm" in result["secondary"]["vcr"]
 
 
 def test_compare_flags_a_guardrail_violation_and_a_negative_result() -> None:
@@ -65,7 +81,6 @@ def test_compare_flags_a_guardrail_violation_and_a_negative_result() -> None:
     assert result["primary"]["delta"] < 0
     text = eval_compare.format_comparison(result, "base", "vera")
     assert "VIOLATED" in text and "proposed arm not higher" in text
-    assert text.endswith(eval_compare.NOTICE)
 
 
 def test_compare_pairs_by_question_id_and_lists_unmatched() -> None:
@@ -97,7 +112,7 @@ def test_report_metrics_count_cited_sentences_density_and_words() -> None:
     assert metrics["leakage_rate"] == 0.25 and metrics["words"] > 8
 
 
-def test_runner_averages_the_judge_over_repeats_and_keeps_every_repeat(tmp_path, monkeypatch) -> None:
+def test_runner_runs_deterministic_structural_and_synthesis_evaluation(tmp_path) -> None:
     papers = [Paper(id="p1", title="T1", abstract="a", source="arxiv", url="u", year=2020, authors=[])]
     report = ResearchReport(
         id="r1", question="question 1?", papers=papers, synthesis=SynthesisOutput(),
@@ -109,39 +124,21 @@ def test_runner_averages_the_judge_over_repeats_and_keeps_every_repeat(tmp_path,
     questions = tmp_path / "q.json"
     questions.write_text(json.dumps([{"id": "Q01", "domain": "cs", "topic": "t", "question": "question 1?"}]), encoding="utf-8")
 
-    precisions = iter([0.5, 1.0, 0.0])
-
-    async def fake_full(report, exemplar_store=None, validator_engine=None):
-        p = next(precisions)
-        return FullCitationEvaluationReport(
-            report_id=report.id, question=report.question, evaluator_model="fake",
-            structural_scores=StructuralIntegrityScores(
-                valid_citation_ratio=1.0, bibliography_coverage=1.0, phantom_citation_rate=0.0,
-                reference_section_parity=True, total_body_citations=1, valid_body_citations=1,
-                cited_paper_count=1, available_paper_count=1,
-            ),
-            semantic_scores=SemanticReliabilityScores(
-                citation_precision=p, citation_recall=p, total_claims_evaluated=1, supported_claims_count=1,
-                total_attributions_evaluated=1, supported_attributions_count=1,
-                contradicted_attributions_count=0, neutral_attributions_count=0,
-            ),
-            sentence_evaluations=[],
-        )
-
-    monkeypatch.setattr(eval_runner, "evaluate_full_report", fake_full)
-    monkeypatch.setattr(eval_runner, "ContextValidatorEngine", lambda *a, **k: None)
-    monkeypatch.setattr(eval_runner.FixedExemplarStore, "load_exemplars", lambda self: None)
     output = tmp_path / "results_demo.json"
 
     summary = asyncio.run(
         eval_runner.run_benchmark(
             db_path=str(db), output_file=str(output), questions_file=str(questions),
-            log_dir=str(tmp_path / "logs"), arm="demo", repeats=3,
+            log_dir=str(tmp_path / "logs"), arm="demo",
         )
     )
 
     record = summary["detailed_reports"][0]
-    assert record["cr"] == pytest.approx(0.5) and record["repeat_cr"] == [0.5, 1.0, 0.0]
-    assert record["cited_sentences"] == 1 and "citation_density" in record
-    assert summary["arm"] == "demo" and json.loads(output.read_text(encoding="utf-8"))["repeats"] == 3
-    assert eval_compare.load_results(str(output))["Q01"]["cr"] == pytest.approx(0.5)
+    assert record["vcr"] == pytest.approx(1.0)
+    assert record["bc"] == pytest.approx(1.0)
+    assert record["pcr"] == pytest.approx(0.0)
+    assert record["rsp"] is True
+    assert record["cited_sentences"] == 1
+    assert "citation_density" in record
+    assert summary["arm"] == "demo"
+    assert eval_compare.load_results(str(output))["Q01"]["vcr"] == pytest.approx(1.0)
