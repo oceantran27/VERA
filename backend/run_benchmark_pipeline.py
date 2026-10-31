@@ -65,12 +65,22 @@ async def run_search_check(
     start_id: Optional[str] = None,
     delay: float = 3.0,
 ) -> list[dict]:
-    """Run only the search for each question and record how many papers (with an abstract) it returns."""
+    """Run only the search for each question and record how many papers (with an abstract) it returns.
+
+    The output file is rewritten after every question. A question that already has a row without an error is
+    skipped, so a rerun only repeats the questions that failed or were never reached.
+    """
     questions = load_questions(questions_file, start_id, limit)
     settings = get_settings()
     agent = SearchAgent(settings.semantic_scholar_api_key, settings=settings, embedder=EmbeddingService(settings))
-    rows: list[dict] = []
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    rows: list[dict] = json.loads(out.read_text(encoding="utf-8")) if out.exists() else []
     for index, item in enumerate(questions, start=1):
+        done = next((row for row in rows if row["id"] == item.get("id")), None)
+        if done is not None and "error" not in done:
+            print(f"[{index:02d}/{len(questions)}] {done['id']} {done['topic']}: already checked, skipped")
+            continue
         try:
             with dspy_context(settings):
                 results = await agent.run(item["question"], limit=PAPER_LIMIT)
@@ -80,14 +90,19 @@ async def run_search_check(
             row = {"id": item.get("id"), "topic": item.get("topic"), "papers": 0, "with_abstract": 0, "error": str(exc)[:200]}
         row["enough"] = row["with_abstract"] >= MIN_PAPERS
         row["full"] = row["with_abstract"] >= PAPER_LIMIT
-        rows.append(row)
+        if done is not None:
+            rows[rows.index(done)] = row
+        else:
+            rows.append(row)
+        out.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"[{index:02d}/{len(questions)}] {row['id']} {row['topic']}: {row['with_abstract']}/{row['papers']} with abstract")
         await asyncio.sleep(delay)
-    out = Path(output_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
-    short = [row["id"] for row in rows if not row["enough"]]
-    print(f"\nReached {MIN_PAPERS}+ papers: {len(rows) - len(short)}/{len(rows)}; reached {PAPER_LIMIT}: {sum(1 for r in rows if r['full'])}/{len(rows)}")
+    errored = [row["id"] for row in rows if "error" in row]
+    short = [row["id"] for row in rows if not row["enough"] and "error" not in row]
+    checked = len(rows) - len(errored)
+    print(f"\nReached {MIN_PAPERS}+ papers: {checked - len(short)}/{checked}; reached {PAPER_LIMIT}: {sum(1 for r in rows if r['full'])}/{checked}")
+    if errored:
+        print(f"Failed, rerun to retry only these: {', '.join(errored)}")
     if short:
         print(f"Below {MIN_PAPERS} papers (ask the author before replacing any question): {', '.join(short)}")
     print(f"Saved to {out.resolve()}")

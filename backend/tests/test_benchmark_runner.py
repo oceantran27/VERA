@@ -70,3 +70,41 @@ def test_search_check_counts_papers_with_abstract_and_flags_short_questions(tmp_
     ]
     assert "error" in rows[3]
     assert json.loads(output.read_text(encoding="utf-8")) == rows
+
+
+def test_search_check_saves_after_each_question_and_rerun_only_retries_failed_ones(tmp_path, monkeypatch, capsys) -> None:
+    calls: list[str] = []
+    down = {"question 2?"}
+
+    class FakeAgent:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def run(self, question: str, limit: int) -> SearchResults:
+            calls.append(question)
+            if question in down:
+                raise RuntimeError("rate limited")
+            papers = [Paper(id=f"p{i}", title="t", abstract="a", source="arxiv", url="u", year=2020, authors=[]) for i in range(12)]
+            return SearchResults(papers=papers, warnings=[])
+
+    monkeypatch.setattr(runner, "SearchAgent", FakeAgent)
+    monkeypatch.setattr(runner, "EmbeddingService", lambda settings: None)
+    monkeypatch.setattr(runner, "dspy_context", lambda settings: contextlib.nullcontext())
+    monkeypatch.setattr(runner, "get_settings", lambda: Settings(llm_api_key="test-key"))
+    output = tmp_path / "check.json"
+    questions = _questions(tmp_path)
+
+    asyncio.run(runner.run_search_check(questions, output_path=str(output), delay=0))
+    first = capsys.readouterr().out
+
+    assert "Failed, rerun to retry only these: Q02" in first
+    assert "Below 10 papers" not in first  # a failed question is not a short one
+    assert [r["id"] for r in json.loads(output.read_text(encoding="utf-8")) if "error" in r] == ["Q02"]
+
+    calls.clear()
+    down.clear()
+    rows = asyncio.run(runner.run_search_check(questions, output_path=str(output), delay=0))
+
+    assert calls == ["question 2?"]
+    assert [(r["id"], r["enough"]) for r in rows] == [("Q01", True), ("Q02", True), ("Q03", True), ("Q04", True)]
+    assert not any("error" in r for r in rows)

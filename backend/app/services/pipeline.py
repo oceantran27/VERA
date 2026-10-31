@@ -680,7 +680,7 @@ class ResearchPipeline:
                 logger.start_agent(
                     "ExtractionAgent",
                     2,
-                    7,
+                    6,
                     inputs={
                         "question": question,
                         "papers_count": len(papers),
