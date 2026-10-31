@@ -57,7 +57,6 @@ class Settings(BaseSettings):
     # on trial runs). WRITER_EVIDENCE=abstracts gives the Baseline-Outline arm: same outline and cap, raw abstracts only.
     writer_sentences_per_paper: int = Field(default=2, alias="WRITER_SENTENCES_PER_PAPER")
     writer_evidence: Literal["units", "abstracts"] = Field(default="units", alias="WRITER_EVIDENCE")
-    gemini_api_key: Optional[str] = Field(default=None, alias="GEMINI_API_KEY")
     qdrant_url: str = Field(default="http://localhost:6333", alias="QDRANT_URL")
     report_db_path: str = Field(default="data/researchpilot.db", alias="REPORT_DB_PATH")
     pipeline_log_dir: str = Field(default="logs/pipeline_runs", alias="PIPELINE_LOG_DIR")

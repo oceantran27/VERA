@@ -1,8 +1,8 @@
 # VERA
 
-VERA is an evidence-based scientific literature discovery, synthesis, and citation-grounded report drafting system. Give it a research question and it searches papers, extracts claim-level evidence from abstracts, builds an **Evidence Graph**, and drafts a citation-aware Related Work section.
+VERA is an evidence-based scientific literature discovery, synthesis, and citation-grounded report drafting system. Give it a research question and it searches papers, splits abstracts into sentence units, builds an LLM concept graph and an outline, and drafts a citation-aware Related Work section.
 
-VERA is a graduation-thesis project developed as a fork of, and on top of, [ResearchPilot](https://arxiv.org/abs/2603.14629) (arXiv:2603.14629): it keeps ResearchPilot's FastAPI + SSE + Next.js architecture and replaces the flat extraction/synthesis stages with an Evidence Graph (`Module-EGS`) to fix citation and synthesis gaps. Contribution = combining published techniques (SciBERT-style encoders, SciCo, NLI judge) and measuring the improvement over the original ResearchPilot (`Baseline-Flat` vs `VERA-Core`).
+VERA is a graduation-thesis project developed as a fork of, and on top of, [ResearchPilot](https://arxiv.org/abs/2603.14629) (arXiv:2603.14629): it keeps ResearchPilot's FastAPI + SSE + Next.js architecture and replaces the flat extraction/synthesis stages with sentence units, a concept graph, an outline and a sectioned writer (`Module-EGS`) to fix citation and synthesis gaps. Contribution = combining published techniques (LLM sentence decomposition, SciCo-style concept definitions, sectioned synthesis with verbatim unit trace) and measuring the improvement over the original ResearchPilot (`Baseline-Flat` vs `VERA-Core`).
 
 > Plans, decisions and nomenclature: [`.claude/docs/plan.md`](.claude/docs/plan.md) and [`.claude/docs/glossary.md`](.claude/docs/glossary.md). Contributor/agent guidance: [`CLAUDE.md`](CLAUDE.md).
 
@@ -15,7 +15,7 @@ VERA is a graduation-thesis project developed as a fork of, and on top of, [Rese
 
 ## Pipeline
 
-Search (`P0a`) → sentence roles (`P1`) → entity spans (`P2`) → concept hierarchy (`P3`) → outline (`P6`) → coverage grid (`P7`) → writer (`P10`), with an offline faithfulness evaluation. Stage status, decisions and the roadmap: [`.claude/docs/plan.md`](.claude/docs/plan.md); algorithms: [`design.md`](.claude/docs/design.md); code layout: [`architecture.md`](.claude/docs/architecture.md). Extraction guarantees a provenance invariant: every sentence unit is tied to its original sentence and every entity is a verbatim substring of its unit text.
+Search (`P0a`) → sentence units (`P0c`) → sentence roles (`P1`) → entity spans (`P2`) → concept hierarchy (`P3`) → outline (`P6`) → coverage grid (`P7`) → writer (`P10`), with an automated structural and multi-source synthesis evaluation. Stage status, decisions and the roadmap: [`.claude/docs/plan.md`](.claude/docs/plan.md); algorithms: [`design.md`](.claude/docs/design.md); code layout: [`architecture.md`](.claude/docs/architecture.md). Extraction guarantees a provenance invariant: every sentence unit is tied to its original sentence and every entity is a verbatim substring of its unit text.
 
 ## Stack
 
@@ -86,7 +86,7 @@ CORS_ORIGINS=http://localhost:3000
 - One LLM API key is required (OpenAI, Anthropic, Groq, OpenRouter, or an OpenAI-compatible base URL).
 - `SEMANTIC_SCHOLAR_API_KEY` is optional but recommended; arXiv needs no key.
 - `SEARCH_PLANNER_MODEL` rewrites the question into search queries; an empty `OUTLINE_MODEL` uses `LLM_MODEL` for the outline. Plans and outlines are cached under `data/`. After the embedding step the search ranks the 40 closest papers with one LLM call (`SEARCH_RERANK_MODEL`, empty uses `LLM_MODEL`; `SEARCH_RERANK_ENABLED=false` turns it off) and caches the ranking.
-- The full list of variables (`SEARCH_PLANNER_ENABLED`, `LLM_TEMPERATURE`, `GEMINI_API_KEY`, `PIPELINE_LOG_DIR`, ...) is in `backend/.env.example` and `backend/app/config.py`.
+- The full list of variables (`SEARCH_PLANNER_ENABLED`, `LLM_TEMPERATURE`, `PIPELINE_LOG_DIR`, ...) is in `backend/.env.example` and `backend/app/config.py`.
 - Sentence units, roles, mentions and the concept graph are extracted with LLM calls (per-step models `UNITS_MODEL`, `ROLES_MODEL`, `MENTIONS_MODEL`, `CONCEPTS_MODEL`; empty uses `LLM_MODEL`) and the Related Work is written one paragraph per outline section. `WRITER_EVIDENCE=abstracts` gives the writer raw abstracts instead of units; `CONCEPTS_BLOCK_SIZE` (default 0) optionally splits the concept-graph calls into blocks of that many mentions.
 - Embedding modes: `auto` (remote if configured, else local), `remote`, `local`.
 
@@ -105,7 +105,7 @@ cd backend && python -m pytest      # collection takes about a minute
 cd frontend && npm test
 ```
 
-`make test` runs both (the Makefile assumes `python3` and `/tmp`; on Windows run the commands above). Offline evaluation tools are not part of the request path: `backend/eval_report.py` scores one saved report; `backend/run_benchmark_pipeline.py` runs the 45 benchmark questions per arm (`--arm`, `--search-only`); `python -m app.evaluation.eval_runner` scores an arm and `python -m app.evaluation.eval_compare` compares two. They call paid LLM APIs; the protocol is in [`design.md`](.claude/docs/design.md) §7.
+`make test` runs both (the Makefile assumes `python3` and `/tmp`; on Windows run the commands above). Offline evaluation tools are not part of the request path: `backend/eval_report.py` scores one saved report; `backend/run_benchmark_pipeline.py` runs the 45 benchmark questions per arm (`--arm`, `--search-only`); `python -m app.evaluation.eval_runner` scores an arm and `python -m app.evaluation.eval_compare` compares two. Evaluation scoring is deterministic and local; the protocol is in [`design.md`](.claude/docs/design.md) §7.
 
 ## Troubleshooting
 
