@@ -1,0 +1,534 @@
+[
+  {
+    "case": "Case 1 - Q01: NER",
+    "question": "How have named entity recognition methods evolved from CRF models to BiLSTM-CRF and BERT-based taggers?",
+    "paper_count": 3,
+    "p3_time": 4.99,
+    "graph_dropped": false,
+    "warnings": [],
+    "diagnostics": {
+      "concepts": 14,
+      "multi_member_concepts": 6,
+      "concepts_with_parent": 2,
+      "shared_concepts": 3,
+      "two_type_strings": [],
+      "method": {
+        "prompt_chars": 8520,
+        "calls": 1,
+        "cache_hit": false,
+        "unknown_id": 2,
+        "duplicate_id": 2,
+        "empty_concept": 0,
+        "name_fixed": 5,
+        "bad_parent": 0,
+        "cycle_edges": 0,
+        "missing_first_pass": 0,
+        "missing_after_reask": 0,
+        "reask_failed": false,
+        "blocks": 1,
+        "blocks_failed": 0,
+        "mentions": 15,
+        "overlap_skipped": 0
+      },
+      "task": {
+        "prompt_chars": 7058,
+        "calls": 1,
+        "cache_hit": false,
+        "unknown_id": 4,
+        "duplicate_id": 0,
+        "empty_concept": 1,
+        "name_fixed": 1,
+        "bad_parent": 0,
+        "cycle_edges": 0,
+        "missing_first_pass": 0,
+        "missing_after_reask": 0,
+        "reask_failed": false,
+        "blocks": 1,
+        "blocks_failed": 0,
+        "mentions": 5,
+        "overlap_skipped": 0
+      }
+    },
+    "calls": 2,
+    "call_details": [
+      {
+        "call_id": 1,
+        "duration": 3.5,
+        "has_analysis": false,
+        "is_direct_array": true,
+        "raw_preview": "[   {     \"id\": \"c1\",     \"name\": \"Chinese named entity recognition\",     \"mentions\": [1],     \"parents\": [\"c2\"]   },   {     \"id\": \"c2\",     \"name\": \"Named Entity Recognition (NER)\",     \"mentions\": [2, 3, 6],     \"parents\": []   },   {     \"id\": \"c..."
+      },
+      {
+        "call_id": 2,
+        "duration": 4.98,
+        "has_analysis": false,
+        "is_direct_array": true,
+        "raw_preview": "[   {     \"id\": \"c1\",     \"name\": \"BERT-BiLSTM-CRF\",     \"mentions\": [1, 11, 16, 17],     \"parents\": []   },   {     \"id\": \"c2\",     \"name\": \"BERT-BiLSTM+Softmax\",     \"mentions\": [2],     \"parents\": []   },   {     \"id\": \"c3\",     \"name\": \"BERT-CRF\"..."
+      }
+    ],
+    "concepts_summary": [
+      {
+        "id": "method-1",
+        "name": "BERT-BiLSTM-CRF",
+        "mentions": 2,
+        "parents": []
+      },
+      {
+        "id": "method-2",
+        "name": "BERT-BiLSTM+Softmax",
+        "mentions": 1,
+        "parents": []
+      },
+      {
+        "id": "method-3",
+        "name": "BERT-CRF",
+        "mentions": 1,
+        "parents": []
+      },
+      {
+        "id": "method-4",
+        "name": "Bi-LSTM model",
+        "mentions": 3,
+        "parents": []
+      },
+      {
+        "id": "method-5",
+        "name": "Bi-LSTM",
+        "mentions": 2,
+        "parents": []
+      },
+      {
+        "id": "method-6",
+        "name": "BERT model",
+        "mentions": 1,
+        "parents": []
+      },
+      {
+        "id": "method-7",
+        "name": "pre-trained models",
+        "mentions": 3,
+        "parents": []
+      },
+      {
+        "id": "method-8",
+        "name": "BiLSTM model",
+        "mentions": 1,
+        "parents": []
+      },
+      {
+        "id": "method-9",
+        "name": "CRF layer",
+        "mentions": 1,
+        "parents": []
+      },
+      {
+        "id": "method-10",
+        "name": "CCMNN algorithm",
+        "mentions": 1,
+        "parents": []
+      },
+      {
+        "id": "method-11",
+        "name": "BERT-BiLSTM-CRF model",
+        "mentions": 2,
+        "parents": []
+      },
+      {
+        "id": "task-1",
+        "name": "Chinese named entity recognition",
+        "mentions": 1,
+        "parents": [
+          "task-2"
+        ]
+      },
+      {
+        "id": "task-2",
+        "name": "Named Entity Recognition (NER)",
+        "mentions": 4,
+        "parents": []
+      },
+      {
+        "id": "task-3",
+        "name": "named entity recognition",
+        "mentions": 4,
+        "parents": [
+          "task-2"
+        ]
+      }
+    ]
+  },
+  {
+    "case": "Case 2 - Q12: Webpage Segmentation",
+    "question": "What deep learning architectures are used for semantic segmentation, from fully convolutional networks to U-Net and DeepLab?",
+    "paper_count": 3,
+    "p3_time": 9.42,
+    "graph_dropped": false,
+    "warnings": [
+      "Concept graph: removed parent edge c2 -> c1 that closes a cycle.",
+      "Concept graph: removed parent edge c3 -> c1 that closes a cycle.",
+      "Concept graph: removed parent edge c4 -> c1 that closes a cycle."
+    ],
+    "diagnostics": {
+      "concepts": 17,
+      "multi_member_concepts": 5,
+      "concepts_with_parent": 12,
+      "shared_concepts": 5,
+      "two_type_strings": [],
+      "method": {
+        "prompt_chars": 14646,
+        "calls": 2,
+        "cache_hit": false,
+        "unknown_id": 0,
+        "duplicate_id": 6,
+        "empty_concept": 2,
+        "name_fixed": 12,
+        "bad_parent": 0,
+        "cycle_edges": 3,
+        "missing_first_pass": 3,
+        "missing_after_reask": 0,
+        "reask_failed": false,
+        "blocks": 1,
+        "blocks_failed": 0,
+        "mentions": 19,
+        "overlap_skipped": 0
+      },
+      "task": {
+        "prompt_chars": 6178,
+        "calls": 1,
+        "cache_hit": false,
+        "unknown_id": 0,
+        "duplicate_id": 0,
+        "empty_concept": 0,
+        "name_fixed": 0,
+        "bad_parent": 0,
+        "cycle_edges": 0,
+        "missing_first_pass": 0,
+        "missing_after_reask": 0,
+        "reask_failed": false,
+        "blocks": 1,
+        "blocks_failed": 0,
+        "mentions": 6,
+        "overlap_skipped": 0
+      }
+    },
+    "calls": 3,
+    "call_details": [
+      {
+        "call_id": 1,
+        "duration": 2.6,
+        "has_analysis": false,
+        "is_direct_array": true,
+        "raw_preview": "[   {     \"id\": \"c1\",     \"name\": \"segmentation\",     \"mentions\": [1, 6],     \"parents\": []   },   {     \"id\": \"c2\",     \"name\": \"image segmentation\",     \"mentions\": [2],     \"parents\": [\"c1\"]   },   {     \"id\": \"c3\",     \"name\": \"semantic segmentat..."
+      },
+      {
+        "call_id": 2,
+        "duration": 6.83,
+        "has_analysis": false,
+        "is_direct_array": true,
+        "raw_preview": "[   {     \"id\": \"c1\",     \"name\": \"image segmentation methods\",     \"mentions\": [1, 2],     \"parents\": []   },   {     \"id\": \"c2\",     \"name\": \"deep learning models\",     \"mentions\": [2, 3, 6, 10],     \"parents\": [\"c1\"]   },   {     \"id\": \"c3\",     \"..."
+      },
+      {
+        "call_id": 3,
+        "duration": 2.58,
+        "has_analysis": false,
+        "is_direct_array": true,
+        "raw_preview": "[   {     \"id\": \"c1\",     \"name\": \"FCN architectures named FCN-32s\",     \"mentions\": [17],     \"parents\": [\"c2\"]   },   {     \"id\": \"c2\",     \"name\": \"FCN architectures named FCN-16s\",     \"mentions\": [18],     \"parents\": [\"c3\"]   },   {     \"id\": \"c..."
+      }
+    ],
+    "concepts_summary": [
+      {
+        "id": "method-1",
+        "name": "image segmentation methods",
+        "mentions": 4,
+        "parents": [
+          "method-2"
+        ]
+      },
+      {
+        "id": "method-2",
+        "name": "SegNet",
+        "mentions": 4,
+        "parents": [
+          "method-3"
+        ]
+      },
+      {
+        "id": "method-3",
+        "name": "U-Net",
+        "mentions": 2,
+        "parents": [
+          "method-4"
+        ]
+      },
+      {
+        "id": "method-4",
+        "name": "UNet",
+        "mentions": 1,
+        "parents": []
+      },
+      {
+        "id": "method-5",
+        "name": "DeepLabV3+",
+        "mentions": 1,
+        "parents": []
+      },
+      {
+        "id": "method-6",
+        "name": "Seg-UNet model",
+        "mentions": 1,
+        "parents": [
+          "method-5"
+        ]
+      },
+      {
+        "id": "method-7",
+        "name": "FCN architectures named FCN-AlexNet",
+        "mentions": 1,
+        "parents": [
+          "method-6"
+        ]
+      },
+      {
+        "id": "method-8",
+        "name": "Fully convolutional neural network architectures",
+        "mentions": 1,
+        "parents": []
+      },
+      {
+        "id": "method-9",
+        "name": "FCN-8",
+        "mentions": 1,
+        "parents": [
+          "method-1"
+        ]
+      },
+      {
+        "id": "method-10",
+        "name": "semantic segmentation approach",
+        "mentions": 1,
+        "parents": []
+      },
+      {
+        "id": "method-11",
+        "name": "deep learning based methods",
+        "mentions": 1,
+        "parents": [
+          "method-6"
+        ]
+      },
+      {
+        "id": "method-12",
+        "name": "Fully Convolutional Network (FCN) architectures",
+        "mentions": 1,
+        "parents": [
+          "method-6"
+        ]
+      },
+      {
+        "id": "method-13",
+        "name": "Convolutional Neural Network (CNN) architectures",
+        "mentions": 1,
+        "parents": [
+          "method-6"
+        ]
+      },
+      {
+        "id": "task-1",
+        "name": "segmentation",
+        "mentions": 2,
+        "parents": []
+      },
+      {
+        "id": "task-2",
+        "name": "image segmentation",
+        "mentions": 1,
+        "parents": [
+          "task-1"
+        ]
+      },
+      {
+        "id": "task-3",
+        "name": "semantic segmentation",
+        "mentions": 2,
+        "parents": [
+          "task-2"
+        ]
+      },
+      {
+        "id": "task-4",
+        "name": "medical image segmentation",
+        "mentions": 1,
+        "parents": [
+          "task-2"
+        ]
+      }
+    ]
+  },
+  {
+    "case": "Case 3 - Q20: Disease Detection",
+    "question": "What regularization techniques, including dropout and weight decay, reduce overfitting in deep neural networks?",
+    "paper_count": 3,
+    "p3_time": 9.2,
+    "graph_dropped": false,
+    "warnings": [
+      "Concept graph: removed parent edge c4 -> c2 that closes a cycle."
+    ],
+    "diagnostics": {
+      "concepts": 12,
+      "multi_member_concepts": 5,
+      "concepts_with_parent": 8,
+      "shared_concepts": 3,
+      "two_type_strings": [],
+      "method": {
+        "prompt_chars": 14256,
+        "calls": 2,
+        "cache_hit": false,
+        "unknown_id": 0,
+        "duplicate_id": 8,
+        "empty_concept": 4,
+        "name_fixed": 7,
+        "bad_parent": 0,
+        "cycle_edges": 1,
+        "missing_first_pass": 3,
+        "missing_after_reask": 0,
+        "reask_failed": false,
+        "blocks": 1,
+        "blocks_failed": 0,
+        "mentions": 18,
+        "overlap_skipped": 0
+      },
+      "task": {
+        "prompt_chars": 5688,
+        "calls": 1,
+        "cache_hit": false,
+        "unknown_id": 0,
+        "duplicate_id": 0,
+        "empty_concept": 0,
+        "name_fixed": 0,
+        "bad_parent": 0,
+        "cycle_edges": 0,
+        "missing_first_pass": 0,
+        "missing_after_reask": 0,
+        "reask_failed": false,
+        "blocks": 1,
+        "blocks_failed": 0,
+        "mentions": 2,
+        "overlap_skipped": 0
+      }
+    },
+    "calls": 3,
+    "call_details": [
+      {
+        "call_id": 1,
+        "duration": 1.58,
+        "has_analysis": false,
+        "is_direct_array": true,
+        "raw_preview": "[   {     \"id\": \"c1\",     \"name\": \"computer vision tasks\",     \"mentions\": [1],     \"parents\": []   },   {     \"id\": \"c2\",     \"name\": \"object recognition\",     \"mentions\": [2],     \"parents\": [\"c1\"]   } ]..."
+      },
+      {
+        "call_id": 2,
+        "duration": 7.12,
+        "has_analysis": false,
+        "is_direct_array": true,
+        "raw_preview": "[   {     \"id\": \"c1\",     \"name\": \"RiceNet-D169\",     \"mentions\": [1, 2],     \"parents\": [\"c2\"]   },   {     \"id\": \"c2\",     \"name\": \"DenseNet-169 convolutional neural network architecture\",     \"mentions\": [2, 3],     \"parents\": [\"c3\"]   },   {     ..."
+      },
+      {
+        "call_id": 3,
+        "duration": 2.08,
+        "has_analysis": false,
+        "is_direct_array": true,
+        "raw_preview": "[   {     \"id\": \"c1\",     \"name\": \"SWD\",     \"mentions\": [16, 16],     \"parents\": []   },   {     \"id\": \"c2\",     \"name\": \"constant weight decay strategy\",     \"mentions\": [17],     \"parents\": [\"c3\"]   },   {     \"id\": \"c3\",     \"name\": \"weight decay..."
+      }
+    ],
+    "concepts_summary": [
+      {
+        "id": "method-1",
+        "name": "RiceNet-D169",
+        "mentions": 4,
+        "parents": [
+          "method-2"
+        ]
+      },
+      {
+        "id": "method-2",
+        "name": "fine-tuning a pre-trained DenseNet-169 model",
+        "mentions": 2,
+        "parents": [
+          "method-3"
+        ]
+      },
+      {
+        "id": "method-3",
+        "name": "fine-tuned CNN",
+        "mentions": 1,
+        "parents": [
+          "method-4"
+        ]
+      },
+      {
+        "id": "method-4",
+        "name": "Adaptive Moment Estimation (Adam)",
+        "mentions": 1,
+        "parents": []
+      },
+      {
+        "id": "method-5",
+        "name": "ResNet50 transfer learning model",
+        "mentions": 1,
+        "parents": []
+      },
+      {
+        "id": "method-6",
+        "name": "Regularization techniques",
+        "mentions": 2,
+        "parents": []
+      },
+      {
+        "id": "method-7",
+        "name": "regularization techniques",
+        "mentions": 6,
+        "parents": [
+          "method-6"
+        ]
+      },
+      {
+        "id": "method-8",
+        "name": "data augmentation",
+        "mentions": 1,
+        "parents": [
+          "method-7"
+        ]
+      },
+      {
+        "id": "method-9",
+        "name": "Weight decay",
+        "mentions": 2,
+        "parents": [
+          "method-8"
+        ]
+      },
+      {
+        "id": "method-10",
+        "name": "Scheduled Weight Decay (SWD)",
+        "mentions": 2,
+        "parents": [
+          "method-9"
+        ]
+      },
+      {
+        "id": "task-1",
+        "name": "computer vision tasks",
+        "mentions": 1,
+        "parents": []
+      },
+      {
+        "id": "task-2",
+        "name": "object recognition",
+        "mentions": 1,
+        "parents": [
+          "task-1"
+        ]
+      }
+    ]
+  }
+]
