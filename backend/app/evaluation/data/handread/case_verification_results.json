@@ -1,0 +1,443 @@
+{
+  "p0c_version": "v6",
+  "mentions_version": "v8",
+  "p0c_cases": [
+    {
+      "paper_id": "1703.03078v3",
+      "target_sentence_id": 2,
+      "old_units": [
+        "Model-based RL approaches handle these requirements well.",
+        "Model-free RL approaches handle these requirements well."
+      ],
+      "new_units": [
+        "Model-based RL approaches handle these requirements well.",
+        "Model-free RL approaches handle these requirements well."
+      ]
+    },
+    {
+      "paper_id": "2110.08122v3",
+      "target_sentence_id": 6,
+      "old_units": [
+        "Experiments on the Atari games stress that optimization formulations which do not consider objectives equally fail at generating diversity.",
+        "Experiments on the Atari games stress that optimization formulations which do not consider objectives equally output agents that are worse at solving the problem at hand.",
+        "Experiments on the Atari games stress that the failure occurs regardless of the obtained behaviors."
+      ],
+      "new_units": [
+        "Experiments on the Atari games stress that optimization formulations which do not consider objectives equally fail at generating diversity.",
+        "Experiments on the Atari games stress that optimization formulations which do not consider objectives equally can output agents that are worse at solving the problem at hand."
+      ]
+    }
+  ],
+  "p2_cases": [
+    {
+      "paper_id": "6eb5f6ecf19879ac2a78d2b3367e0881f2708417",
+      "unit_id": "s1.1",
+      "sentence_id": 1,
+      "unit_text": "The research on automated source-code summarization (SCS) has become necessary in recent years.",
+      "case_type": "Multi-Unit Decay (automated source-code summarization)",
+      "old_mentions": [
+        "automated source-code summarization [Task]"
+      ],
+      "new_mentions": [
+        "automated source-code summarization [OtherScientificTerm]"
+      ]
+    },
+    {
+      "paper_id": "6eb5f6ecf19879ac2a78d2b3367e0881f2708417",
+      "unit_id": "s1.2",
+      "sentence_id": 1,
+      "unit_text": "Automated source-code summarization aims to save the developing time of software engineers.",
+      "case_type": "Multi-Unit Decay (automated source-code summarization)",
+      "old_mentions": [],
+      "new_mentions": []
+    },
+    {
+      "paper_id": "6eb5f6ecf19879ac2a78d2b3367e0881f2708417",
+      "unit_id": "s1.3",
+      "sentence_id": 1,
+      "unit_text": "Automated source-code summarization aims to promote the work efficiency of programs.",
+      "case_type": "Multi-Unit Decay (automated source-code summarization)",
+      "old_mentions": [],
+      "new_mentions": []
+    },
+    {
+      "paper_id": "6eb5f6ecf19879ac2a78d2b3367e0881f2708417",
+      "unit_id": "s1.4",
+      "sentence_id": 1,
+      "unit_text": "Automated source-code summarization involves generating language descriptions for source code.",
+      "case_type": "Multi-Unit Decay (automated source-code summarization)",
+      "old_mentions": [],
+      "new_mentions": []
+    },
+    {
+      "paper_id": "2204.08326v1",
+      "unit_id": "s5.1",
+      "sentence_id": 5,
+      "unit_text": "MP2 has a three-tower network structure.",
+      "case_type": "Subject Neglect (MP2) / Decay (momentum update, annotation bias)",
+      "old_mentions": [
+        "three-tower network structure [OtherScientificTerm]"
+      ],
+      "new_mentions": []
+    },
+    {
+      "paper_id": "2204.08326v1",
+      "unit_id": "s5.2",
+      "sentence_id": 5,
+      "unit_text": "MP2 has one user network.",
+      "case_type": "Subject Neglect (MP2) / Decay (momentum update, annotation bias)",
+      "old_mentions": [],
+      "new_mentions": []
+    },
+    {
+      "paper_id": "2204.08326v1",
+      "unit_id": "s5.3",
+      "sentence_id": 5,
+      "unit_text": "MP2 has two item networks.",
+      "case_type": "Subject Neglect (MP2) / Decay (momentum update, annotation bias)",
+      "old_mentions": [],
+      "new_mentions": []
+    },
+    {
+      "paper_id": "2204.08326v1",
+      "unit_id": "s7.1",
+      "sentence_id": 7,
+      "unit_text": "We perform a momentum update to alleviate the influence of the annotation bias.",
+      "case_type": "Subject Neglect (MP2) / Decay (momentum update, annotation bias)",
+      "old_mentions": [],
+      "new_mentions": []
+    },
+    {
+      "paper_id": "2204.08326v1",
+      "unit_id": "s7.2",
+      "sentence_id": 7,
+      "unit_text": "We perform a momentum update to ensure a consistent item representation.",
+      "case_type": "Subject Neglect (MP2) / Decay (momentum update, annotation bias)",
+      "old_mentions": [],
+      "new_mentions": []
+    },
+    {
+      "paper_id": "e0056a731c5170202e62d77d9d27853f0a4b8725",
+      "unit_id": "s2.1",
+      "sentence_id": 2,
+      "unit_text": "This paper develops a DeepLab v3+ model based deep learning method.",
+      "case_type": "Multi-Unit Decay (semantic segmentation across metrics)",
+      "old_mentions": [
+        "DeepLab v3+ model based deep learning method [Method]"
+      ],
+      "new_mentions": [
+        "DeepLab v3+ model based deep learning method [Method]"
+      ]
+    },
+    {
+      "paper_id": "e0056a731c5170202e62d77d9d27853f0a4b8725",
+      "unit_id": "s2.2",
+      "sentence_id": 2,
+      "unit_text": "The method has a ResNet-18 backbone for semantic segmentation.",
+      "case_type": "Multi-Unit Decay (semantic segmentation across metrics)",
+      "old_mentions": [
+        "ResNet-18 backbone [Method]"
+      ],
+      "new_mentions": [
+        "ResNet-18 backbone [Method]"
+      ]
+    },
+    {
+      "paper_id": "e0056a731c5170202e62d77d9d27853f0a4b8725",
+      "unit_id": "s5.1",
+      "sentence_id": 5,
+      "unit_text": "The overall performance of the proposed semantic segmentation on all classes in terms of global accuracy is 0.9075.",
+      "case_type": "Multi-Unit Decay (semantic segmentation across metrics)",
+      "old_mentions": [
+        "global accuracy [Metric]"
+      ],
+      "new_mentions": [
+        "global accuracy [Metric]"
+      ]
+    },
+    {
+      "paper_id": "e0056a731c5170202e62d77d9d27853f0a4b8725",
+      "unit_id": "s5.2",
+      "sentence_id": 5,
+      "unit_text": "The overall performance of the proposed semantic segmentation on all classes in terms of mean accuracy is 0.8883.",
+      "case_type": "Multi-Unit Decay (semantic segmentation across metrics)",
+      "old_mentions": [
+        "mean accuracy [Metric]"
+      ],
+      "new_mentions": [
+        "mean accuracy [Metric]"
+      ]
+    },
+    {
+      "paper_id": "e0056a731c5170202e62d77d9d27853f0a4b8725",
+      "unit_id": "s5.3",
+      "sentence_id": 5,
+      "unit_text": "The overall performance of the proposed semantic segmentation on all classes in terms of mean IoU is 0.6957.",
+      "case_type": "Multi-Unit Decay (semantic segmentation across metrics)",
+      "old_mentions": [
+        "mean IoU [Metric]"
+      ],
+      "new_mentions": [
+        "mean IoU [Metric]"
+      ]
+    },
+    {
+      "paper_id": "e0056a731c5170202e62d77d9d27853f0a4b8725",
+      "unit_id": "s5.4",
+      "sentence_id": 5,
+      "unit_text": "The overall performance of the proposed semantic segmentation on all classes in terms of weighted IoU is 0.8490.",
+      "case_type": "Multi-Unit Decay (semantic segmentation across metrics)",
+      "old_mentions": [
+        "weighted IoU [Metric]"
+      ],
+      "new_mentions": [
+        "weighted IoU [Metric]"
+      ]
+    },
+    {
+      "paper_id": "e0056a731c5170202e62d77d9d27853f0a4b8725",
+      "unit_id": "s5.5",
+      "sentence_id": 5,
+      "unit_text": "The overall performance of the proposed semantic segmentation on all classes in terms of mean boundary F1 score is 0.7430.",
+      "case_type": "Multi-Unit Decay (semantic segmentation across metrics)",
+      "old_mentions": [
+        "mean boundary F1 score [Metric]"
+      ],
+      "new_mentions": [
+        "mean boundary F1 score [Metric]"
+      ]
+    },
+    {
+      "paper_id": "5c739b14f16af3c2b4cdfe1eeda9ddee1fd57770",
+      "unit_id": "s1.1",
+      "sentence_id": 1,
+      "unit_text": "Deep neural networks have made a series of breakthroughs.",
+      "case_type": "Broad Concept Blindspot (Deep neural networks, AI)",
+      "old_mentions": [],
+      "new_mentions": [
+        "Deep neural networks [Method]"
+      ]
+    },
+    {
+      "paper_id": "5c739b14f16af3c2b4cdfe1eeda9ddee1fd57770",
+      "unit_id": "s1.2",
+      "sentence_id": 1,
+      "unit_text": "Deep neural networks have achieved optimal results in lots of machine learning tasks.",
+      "case_type": "Broad Concept Blindspot (Deep neural networks, AI)",
+      "old_mentions": [
+        "machine learning tasks [Task]"
+      ],
+      "new_mentions": [
+        "Deep neural networks [Method]",
+        "machine learning tasks [Task]"
+      ]
+    },
+    {
+      "paper_id": "5c739b14f16af3c2b4cdfe1eeda9ddee1fd57770",
+      "unit_id": "s1.3",
+      "sentence_id": 1,
+      "unit_text": "The image field is the most prominent.",
+      "case_type": "Broad Concept Blindspot (Deep neural networks, AI)",
+      "old_mentions": [],
+      "new_mentions": []
+    },
+    {
+      "paper_id": "5c739b14f16af3c2b4cdfe1eeda9ddee1fd57770",
+      "unit_id": "s2.1",
+      "sentence_id": 2,
+      "unit_text": "Deep learning technology has brought great convenience to our lives.",
+      "case_type": "Broad Concept Blindspot (Deep neural networks, AI)",
+      "old_mentions": [],
+      "new_mentions": [
+        "Deep learning technology [Method]"
+      ]
+    },
+    {
+      "paper_id": "5c739b14f16af3c2b4cdfe1eeda9ddee1fd57770",
+      "unit_id": "s2.2",
+      "sentence_id": 2,
+      "unit_text": "The security problems of artificial intelligence have gradually become prominent.",
+      "case_type": "Broad Concept Blindspot (Deep neural networks, AI)",
+      "old_mentions": [],
+      "new_mentions": [
+        "security problems of artificial intelligence [OtherScientificTerm]"
+      ]
+    },
+    {
+      "paper_id": "5c739b14f16af3c2b4cdfe1eeda9ddee1fd57770",
+      "unit_id": "s3.1",
+      "sentence_id": 3,
+      "unit_text": "Deep neural networks are very fragile.",
+      "case_type": "Broad Concept Blindspot (Deep neural networks, AI)",
+      "old_mentions": [],
+      "new_mentions": [
+        "Deep neural networks [Method]"
+      ]
+    },
+    {
+      "paper_id": "5c739b14f16af3c2b4cdfe1eeda9ddee1fd57770",
+      "unit_id": "s3.2",
+      "sentence_id": 3,
+      "unit_text": "A small perturbation can have a serious impact on the neural network.",
+      "case_type": "Broad Concept Blindspot (Deep neural networks, AI)",
+      "old_mentions": [],
+      "new_mentions": [
+        "small perturbation [OtherScientificTerm]",
+        "neural network [OtherScientificTerm]"
+      ]
+    },
+    {
+      "paper_id": "5c739b14f16af3c2b4cdfe1eeda9ddee1fd57770",
+      "unit_id": "s3.3",
+      "sentence_id": 3,
+      "unit_text": "Adversarial examples especially have a serious impact on the neural network.",
+      "case_type": "Broad Concept Blindspot (Deep neural networks, AI)",
+      "old_mentions": [],
+      "new_mentions": [
+        "Adversarial examples [OtherScientificTerm]",
+        "neural network [OtherScientificTerm]"
+      ]
+    },
+    {
+      "paper_id": "f27b1dd4a215a987c9fe71ab1ed371d233d618b4",
+      "unit_id": "s4.1",
+      "sentence_id": 4,
+      "unit_text": "Almost all current approaches involve neural networks as standalone models.",
+      "case_type": "Broad Concept Blindspot (neural networks)",
+      "old_mentions": [
+        "neural networks [Method]"
+      ],
+      "new_mentions": [
+        "neural networks [Method]"
+      ]
+    },
+    {
+      "paper_id": "f27b1dd4a215a987c9fe71ab1ed371d233d618b4",
+      "unit_id": "s4.2",
+      "sentence_id": 4,
+      "unit_text": "Almost all current approaches involve neural networks as part of pretrained large language models.",
+      "case_type": "Broad Concept Blindspot (neural networks)",
+      "old_mentions": [
+        "pretrained large language models [Method]"
+      ],
+      "new_mentions": [
+        "neural networks [Method]",
+        "pretrained large language models [Material]"
+      ]
+    },
+    {
+      "paper_id": "f27b1dd4a215a987c9fe71ab1ed371d233d618b4",
+      "unit_id": "s4.3",
+      "sentence_id": 4,
+      "unit_text": "Examples of pretrained large language models include GPT, Codex, and LLaMA.",
+      "case_type": "Broad Concept Blindspot (neural networks)",
+      "old_mentions": [
+        "GPT [Material]",
+        "Codex [Material]",
+        "LLaMA [Material]"
+      ],
+      "new_mentions": [
+        "GPT [Material]",
+        "Codex [Material]",
+        "LLaMA [Material]"
+      ]
+    },
+    {
+      "paper_id": "f94fd536cfd8ecb3832919518f36ac22806099e2",
+      "unit_id": "s2.1",
+      "sentence_id": 2,
+      "unit_text": "Extracting meaningful insights from large volumes of textual data is a challenging task.",
+      "case_type": "Boundary Inflation (Task) / Blindspot (sentiment analysis)",
+      "old_mentions": [
+        "Extracting meaningful insights from large volumes of textual data [Task]"
+      ],
+      "new_mentions": [
+        "Extracting meaningful insights [Task]"
+      ]
+    },
+    {
+      "paper_id": "f94fd536cfd8ecb3832919518f36ac22806099e2",
+      "unit_id": "s3.1",
+      "sentence_id": 3,
+      "unit_text": "Traditional sentiment analysis methods provide only an overall opinion.",
+      "case_type": "Boundary Inflation (Task) / Blindspot (sentiment analysis)",
+      "old_mentions": [
+        "sentiment analysis methods [Method]"
+      ],
+      "new_mentions": [
+        "Traditional sentiment analysis methods [Method]"
+      ]
+    },
+    {
+      "paper_id": "f94fd536cfd8ecb3832919518f36ac22806099e2",
+      "unit_id": "s3.2",
+      "sentence_id": 3,
+      "unit_text": "The overall opinion provided by traditional sentiment analysis methods fails to capture detailed feedback about specific product features.",
+      "case_type": "Boundary Inflation (Task) / Blindspot (sentiment analysis)",
+      "old_mentions": [
+        "overall opinion [OtherScientificTerm]"
+      ],
+      "new_mentions": [
+        "overall opinion [OtherScientificTerm]"
+      ]
+    },
+    {
+      "paper_id": "1609.02748v2",
+      "unit_id": "s3.1",
+      "sentence_id": 3,
+      "unit_text": "We cast aspect extraction as a multi-label classification problem.",
+      "case_type": "Subject Neglect (aspect extraction)",
+      "old_mentions": [
+        "multi-label classification problem [Task]"
+      ],
+      "new_mentions": [
+        "aspect extraction [Task]",
+        "multi-label classification problem [OtherScientificTerm]"
+      ]
+    },
+    {
+      "paper_id": "1609.02748v2",
+      "unit_id": "s3.2",
+      "sentence_id": 3,
+      "unit_text": "We output probabilities over aspects parameterized by a threshold.",
+      "case_type": "Subject Neglect (aspect extraction)",
+      "old_mentions": [
+        "probabilities over aspects parameterized by a threshold [OtherScientificTerm]"
+      ],
+      "new_mentions": [
+        "probabilities over aspects [OtherScientificTerm]",
+        "threshold [OtherScientificTerm]"
+      ]
+    },
+    {
+      "paper_id": "2409.17711v1",
+      "unit_id": "s3.1",
+      "sentence_id": 3,
+      "unit_text": "Pointwise methods offer linear inference complexity.",
+      "case_type": "Subject Neglect (Pointwise methods)",
+      "old_mentions": [
+        "linear inference complexity [OtherScientificTerm]"
+      ],
+      "new_mentions": [
+        "Pointwise methods [Method]",
+        "linear inference complexity [OtherScientificTerm]"
+      ]
+    },
+    {
+      "paper_id": "2409.17711v1",
+      "unit_id": "s3.2",
+      "sentence_id": 3,
+      "unit_text": "Pointwise methods fail to capture crucial comparative information between items that is more effective for ranking tasks.",
+      "case_type": "Subject Neglect (Pointwise methods)",
+      "old_mentions": [
+        "comparative information [OtherScientificTerm]",
+        "ranking tasks [Task]"
+      ],
+      "new_mentions": [
+        "Pointwise methods [Method]",
+        "comparative information [OtherScientificTerm]",
+        "ranking tasks [Task]"
+      ]
+    }
+  ]
+}

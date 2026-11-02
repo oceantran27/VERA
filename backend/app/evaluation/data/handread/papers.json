@@ -1,0 +1,337 @@
+[
+  {
+    "question_id": "Q04",
+    "rank": 5,
+    "id": "1609.02748v2",
+    "title": "INSIGHT-1 at SemEval-2016 Task 5: Deep Learning for Multilingual Aspect-based Sentiment Analysis",
+    "abstract": "This paper describes our deep learning-based approach to multilingual aspect-based sentiment analysis as part of SemEval 2016 Task 5. We use a convolutional neural network (CNN) for both aspect extraction and aspect-based sentiment analysis. We cast aspect extraction as a multi-label classification problem, outputting probabilities over aspects parameterized by a threshold. To determine the sentiment towards an aspect, we concatenate an aspect vector with every word embedding and apply a convolution over it. Our constrained system (unconstrained for English) achieves competitive results across all languages and domains, placing first or second in 5 and 7 out of 11 language-domain pairs for aspect category detection (slot 1) and sentiment polarity (slot 3) respectively, thereby demonstrating the viability of a deep learning-based approach for multilingual aspect-based sentiment analysis.",
+    "source": "arxiv",
+    "url": "http://arxiv.org/abs/1609.02748v2",
+    "year": 2016,
+    "authors": [
+      "Sebastian Ruder",
+      "Parsa Ghaffari",
+      "John G. Breslin"
+    ],
+    "doi": null
+  },
+  {
+    "question_id": "Q04",
+    "rank": 15,
+    "id": "f94fd536cfd8ecb3832919518f36ac22806099e2",
+    "title": "Polarity Detection and Aspect-Based Sentiment Analysis of E-Commerce Product Reviews",
+    "abstract": "With the rapid growth of e-commerce platforms, customer reviews have become an essential source of informa- tion\nfor both consumers and businesses. However, extracting meaningful insights from large volumes of textual data is a challenging\ntask. Traditional sentiment analysis methods provide only an overall opinion, which fails to capture detailed feedback about\nspecific product features. This paper presents an aspect- based sentiment analysis system that identifies product aspects and\ndetermines sentiment for each aspect individually. The system uses Natural Language Processing techniques along with a\ntransformer-based model to improve accuracy and contextual understanding. The proposed approach provides detailed insights\nthat help businesses improve products and assist customers in making informed decisions.",
+    "source": "semantic_scholar",
+    "url": "https://www.semanticscholar.org/paper/f94fd536cfd8ecb3832919518f36ac22806099e2",
+    "year": 2026,
+    "authors": [
+      "Vidya Yengur"
+    ],
+    "doi": "10.22214/ijraset.2026.78754"
+  },
+  {
+    "question_id": "Q08",
+    "rank": 5,
+    "id": "2009.07243v1",
+    "title": "A Systematic Characterization of Sampling Algorithms for Open-ended Language Generation",
+    "abstract": "This work studies the widely adopted ancestral sampling algorithms for auto-regressive language models, which is not widely studied in the literature. We use the quality-diversity (Q-D) trade-off to investigate three popular sampling algorithms (top-k, nucleus and tempered sampling). We focus on the task of open-ended language generation. We first show that the existing sampling algorithms have similar performance. After carefully inspecting the transformations defined by different sampling algorithms, we identify three key properties that are shared among them: entropy reduction, order preservation, and slope preservation. To validate the importance of the identified properties, we design two sets of new sampling algorithms: one set in which each algorithm satisfies all three properties, and one set in which each algorithm violates at least one of the properties. We compare their performance with existing sampling algorithms, and find that violating the identified properties could lead to drastic performance degradation, as measured by the Q-D trade-off. On the other hand, we find that the set of sampling algorithms that satisfies these properties performs on par with the existing sampling algorithms. Our data and code are available at https://github.com/moinnadeem/characterizing-sampling-algorithms",
+    "source": "arxiv",
+    "url": "http://arxiv.org/abs/2009.07243v1",
+    "year": 2020,
+    "authors": [
+      "Moin Nadeem",
+      "Tianxing He",
+      "Kyunghyun Cho",
+      "James Glass"
+    ],
+    "doi": null
+  },
+  {
+    "question_id": "Q08",
+    "rank": 15,
+    "id": "2404.01786v1",
+    "title": "Generative AI-Based Text Generation Methods Using Pre-Trained GPT-2 Model",
+    "abstract": "This work delved into the realm of automatic text generation, exploring a variety of techniques ranging from traditional deterministic approaches to more modern stochastic methods. Through analysis of greedy search, beam search, top-k sampling, top-p sampling, contrastive searching, and locally typical searching, this work has provided valuable insights into the strengths, weaknesses, and potential applications of each method. Each text-generating method is evaluated using several standard metrics and a comparative study has been made on the performance of the approaches. Finally, some future directions of research in the field of automatic text generation are also identified.",
+    "source": "arxiv",
+    "url": "http://arxiv.org/abs/2404.01786v1",
+    "year": 2024,
+    "authors": [
+      "Rohit Pandey",
+      "Hetvi Waghela",
+      "Sneha Rakshit",
+      "Aparna Rangari",
+      "Anjali Singh",
+      "Rahul Kumar",
+      "Ratnadeep Ghosal",
+      "Jaydip Sen"
+    ],
+    "doi": null
+  },
+  {
+    "question_id": "Q12",
+    "rank": 5,
+    "id": "e0056a731c5170202e62d77d9d27853f0a4b8725",
+    "title": "Urban Scene Semantic Segmentation with Deeplab V3+ and Resnet-18 Transfer Learning",
+    "abstract": "Semantic segmentation is a key task in computer vision that entails labeling each pixel in an image according to specific predefined categories. This paper develops a DeepLab v3+ model based deep learning method with a ResNet-18 backbone for semantic segmentation. The investigation leverages the CamVid dataset, a widely used benchmark in autonomous driving research, to evaluate the effectiveness of the model. To address challenges such as class imbalance and computational complexity, data augmentation and class weighting techniques are employed. The overall performance of the proposed semantic segmentation on all classes in terms of global accuracy, mean accuracy, mean IoU, weighted IoU, and mean boundary F1 score are $0.9075,0.8883$, 0.6957, 0.8490, and 0.7430, respectively. Experimental results demonstrate that the proposed approach achieves high segmentation accuracy, particularly for large and wellrepresented classes, while performance for smaller objects remains an area for improvement.",
+    "source": "semantic_scholar",
+    "url": "https://www.semanticscholar.org/paper/e0056a731c5170202e62d77d9d27853f0a4b8725",
+    "year": 2025,
+    "authors": [
+      "Nian Zhang",
+      "Wagdy H. Mahmoud"
+    ],
+    "doi": "10.1109/ICACI65340.2025.11096206"
+  },
+  {
+    "question_id": "Q12",
+    "rank": 15,
+    "id": "1712.02861v1",
+    "title": "Per-Pixel Feedback for improving Semantic Segmentation",
+    "abstract": "Semantic segmentation is the task of assigning a label to each pixel in the image.In recent years, deep convolutional neural networks have been driving advances in multiple tasks related to cognition. Although, DCNNs have resulted in unprecedented visual recognition performances, they offer little transparency. To understand how DCNN based models work at the task of semantic segmentation, we try to analyze the DCNN models in semantic segmentation. We try to find the importance of global image information for labeling pixels. Based on the experiments on discriminative regions, and modeling of fixations, we propose a set of new training loss functions for fine-tuning DCNN based models. The proposed training regime has shown improvement in performance of DeepLab Large FOV(VGG-16) Segmentation model for PASCAL VOC 2012 dataset. However, further test remains to conclusively evaluate the benefits due to the proposed loss functions across models, and data-sets. Submitted in part fulfillment of the requirements for the degree of Integrated Masters of Science in Applied Mathematics. Update: Further Experiment showed minimal benefits. Code Available [here](https://github.com/BardOfCodes/Seg-Unravel).",
+    "source": "arxiv",
+    "url": "http://arxiv.org/abs/1712.02861v1",
+    "year": 2017,
+    "authors": [
+      "Aditya Ganeshan"
+    ],
+    "doi": null
+  },
+  {
+    "question_id": "Q16",
+    "rank": 5,
+    "id": "1912.06310v1",
+    "title": "Recruitment-imitation Mechanism for Evolutionary Reinforcement Learning",
+    "abstract": "Reinforcement learning, evolutionary algorithms and imitation learning are three principal methods to deal with continuous control tasks. Reinforcement learning is sample efficient, yet sensitive to hyper-parameters setting and needs efficient exploration; Evolutionary algorithms are stable, but with low sample efficiency; Imitation learning is both sample efficient and stable, however it requires the guidance of expert data. In this paper, we propose Recruitment-imitation Mechanism (RIM) for evolutionary reinforcement learning, a scalable framework that combines advantages of the three methods mentioned above. The core of this framework is a dual-actors and single critic reinforcement learning agent. This agent can recruit high-fitness actors from the population of evolutionary algorithms, which instructs itself to learn from experience replay buffer. At the same time, low-fitness actors in the evolutionary population can imitate behavior patterns of the reinforcement learning agent and improve their adaptability. Reinforcement and imitation learners in this framework can be replaced with any off-policy actor-critic reinforcement learner or data-driven imitation learner. We evaluate RIM on a series of benchmarks for continuous control tasks in Mujoco. The experimental results show that RIM outperforms prior evolutionary or reinforcement learning methods. The performance of RIM's components is significantly better than components of previous evolutionary reinforcement learning algorithm, and the recruitment using soft update enables reinforcement learning agent to learn faster than that using hard update.",
+    "source": "arxiv",
+    "url": "http://arxiv.org/abs/1912.06310v1",
+    "year": 2019,
+    "authors": [
+      "Shuai Lü",
+      "Shuai Han",
+      "Wenbo Zhou",
+      "Junwei Zhang"
+    ],
+    "doi": null
+  },
+  {
+    "question_id": "Q16",
+    "rank": 15,
+    "id": "2110.08122v3",
+    "title": "Effects of Different Optimization Formulations in Evolutionary Reinforcement Learning on Diverse Behavior Generation",
+    "abstract": "Generating various strategies for a given task is challenging. However, it has already proven to bring many assets to the main learning process, such as improved behavior exploration. With the growth in the interest of heterogeneity in solution in evolutionary computation and reinforcement learning, many promising approaches have emerged. To better understand how one guides multiple policies toward distinct strategies and benefit from diversity, we need to analyze further the influence of the reward signal modulation and other evolutionary mechanisms on the obtained behaviors. To that effect, this paper considers an existing evolutionary reinforcement learning framework which exploits multi-objective optimization as a way to obtain policies that succeed at behavior-related tasks as well as completing the main goal. Experiments on the Atari games stress that optimization formulations which do not consider objectives equally fail at generating diversity and even output agents that are worse at solving the problem at hand, regardless of the obtained behaviors.",
+    "source": "arxiv",
+    "url": "http://arxiv.org/abs/2110.08122v3",
+    "year": 2021,
+    "authors": [
+      "Victor Villin",
+      "Naoki Masuyama",
+      "Yusuke Nojima"
+    ],
+    "doi": null
+  },
+  {
+    "question_id": "Q20",
+    "rank": 5,
+    "id": "2604.20505v1",
+    "title": "Explicit Dropout: Deterministic Regularization for Transformer Architectures",
+    "abstract": "Dropout is a widely used regularization technique in deep learning, but its effects are typically realized through stochastic masking rather than explicit optimization objectives. We propose a deterministic formulation that expresses dropout as an additive regularizer directly incorporated into the training loss. The framework derives explicit regularization terms for Transformer architectures, covering attention query, key, value, and feed-forward components with independently controllable strengths. This formulation removes reliance on stochastic perturbations while providing clearer and fine-grained control over regularization strength. Experiments across image classification, temporal action detection, and audio classification show that explicit dropout matches or outperforms conventional implicit methods, with consistent gains when applied to attention and feed-forward network layers. Ablation studies demonstrate stable performance and controllable regularization through regularization coefficients and dropout rates. Overall, explicit dropout offers a practical and interpretable alternative to stochastic regularization while maintaining architectural flexibility across diverse tasks.",
+    "source": "arxiv",
+    "url": "http://arxiv.org/abs/2604.20505v1",
+    "year": 2026,
+    "authors": [
+      "Vidhi Agrawal",
+      "Illia Oleksiienko",
+      "Alexandros Iosifidis"
+    ],
+    "doi": null
+  },
+  {
+    "question_id": "Q20",
+    "rank": 15,
+    "id": "28624423c1f809acafb8f1ea364af07382c5c9da",
+    "title": "Frequency Regularization: Unveiling the Spectral Inductive Bias of Deep Neural Networks",
+    "abstract": "Regularization techniques such as L2 regularization (Weight Decay) and Dropout are fundamental to training deep neural networks, yet their underlying physical mechanisms regarding feature frequency selection remain poorly understood. In this work, we investigate the Spectral Bias of modern Convolutional Neural Networks (CNNs). We introduce a Visual Diagnostic Framework to track the dynamic evolution of weight frequencies during training and propose a novel metric, the Spectral Suppression Ratio (SSR), to quantify the\"low-pass filtering\"intensity of different regularizers. By addressing the aliasing issue in small kernels (e.g., 3x3) through discrete radial profiling, our empirical results on ResNet-18 and CIFAR-10 demonstrate that L2 regularization suppresses high-frequency energy accumulation by over 3x compared to unregularized baselines. Furthermore, we reveal a critical Accuracy-Robustness Trade-off: while L2 models are sensitive to broadband Gaussian noise due to over-specialization in low frequencies, they exhibit superior robustness against high-frequency information loss (e.g., low resolution), outperforming baselines by>6% in blurred scenarios. This work provides a signal-processing perspective on generalization, confirming that regularization enforces a strong spectral inductive bias towards low-frequency structures.",
+    "source": "semantic_scholar",
+    "url": "https://www.semanticscholar.org/paper/28624423c1f809acafb8f1ea364af07382c5c9da",
+    "year": 2025,
+    "authors": [
+      "Jia-Hao Lu"
+    ],
+    "doi": "10.48550/arXiv.2512.22192"
+  },
+  {
+    "question_id": "Q24",
+    "rank": 5,
+    "id": "5c739b14f16af3c2b4cdfe1eeda9ddee1fd57770",
+    "title": "A Survey of Defense Methods Against Adversarial Examples",
+    "abstract": "With the development of artificial intelligence technology, to our surprise, deep neural networks have made a series of breakthroughs and achieved optimal results in lots of machine learning tasks, while the image field is the most prominent. Although deep learning technology has brought great convenience to our lives, the security problems of artificial intelligence have gradually become prominent. But deep neural networks are very fragile, and usually a small perturbation can have a serious impact on the neural network, especially adversarial examples. As a small imperceptible perturbation, it can cause malicious effects on the results of image classification. What can we do to protect clean examples from perturbations has become the most important and practical research direction in the current image field. A large number of scholars have begun to invest in adversarial examples research, especially in defense, the achievements are more abundant, and related research results have also shown a blowout state. Based on the research status of recent years, this paper first explains the concept of adversarial examples, organizes the current attack methods, and then summarizes different defense methods according to the criteria of detection defense and robust defense. Improvements are discussed to help further development of adversarial defense of images.",
+    "source": "semantic_scholar",
+    "url": "https://www.semanticscholar.org/paper/5c739b14f16af3c2b4cdfe1eeda9ddee1fd57770",
+    "year": 2022,
+    "authors": [
+      "Yi-Shan Li",
+      "Yanming Guo",
+      "Yuxiang Xie",
+      "Qi Wang"
+    ],
+    "doi": "10.1109/BigDIA56350.2022.9874193"
+  },
+  {
+    "question_id": "Q24",
+    "rank": 15,
+    "id": "50fc82e7963f519d5b89fe380793572140f86ab5",
+    "title": "Deep neural rejection against adversarial examples",
+    "abstract": "Despite the impressive performances reported by deep neural networks in different application domains, they remain largely vulnerable to adversarial examples, i.e., input samples that are carefully perturbed to cause misclassification at test time. In this work, we propose a deep neural rejection mechanism to detect adversarial examples, based on the idea of rejecting samples that exhibit anomalous feature representations at different network layers. With respect to competing approaches, our method does not require generating adversarial examples at training time, and it is less computationally demanding. To properly evaluate our method, we define an adaptive white-box attack that is aware of the defense mechanism and aims to bypass it. Under this worst-case setting, we empirically show that our approach outperforms previously proposed methods that detect adversarial examples by only analyzing the feature representation provided by the output network layer.",
+    "source": "semantic_scholar",
+    "url": "https://www.semanticscholar.org/paper/50fc82e7963f519d5b89fe380793572140f86ab5",
+    "year": 2019,
+    "authors": [
+      "Angelo Sotgiu",
+      "Ambra Demontis",
+      "Marco Melis",
+      "B. Biggio",
+      "G. Fumera",
+      "Xiaoyi Feng",
+      "F. Roli"
+    ],
+    "doi": "10.1186/s13635-020-00105-y"
+  },
+  {
+    "question_id": "Q28",
+    "rank": 5,
+    "id": "1703.03078v3",
+    "title": "Combining Model-Based and Model-Free Updates for Trajectory-Centric Reinforcement Learning",
+    "abstract": "Reinforcement learning (RL) algorithms for real-world robotic applications need a data-efficient learning process and the ability to handle complex, unknown dynamical systems. These requirements are handled well by model-based and model-free RL approaches, respectively. In this work, we aim to combine the advantages of these two types of methods in a principled manner. By focusing on time-varying linear-Gaussian policies, we enable a model-based algorithm based on the linear quadratic regulator (LQR) that can be integrated into the model-free framework of path integral policy improvement (PI2). We can further combine our method with guided policy search (GPS) to train arbitrary parameterized policies such as deep neural networks. Our simulation and real-world experiments demonstrate that this method can solve challenging manipulation tasks with comparable or better performance than model-free methods while maintaining the sample efficiency of model-based methods. A video presenting our results is available at https://sites.google.com/site/icml17pilqr",
+    "source": "arxiv",
+    "url": "http://arxiv.org/abs/1703.03078v3",
+    "year": 2017,
+    "authors": [
+      "Yevgen Chebotar",
+      "Karol Hausman",
+      "Marvin Zhang",
+      "Gaurav Sukhatme",
+      "Stefan Schaal",
+      "Sergey Levine"
+    ],
+    "doi": null
+  },
+  {
+    "question_id": "Q28",
+    "rank": 15,
+    "id": "2401.03301v2",
+    "title": "On Sample-Efficient Offline Reinforcement Learning: Data Diversity, Posterior Sampling, and Beyond",
+    "abstract": "We seek to understand what facilitates sample-efficient learning from historical datasets for sequential decision-making, a problem that is popularly known as offline reinforcement learning (RL). Further, we are interested in algorithms that enjoy sample efficiency while leveraging (value) function approximation. In this paper, we address these fundamental questions by (i) proposing a notion of data diversity that subsumes the previous notions of coverage measures in offline RL and (ii) using this notion to {unify} three distinct classes of offline RL algorithms based on version spaces (VS), regularized optimization (RO), and posterior sampling (PS). We establish that VS-based, RO-based, and PS-based algorithms, under standard assumptions, achieve \\emph{comparable} sample efficiency, which recovers the state-of-the-art sub-optimality bounds for finite and linear model classes with the standard assumptions. This result is surprising, given that the prior work suggested an unfavorable sample complexity of the RO-based algorithm compared to the VS-based algorithm, whereas posterior sampling is rarely considered in offline RL due to its explorative nature. Notably, our proposed model-free PS-based algorithm for offline RL is {novel}, with sub-optimality bounds that are {frequentist} (i.e., worst-case) in nature.",
+    "source": "arxiv",
+    "url": "http://arxiv.org/abs/2401.03301v2",
+    "year": 2024,
+    "authors": [
+      "Thanh Nguyen-Tang",
+      "Raman Arora"
+    ],
+    "doi": null
+  },
+  {
+    "question_id": "Q32",
+    "rank": 5,
+    "id": "2409.17711v1",
+    "title": "Efficient Pointwise-Pairwise Learning-to-Rank for News Recommendation",
+    "abstract": "News recommendation is a challenging task that involves personalization based on the interaction history and preferences of each user. Recent works have leveraged the power of pretrained language models (PLMs) to directly rank news items by using inference approaches that predominately fall into three categories: pointwise, pairwise, and listwise learning-to-rank. While pointwise methods offer linear inference complexity, they fail to capture crucial comparative information between items that is more effective for ranking tasks. Conversely, pairwise and listwise approaches excel at incorporating these comparisons but suffer from practical limitations: pairwise approaches are either computationally expensive or lack theoretical guarantees, and listwise methods often perform poorly in practice. In this paper, we propose a novel framework for PLM-based news recommendation that integrates both pointwise relevance prediction and pairwise comparisons in a scalable manner. We present a rigorous theoretical analysis of our framework, establishing conditions under which our approach guarantees improved performance. Extensive experiments show that our approach outperforms the state-of-the-art methods on the MIND and Adressa news recommendation datasets.",
+    "source": "arxiv",
+    "url": "http://arxiv.org/abs/2409.17711v1",
+    "year": 2024,
+    "authors": [
+      "Nithish Kannen",
+      "Yao Ma",
+      "Gerrit J. J. van den Burg",
+      "Jean Baptiste Faddoul"
+    ],
+    "doi": null
+  },
+  {
+    "question_id": "Q32",
+    "rank": 15,
+    "id": "2204.08326v1",
+    "title": "MP2: A Momentum Contrast Approach for Recommendation with Pointwise and Pairwise Learning",
+    "abstract": "Binary pointwise labels (aka implicit feedback) are heavily leveraged by deep learning based recommendation algorithms nowadays. In this paper we discuss the limited expressiveness of these labels may fail to accommodate varying degrees of user preference, and thus lead to conflicts during model training, which we call annotation bias. To solve this issue, we find the soft-labeling property of pairwise labels could be utilized to alleviate the bias of pointwise labels. To this end, we propose a momentum contrast framework (MP2) that combines pointwise and pairwise learning for recommendation. MP2 has a three-tower network structure: one user network and two item networks. The two item networks are used for computing pointwise and pairwise loss respectively. To alleviate the influence of the annotation bias, we perform a momentum update to ensure a consistent item representation. Extensive experiments on real-world datasets demonstrate the superiority of our method against state-of-the-art recommendation algorithms.",
+    "source": "arxiv",
+    "url": "http://arxiv.org/abs/2204.08326v1",
+    "year": 2022,
+    "authors": [
+      "Menghan Wang",
+      "Yuchen Guo",
+      "Zhenqi Zhao",
+      "Guangzheng Hu",
+      "Yuming Shen",
+      "Mingming Gong",
+      "Philip Torr"
+    ],
+    "doi": null
+  },
+  {
+    "question_id": "Q36",
+    "rank": 5,
+    "id": "7707159f86719591a1c3a1489605b3e241b80e6d",
+    "title": "Online Hybrid CTC/Attention End-to-End Automatic Speech Recognition Architecture",
+    "abstract": "Recently, there has been increasing progress in end-to-end automatic speech recognition (ASR) architecture, which transcribes speech to text without any pre-trained alignments. One popular end-to-end approach is the hybrid Connectionist Temporal Classification (CTC) and attention (CTC/attention) based ASR architecture, which utilizes the advantages of both CTC and attention. The hybrid CTC/attention ASR systems exhibit performance comparable to that of the conventional deep neural network (DNN)/ hidden Markov model (HMM) ASR systems. However, how to deploy hybrid CTC/attention systems for online speech recognition is still a non-trivial problem. This article describes our proposed online hybrid CTC/attention end-to-end ASR architecture, which replaces all the offline components of conventional CTC/attention ASR architecture with their corresponding streaming components. Firstly, we propose stable monotonic chunk-wise attention (sMoChA) to stream the conventional global attention, and further propose monotonic truncated attention (MTA) to simplify sMoChA and solve the training-and-decoding mismatch problem of sMoChA. Secondly, we propose truncated CTC (T-CTC) prefix score to stream CTC prefix score calculation. Thirdly, we design dynamic waiting joint decoding (DWJD) algorithm to dynamically collect the predictions of CTC and attention in an online manner. Finally, we use latency-controlled bidirectional long short-term memory (LC-BLSTM) to stream the widely-used offline bidirectional encoder network. Experiments with LibriSpeech English and HKUST Mandarin tasks demonstrate that, compared with the offline CTC/attention model, our proposed online CTC/attention model improves the real time factor in human-computer interaction services and maintains its performance with moderate degradation. To the best of our knowledge, this is the first work to provide the full-stack online solution for CTC/attention end-to-end ASR architecture.",
+    "source": "semantic_scholar",
+    "url": "https://www.semanticscholar.org/paper/7707159f86719591a1c3a1489605b3e241b80e6d",
+    "year": 2020,
+    "authors": [
+      "Haoran Miao",
+      "Gao-Feng Cheng",
+      "Peng-Yuan Zhang",
+      "Yong-Hong Yan"
+    ],
+    "doi": "10.1109/TASLP.2020.2987752"
+  },
+  {
+    "question_id": "Q36",
+    "rank": 15,
+    "id": "7ebfcd67ec3174c9fc1617277a5b9e4c0ccb78d6",
+    "title": "Hybrid CTC-Attention Network-Based End-to-End Speech Recognition System for Korean Language",
+    "abstract": "In this study, an automatic end-to-end speech recognition system based on hybrid CTC-attention network for Korean language is proposed. Deep neural network/hidden Markov model (DNN/HMM)-based speech recognition system has driven dramatic improvement in this area. However, it is difficult for non-experts to develop speech recognition for new applications. End-to-end approaches have simplified speech recognition system into a single-network architecture. These approaches can develop speech recognition system that does not require expert knowledge. In this paper, we propose hybrid CTC-attention network as end-to-end speech recognition model for Korean language. This model effectively utilizes a CTC objective function during attention model training. This approach improves the performance in terms of speech recognition accuracy as well as training speed. In most languages, end-to-end speech recognition uses characters as output labels. However, for Korean, character-based end-to-end speech recognition is not an efficient approach because Korean language has 11,172 possible numbers of characters. The number is relatively large compared to other languages. For example, English has 26 characters, and Japanese has 50 characters. To address this problem, we utilize Korean 49 graphemes as output labels. Experimental result shows 10.02% character error rate (CER) when 740 hours of Korean training data are used.",
+    "source": "semantic_scholar",
+    "url": "https://www.semanticscholar.org/paper/7ebfcd67ec3174c9fc1617277a5b9e4c0ccb78d6",
+    "year": 2022,
+    "authors": [
+      "Hosung Park",
+      "Changmin Kim",
+      "Hyunsoo Son",
+      "Soonshin Seo",
+      "Ji-Hwan Kim"
+    ],
+    "doi": "10.13052/jwe1540-9589.2126"
+  },
+  {
+    "question_id": "Q40",
+    "rank": 5,
+    "id": "f27b1dd4a215a987c9fe71ab1ed371d233d618b4",
+    "title": "Semantic similarity loss for neural source code summarization",
+    "abstract": "This paper presents a procedure for and evaluation of using a semantic similarity metric as a loss function for neural source code summarization. Code summarization is the task of writing natural language descriptions of source code. Neural code summarization refers to automated techniques for generating these descriptions using neural networks. Almost all current approaches involve neural networks as either standalone models or as part of a pretrained large language models, for example, GPT, Codex, and LLaMA. Yet almost all also use a categorical cross‐entropy (CCE) loss function for network optimization. Two problems with CCE are that (1) it computes loss over each word prediction one‐at‐a‐time, rather than evaluating a whole sentence, and (2) it requires a perfect prediction, leaving no room for partial credit for synonyms. In this paper, we extend our previous work on semantic similarity metrics to show a procedure for using semantic similarity as a loss function to alleviate this problem, and we evaluate this procedure in several settings in both metrics‐driven and human studies. In essence, we propose to use a semantic similarity metric to calculate loss over the whole output sentence prediction per training batch, rather than just loss for each word. We also propose to combine our loss with CCE for each word, which streamlines the training process compared to baselines. We evaluate our approach over several baselines and report improvement in the vast majority of conditions.",
+    "source": "semantic_scholar",
+    "url": "https://www.semanticscholar.org/paper/f27b1dd4a215a987c9fe71ab1ed371d233d618b4",
+    "year": 2023,
+    "authors": [
+      "Chia-Yi Su",
+      "Collin McMillan"
+    ],
+    "doi": "10.1002/smr.2706"
+  },
+  {
+    "question_id": "Q40",
+    "rank": 15,
+    "id": "6eb5f6ecf19879ac2a78d2b3367e0881f2708417",
+    "title": "RetCom: Information Retrieval-Enhanced Automatic Source-Code Summarization",
+    "abstract": "With the purpose of saving the developing time of software engineers and promoting the work efficiency of programs, the research on automated source-code summarization (SCS) has become necessary in recent years, i.e. generating language descriptions for source code. To date, there exist two categories of SCS methods: information retrieval (IR)-based SCS and neural-based SCS. The latter is the mainstream method at present, however, this line of work suffers from the drawback of incapability to generate low-frequency words, which potentially degrades the performance. To tackle this predicament, we in this paper propose an IR-enhanced neural SCS method RetCom to improve the prediction of low-frequency words through leveraging both structural-level and semantic-level code retrievals. Furthermore, we figure out a token-level context-dependent mixture network to fuse different information sources, i.e. original code, structurally most similar code, and semantically most similar code. Finally, extensive experiments are performed to validate our proposed RetCom using two real-world datasets. Compared to several baseline methods, the experimental results show that our method does validly capture more low-frequency words to conduct a superior performance.",
+    "source": "semantic_scholar",
+    "url": "https://www.semanticscholar.org/paper/6eb5f6ecf19879ac2a78d2b3367e0881f2708417",
+    "year": 2022,
+    "authors": [
+      "Yu-Bo Zhang",
+      "Yanfang Liu",
+      "Xinxin Fan",
+      "Yunfeng Lu"
+    ],
+    "doi": "10.1109/QRS57517.2022.00099"
+  }
+]

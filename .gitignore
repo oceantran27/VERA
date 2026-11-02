@@ -24,6 +24,8 @@ backend/app/evaluation/data/*
 **/evaluation/data/*
 # keep the central 45 CS/AI benchmark questions under version control
 !backend/app/evaluation/data/benchmark_questions.json
+# keep the hand-read extraction pilot (DEC-EVAL-19): papers, extracted units and the marked sheets
+!backend/app/evaluation/data/handread/
 # keep the small hand-labeled span audit files (P2 span quality, DEC-MODEL-07) and gold blind set under version control
 !backend/app/evaluation/data/phase2/
 backend/app/evaluation/data/phase2/*
