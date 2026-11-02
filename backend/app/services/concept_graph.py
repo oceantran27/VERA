@@ -120,7 +120,140 @@ Concepts already built from other mentions of these abstracts are listed below. 
 <<LIST>>
 """
 
+# Two-step P3 (DEC-ARCH-30): step 1 only clusters mentions of one meaning, step 2 links the clusters' names to parents.
+# Bump the version when either prompt or the step logic changes: it invalidates cached two-step graphs.
+CONCEPTS_TWO_STEP_VERSION = "ts2"
+# Mentions per clustering call when CONCEPTS_BLOCK_SIZE is 0. Unsourced heuristic: the two re-ask calls of the Q04
+# rerun (7-9 ids) were coherent, the calls over 66 and 119 ids were not (evidence.md section 3.10).
+TWO_STEP_BLOCK_SIZE = 25
+
+CLUSTER_PROMPT = """### 1. ROLE
+You are a Senior Scholarly Knowledge Graph Specialist expert in cross-document concept coreference resolution.
+
+### 2. TASK
+Given academic text propositions with code-marked <<TYPE>> mentions, group the marked ids that name the same underlying <<TYPE>>. Do only the grouping: build no hierarchy and create no parent concepts.
+
+### 3. CONTEXT
+- Input: Academic computer-science propositions containing pre-marked entity mentions of type <<TYPE>>.
+- Input Structure: The text is presented under the INPUT section as a JSON array of objects, where each object has:
+  - "id": an integer identifier of the proposition unit (1 to X),
+  - "paper": the document identifier (e.g., "Paper 1"),
+  - "text": the proposition text with pre-located <<TYPE>> mentions tagged as <m id="K">surface text</m>.
+- Pre-marked Mentions: Every <<TYPE>> mention has been pre-located by code, where K is a unique integer ID. Mentions of other types are not marked and serve solely as background context.
+<<IDS>>
+<<EXISTING>>
+
+### 4. INSTRUCTION
+1. ID Completeness & Uniqueness: Every marked ID in the target list MUST appear in EXACTLY ONE concept. Never omit an ID, never list an ID in two concepts, and never introduce unmentioned IDs.
+2. Same Concept: Two mentions belong to the same concept when they name the same <<TYPE>> in the scientific discourse, whatever the wording: casing or hyphenation, singular or plural, a synonym, or an abbreviation and its expansion, even when they come from different papers and the abbreviation is not defined where it is used.
+3. Different Concepts: A broader term and a narrower one are different concepts (e.g. "neural language model" and "BERT"), and parallel peers are different concepts (e.g. "BERT" and "RoBERTa"). Never create a concept whose purpose is to hold other concepts, and never put an ID into a concept only because that concept is its general topic.
+4. Canonical Name Invariant: The "name" of each concept MUST be copied character-for-character from the surface text of one of its member mentions.
+5. Singletons: A mention that matches no other becomes its own concept.
+
+### 5. INTERNAL VERIFICATION
+Before generating output, internally verify that every target ID appears exactly once, that each concept holds one meaning only, and that every name is a verbatim member text. Do NOT output your verification steps, planning, or reasoning.
+
+### 6. OUTPUT FORMAT
+Output strictly ONE JSON array of concept objects matching the schema:
+[
+  {
+    "id": "c1",
+    "name": "<exact text of a member mention>",
+    "mentions": [<int>, ...]
+  }
+]
+
+### 7. EXAMPLE
+
+Example 1 (Method):
+INPUT:
+[
+  {"id": 1, "paper": "Paper 1", "text": "We tag entities with a <m id=\\"1\\">CRF model</m> over <m id=\\"2\\">BERT</m> features."},
+  {"id": 2, "paper": "Paper 2", "text": "A <m id=\\"3\\">CRF tagger</m> is compared with a <m id=\\"4\\">neural language model</m> baseline."},
+  {"id": 3, "paper": "Paper 2", "text": "<m id=\\"5\\">RoBERTa</m> reaches the best score."}
+]
+Output:
+[
+  {"id": "c1", "name": "CRF model", "mentions": [1, 3]},
+  {"id": "c2", "name": "BERT", "mentions": [2]},
+  {"id": "c3", "name": "neural language model", "mentions": [4]},
+  {"id": "c4", "name": "RoBERTa", "mentions": [5]}
+]
+
+Example 2 (Task):
+INPUT:
+[
+  {"id": 1, "paper": "Paper 1", "text": "<m id=\\"1\\">Named entity recognition</m> is a core step of <m id=\\"2\\">information extraction</m>."},
+  {"id": 2, "paper": "Paper 2", "text": "We study <m id=\\"3\\">NER</m> on clinical notes and <m id=\\"4\\">machine translation</m> of abstracts."}
+]
+Output:
+[
+  {"id": "c1", "name": "Named entity recognition", "mentions": [1, 3]},
+  {"id": "c2", "name": "information extraction", "mentions": [2]},
+  {"id": "c3", "name": "machine translation", "mentions": [4]}
+]
+
+### 8. STOP CONDITION
+Terminate generation immediately upon closing the JSON array with "]". Do NOT append any commentary, markdown backticks, or trailing explanations.
+### INPUT
+<<INPUT>>
+"""
+
+_EXISTING_BLOCK_CLUSTER = """
+### INPUT: EXISTING CONCEPTS
+Concepts already built from other mentions of these abstracts are listed below. The text units under INPUT are only the propositions that contain the ids to place now. Place each id to place: either add it to an existing concept by repeating that concept's id exactly as listed (for example b1-c4), or create a new concept with a short new id such as c1, c2 (numbering restarts in every block).
+<<LIST>>
+"""
+
+TREE_PROMPT = """### 1. ROLE
+You are a Senior Computational Ontologist expert in scientific taxonomy induction.
+
+### 2. TASK
+Given a list of <<TYPE>> concepts (an id and a name each), link every concept to its broader parent concepts taken from the same list.
+
+### 3. CONTEXT
+- Input: a JSON array of objects {"id": "...", "name": "..."} under the INPUT section. The concepts come from several papers about one research question; only names are given, no sentences.
+
+### 4. INSTRUCTION
+1. Parent Criterion (entailment): Concept A is a parent of Concept B IF AND ONLY IF every B is a kind of A, so a reference to B entails a reference to A (e.g. "BERT" entails "neural language model"; "named entity recognition" entails "information extraction"). Parallel peers ("BERT" and "RoBERTa") are not parent and child.
+2. Use only ids from the list. A concept may have no parent, one parent or several. A concept is never its own parent and the links never form a cycle.
+3. No Catch-All Parents: do not make a concept the parent of terms that are not a kind of it, even when it names the general subject of the papers. When unsure, give no parent.
+4. List only the concepts that have at least one parent.
+
+### 5. INTERNAL VERIFICATION
+Before generating output, internally verify each link with the sentence "every <child> is a kind of <parent>" and drop the links that fail. Do NOT output your verification steps, planning, or reasoning.
+
+### 6. OUTPUT FORMAT
+Output strictly ONE JSON array of objects:
+[
+  {"id": "<child concept id>", "parents": ["<parent concept id>", ...]}
+]
+
+### 7. EXAMPLE
+INPUT:
+[
+  {"id": "c1", "name": "CRF model"},
+  {"id": "c2", "name": "neural language model"},
+  {"id": "c3", "name": "BERT"},
+  {"id": "c4", "name": "RoBERTa"}
+]
+Output:
+[
+  {"id": "c3", "parents": ["c2"]},
+  {"id": "c4", "parents": ["c2"]}
+]
+
+### 8. STOP CONDITION
+Terminate generation immediately upon closing the JSON array with "]". Do NOT append any commentary, markdown backticks, or trailing explanations.
+### INPUT
+<<INPUT>>
+"""
+
 _OTHER_BLOCKS_NOTE = " Other marked ids in the text belong to other blocks: leave them out of your answer."
+_SHARED_IDS_NOTE = (
+    " Code already found some mentions identical (the same wording, or an abbreviation and its expansion): they share"
+    " one id, so one id may be tagged in several places and in several papers; place it once."
+)
 
 _JSON_PREFIX = re.compile(r"(?:^|\n)\s*(?:###\s*)?JSON:\s*", re.IGNORECASE)
 
@@ -133,6 +266,19 @@ def _extract_json_text(raw: str) -> str:
 
 
 class _ConceptsPayload(RootModel[Union[list[ConceptDraft], ConceptsDraft]]):
+    pass
+
+
+class _ParentLink(BaseModel):
+    id: str
+    parents: list[str] = Field(default_factory=list)
+
+
+class _ParentLinks(BaseModel):
+    concepts: list[_ParentLink] = Field(default_factory=list)
+
+
+class _TreePayload(RootModel[Union[list[_ParentLink], _ParentLinks]]):
     pass
 
 
@@ -168,6 +314,7 @@ class _Marked:
     # id -> [(paper_id, unit_id, mention, unit text)] in reading order
     occurrences: dict[int, list[tuple[str, str, EntityMention, str]]]
     overlap_skipped: int = 0
+    merged: int = 0  # (paper, string) pairs that share an id with another pair because of pre-grouping
 
 
 @dataclass
@@ -178,12 +325,82 @@ class _Concept:
     parents: list[str] = field(default_factory=list)
 
 
-def _mark(units_by_paper: dict[str, list[SentenceUnit]], entity_type: str) -> _Marked:
+_ABBREVIATION_END = re.compile(r"\s*\(([A-Za-z][A-Za-z0-9\-]{1,9})\)\s*$")
+_ABBREVIATION_TAIL = re.compile(r"^\s*\(([A-Za-z][A-Za-z0-9\-]{1,9})\)")
+_INITIALS_STOPWORDS = {"of", "and", "for", "the", "in", "on", "to", "with", "a", "an"}
+
+
+def _key(text: str) -> str:
+    """Normalized form of a mention string (design §3.2a): trailing parenthesis dropped, lower case, punctuation as
+    spaces, a plural `s` on the last word folded."""
+    base = re.sub(r"\s*\([^)]*\)\s*$", "", text.strip()).lower()
+    tokens = re.sub(r"[^a-z0-9]+", " ", base).split()
+    if tokens and len(tokens[-1]) > 3 and tokens[-1].endswith("s") and not tokens[-1].endswith(("ss", "is", "us")):
+        tokens[-1] = tokens[-1][:-1]
+    return " ".join(tokens) or text.strip().lower()
+
+
+def _is_abbreviation(short: str, long: str) -> bool:
+    """`short` reads as an abbreviation of the multi-word `long` (both normalized keys): one word of 2+ letters whose
+    letters occur in `long` in order, starting with the same letter."""
+    expanded = long.replace(" ", "")
+    if " " in short or " " not in long or len(short) < 2 or short[0] != expanded[:1]:
+        return False
+    rest = iter(expanded)
+    return all(char in rest for char in short)
+
+
+def _abbreviation_groups(units_by_paper: dict[str, list[SentenceUnit]], entity_type: str) -> Callable[[str], str]:
+    """Union-find over normalized keys of one type. Two keys join when the same text says it ("Naive Bayes (NB)" as a
+    mention, or "(NB)" right after the mention in the unit) or when an upper-case token of 2-6 characters is the
+    initials of a multi-word key. Returns the representative key of a key."""
+    parent: dict[str, str] = {}
+
+    def find(key: str) -> str:
+        parent.setdefault(key, key)
+        while parent[key] != key:
+            parent[key] = parent[parent[key]]
+            key = parent[key]
+        return key
+
+    def join(a: str, b: str) -> None:
+        parent[find(a)] = find(b)
+
+    def acronym(token: str) -> bool:
+        return sum(char.isupper() for char in token) >= 2
+
+    mentions = [
+        (unit, mention)
+        for units in units_by_paper.values()
+        for unit in units
+        for mention in unit.mentions
+        if mention.entity_type == entity_type
+    ]
+    multi_word = {_key(mention.text) for _, mention in mentions if " " in _key(mention.text)}
+    for unit, mention in mentions:
+        long_key = _key(mention.text)
+        find(long_key)
+        written = _ABBREVIATION_END.search(mention.text) or _ABBREVIATION_TAIL.match(unit.text[mention.span[1] :])
+        if written and acronym(written.group(1)) and _is_abbreviation(_key(written.group(1)), long_key):
+            join(long_key, _key(written.group(1)))
+        text = mention.text.strip()
+        if re.fullmatch(r"[A-Za-z0-9]{2,6}", text) and acronym(text):
+            for candidate in multi_word:
+                initials = "".join(w[0] for w in candidate.split() if w not in _INITIALS_STOPWORDS)
+                if initials == long_key:
+                    join(candidate, long_key)
+    return find
+
+
+def _mark(units_by_paper: dict[str, list[SentenceUnit]], entity_type: str, pregroup: bool = False) -> _Marked:
     """Wrap every mention of `entity_type` in `<m id="N">` (design §3.2). Ids increase across papers and are shared by
-    the same (paper, surface string). Mentions of other types stay plain text."""
+    the same (paper, surface string); with `pregroup` also by every string with the same normalized key or the same
+    abbreviation group, in any paper (design §3.2a). Mentions of other types stay plain text."""
     lines: list[_Line] = []
     occurrences: dict[int, list[tuple[str, str, EntityMention, str]]] = {}
     id_of: dict[tuple[str, str], int] = {}
+    group_of = _abbreviation_groups(units_by_paper, entity_type) if pregroup else None
+    pairs: set[tuple[str, str]] = set()
     skipped = 0
     for paper_no, (paper_id, units) in enumerate(units_by_paper.items(), start=1):
         for unit in units:
@@ -195,7 +412,9 @@ def _mark(units_by_paper: dict[str, list[SentenceUnit]], entity_type: str) -> _M
                 if start < cursor:  # P2 already keeps the longest span of an overlap; skip defensively
                     skipped += 1
                     continue
-                mention_id = id_of.setdefault((paper_id, mention.text), len(id_of) + 1)
+                identity = (paper_id, mention.text) if group_of is None else ("", group_of(_key(mention.text)))
+                pairs.add((paper_id, mention.text))
+                mention_id = id_of.setdefault(identity, len(id_of) + 1)
                 occurrences.setdefault(mention_id, []).append((paper_id, unit.unit_id, mention, unit.text))
                 pieces.append(unit.text[cursor:start])
                 pieces.append(f'<m id="{mention_id}">{unit.text[start:end]}</m>')
@@ -203,7 +422,12 @@ def _mark(units_by_paper: dict[str, list[SentenceUnit]], entity_type: str) -> _M
                 ids.add(mention_id)
             pieces.append(unit.text[cursor:])
             lines.append(_Line(paper_no, unit.sentence_id, unit.unit_id, "".join(pieces), frozenset(ids)))
-    return _Marked(lines=lines, occurrences=occurrences, overlap_skipped=skipped)
+    return _Marked(
+        lines=lines,
+        occurrences=occurrences,
+        overlap_skipped=skipped,
+        merged=len(pairs) - len(id_of) if group_of is not None else 0,
+    )
 
 
 def _render(lines: list[_Line]) -> str:
@@ -214,9 +438,11 @@ def _render(lines: list[_Line]) -> str:
     return json.dumps(payload, indent=2, ensure_ascii=False)
 
 
-def _build_prompt(entity_type: str, lines: list[_Line], ids_note: str, existing: str = "") -> str:
+def _build_prompt(
+    entity_type: str, lines: list[_Line], ids_note: str, existing: str = "", template: str = CONCEPTS_PROMPT
+) -> str:
     return (
-        CONCEPTS_PROMPT.replace("<<TYPE>>", entity_type)
+        template.replace("<<TYPE>>", entity_type)
         .replace("<<IDS>>", ids_note)
         .replace("<<EXISTING>>", existing)
         .replace("<<INPUT>>", _render(lines))
@@ -230,9 +456,21 @@ def _ids_note(ids: list[int]) -> str:
 # --- Validation (design §3.5); every rule repairs and counts instead of failing ---
 
 
-def _apply(draft: ConceptsDraft, valid_ids: set[int], state: dict[str, _Concept], assigned: set[int], counters: dict) -> None:
+def _apply(
+    draft: ConceptsDraft,
+    valid_ids: set[int],
+    state: dict[str, _Concept],
+    assigned: set[int],
+    counters: dict,
+    prefix: str = "",
+) -> None:
+    """Add the answer to `state`. With a `prefix` (the two-step graph) an id that is not already a concept of an earlier
+    block is a new concept and gets the block prefix: the model restarts its numbering (c1, c2, ...) in every block,
+    and without the prefix those ids would join unrelated concepts of earlier blocks."""
     for item in draft.concepts:
         key = item.id.strip()
+        if prefix and key not in state:
+            key = prefix + key
         concept = state.get(key)
         if concept is None:
             concept = state[key] = _Concept(key=key, name=item.name)
@@ -313,10 +551,11 @@ def _renumber(entity_type: str, concepts: list[_Concept]) -> list[_Concept]:
 _CACHE_LOCK = threading.Lock()
 
 
-def _cache_key(model: str, entity_type: str, marked: _Marked, block_size: int) -> str:
+def _cache_key(model: str, entity_type: str, marked: _Marked, block_size: int, mode: str = "") -> str:
     digest = hashlib.sha1(_render(marked.lines).encode("utf-8")).hexdigest()
+    suffix = f"|{mode}" if mode else ""
     return hashlib.sha1(
-        f"{CONCEPTS_PROMPT_VERSION}|{model}|{entity_type}|{block_size}|{digest}".encode("utf-8")
+        f"{CONCEPTS_PROMPT_VERSION}|{model}|{entity_type}|{block_size}|{digest}{suffix}".encode("utf-8")
     ).hexdigest()
 
 
@@ -407,14 +646,20 @@ def _run_block(
     counters: dict,
     warnings: list[str],
     llm: LLMCall,
+    cluster: bool = False,
+    block_no: int = 1,
 ) -> Optional[Exception]:
     """Place the ids of one block into `state` (design §3.5). Returns the last error when no attempt was usable, else
-    None; the re-ask for ids missing from the answer is best effort."""
+    None; the re-ask for ids missing from the answer is best effort. `cluster` uses the grouping-only prompt of the
+    two-step graph (no parents)."""
     block_ids = set(block)
-    note = _OTHER_BLOCKS_NOTE if partial else ""
-    existing = _EXISTING_BLOCK.replace("<<LIST>>", _listing(state, marked)) if state else ""
+    prefix = f"b{block_no}-" if cluster else ""
+    template = CLUSTER_PROMPT if cluster else CONCEPTS_PROMPT
+    existing_block = _EXISTING_BLOCK_CLUSTER if cluster else _EXISTING_BLOCK
+    note = (_OTHER_BLOCKS_NOTE if partial else "") + (_SHARED_IDS_NOTE if marked.merged else "")
+    existing = existing_block.replace("<<LIST>>", _listing(state, marked)) if state else ""
     lines = [line for line in marked.lines if line.ids & block_ids]
-    prompt = _build_prompt(entity_type, lines, _ids_note(block) + note, existing)
+    prompt = _build_prompt(entity_type, lines, _ids_note(block) + note, existing, template)
 
     last_error: Optional[Exception] = None
     for _ in range(CONCEPTS_ATTEMPTS):
@@ -425,7 +670,7 @@ def _run_block(
             counters["calls"] += 1
             counters["prompt_chars"] += len(prompt)
             draft = _extract_concepts(parse_json_payload(_extract_json_text(llm(prompt)), _ConceptsPayload))
-            _apply(draft, block_ids, attempt_state, attempt_assigned, attempt_counters)
+            _apply(draft, block_ids, attempt_state, attempt_assigned, attempt_counters, prefix)
             if attempt_assigned == assigned:
                 raise ValueError("answer places none of the marked mention ids")
         except Exception as exc:  # bad JSON / schema / unusable answer / transient LLM error: counts as an attempt
@@ -449,31 +694,83 @@ def _run_block(
             entity_type,
             reask_lines,
             _ids_note(missing) + note,
-            _EXISTING_BLOCK.replace("<<LIST>>", _listing(state, marked)),
+            existing_block.replace("<<LIST>>", _listing(state, marked)),
+            template,
         )
         try:
             counters["calls"] += 1
             counters["prompt_chars"] += len(reask_prompt)
             draft = _extract_concepts(parse_json_payload(_extract_json_text(llm(reask_prompt)), _ConceptsPayload))
-            _apply(draft, block_ids, state, assigned, counters)
+            _apply(draft, block_ids, state, assigned, counters, prefix)
         except Exception as exc:  # what stays unplaced becomes singletons
             counters["reask_failed"] = True
             warnings.append(f"Concept graph ({entity_type}): re-ask for missing ids failed: {exc}")
     return None
 
 
+def _link_parents(
+    entity_type: str, concepts: list[_Concept], marked: _Marked, counters: dict, warnings: list[str], llm: LLMCall
+) -> list[_Concept]:
+    """Step 2 of the two-step graph: one call over the concept names (no sentences) returns parent links. The same
+    repairs as the one-step graph apply (unknown or own parent dropped, cycle edge removed). A call that stays
+    unusable after `CONCEPTS_ATTEMPTS` attempts leaves the concepts without parents: the grid still works, only its
+    roll-up to broader concepts is missing."""
+    counters["tree_calls"] = 0
+    counters["tree_failed"] = False
+    counters["tree_links"] = 0
+    if len(concepts) < 2:
+        return concepts
+    listing = json.dumps([{"id": c.key, "name": c.name} for c in concepts], indent=2, ensure_ascii=False)
+    prompt = TREE_PROMPT.replace("<<TYPE>>", entity_type).replace("<<INPUT>>", listing)
+    last_error: Optional[Exception] = None
+    for _ in range(CONCEPTS_ATTEMPTS):
+        counters["calls"] += 1
+        counters["tree_calls"] += 1
+        counters["prompt_chars"] += len(prompt)
+        try:
+            parsed = parse_json_payload(_extract_json_text(llm(prompt)), _TreePayload).root
+        except Exception as exc:  # bad JSON / schema / transient LLM error: counts as an attempt
+            last_error = exc
+            continue
+        links = parsed if isinstance(parsed, list) else parsed.concepts
+        by_key = {c.key: c for c in concepts}
+        for link in links:
+            child = by_key.get(link.id.strip())
+            if child is None:
+                counters["unknown_id"] += 1
+                continue
+            for parent in link.parents:
+                parent = parent.strip()
+                if parent not in child.parents:
+                    child.parents.append(parent)
+        last_error = None
+        break
+    if last_error is not None:
+        counters["tree_failed"] = True
+        warnings.append(
+            f"Concept graph ({entity_type}): parent links unusable after {CONCEPTS_ATTEMPTS} attempts, concepts kept "
+            f"without parents: {last_error}"
+        )
+        return concepts
+    linked = _finalize({c.key: c for c in concepts}, marked, counters, warnings)
+    counters["tree_links"] = sum(len(c.parents) for c in linked)
+    return linked
+
+
 def _run_type(
     units_by_paper: dict[str, list[SentenceUnit]], entity_type: str, settings: Settings, model: str, llm: LLMCall
 ) -> _TypeResult:
-    marked = _mark(units_by_paper, entity_type)
+    marked = _mark(units_by_paper, entity_type, settings.concepts_pregroup)
     result = _TypeResult(entity_type=entity_type, marked=marked, counters=_new_counters())
     result.counters["mentions"] = len(marked.occurrences)
+    result.counters["pregroup_merged"] = marked.merged
     result.counters["overlap_skipped"] = marked.overlap_skipped
     if not marked.occurrences:
         return result
 
-    block_size = settings.concepts_block_size
-    key = _cache_key(model, entity_type, marked, block_size)
+    two_step = settings.concepts_two_step
+    block_size = settings.concepts_block_size or (TWO_STEP_BLOCK_SIZE if two_step else 0)
+    key = _cache_key(model, entity_type, marked, block_size, f"two-step-{CONCEPTS_TWO_STEP_VERSION}" if two_step else "")
     try:
         cached = _load_cached(settings.concepts_cache_path, key)
     except (OSError, ValueError) as exc:  # unreadable or corrupt cache: treat as a miss
@@ -495,7 +792,7 @@ def _run_type(
     counters["blocks"] = len(blocks)
     for index, block in enumerate(blocks):
         error = _run_block(
-            entity_type, marked, block, len(blocks) > 1, state, assigned, counters, result.warnings, llm
+            entity_type, marked, block, len(blocks) > 1, state, assigned, counters, result.warnings, llm, two_step, index + 1
         )
         if error is None:
             continue
@@ -515,6 +812,9 @@ def _run_type(
         name = marked.occurrences[mention_id][0][2].text
         concepts.append(_Concept(key=f"single-{mention_id}", name=name, mentions=[mention_id]))
     result.concepts = _renumber(entity_type, concepts)
+    if two_step:
+        counters["two_step"] = True
+        result.concepts = _link_parents(entity_type, result.concepts, marked, counters, result.warnings, llm)
     if counters["missing_after_reask"]:
         result.warnings.append(
             f"Concept graph ({entity_type}): {counters['missing_after_reask']} mention ids stayed unplaced and became singleton concepts."

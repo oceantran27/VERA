@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     # mentions of a type in one call: a first A/B on 3 questions showed no benefit of blocks of 100 (taken from SPARROW's
     # block size, no source for scientific mentions), see evidence.md.
     concepts_block_size: int = Field(default=0, alias="CONCEPTS_BLOCK_SIZE")
+    # DEC-ARCH-29: code gives one id to mentions with the same normalized wording or an abbreviation and its expansion
+    # before the LLM clusters them. Off by default until an A/B run measures it (design.md section 3.2a).
+    concepts_pregroup: bool = Field(default=False, alias="CONCEPTS_PREGROUP")
+    # DEC-ARCH-30: two-step concept graph. Step 1 clusters mentions of one meaning in small blocks (no parents), step 2
+    # links the concept names to parents. Off by default until an A/B run measures it (design.md section 3, item 3b).
+    concepts_two_step: bool = Field(default=False, alias="CONCEPTS_TWO_STEP")
     # DEC-ARCH-31: one LLM judgement over the distinct Method/Task strings of all papers before P3 (mention_admission.py):
     # rejects non-concepts, marks broad families, fixes the type. Off by default until measured on the gold sheet.
     mentions_admission: bool = Field(default=False, alias="MENTIONS_ADMISSION")

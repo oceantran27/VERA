@@ -402,3 +402,193 @@ def test_block_size_is_part_of_the_cache_key_and_a_changed_size_misses(tmp_path)
     build_concept_graph(_many(4), _block_settings(2, tmp_path), llm=other)
 
     assert len(first.prompts) == 1 and again.prompts == [] and len(other.prompts) == 2
+
+
+# --- Pre-grouping (DEC-ARCH-29, design 3.2a): real P0c-P2 output of the Q04 run, skipped when that run is absent ---
+
+
+def _q04_units_by_paper() -> dict[str, list[SentenceUnit]]:
+    import sqlite3
+    from pathlib import Path
+
+    import pytest
+
+    from app.models import ResearchReport
+
+    db = Path(__file__).resolve().parents[1] / "data" / "bench_vera-core_q04_new_prompts.db"
+    if not db.exists():
+        pytest.skip("saved Q04 run not available")
+    report = ResearchReport.model_validate_json(sqlite3.connect(db).execute("select payload from reports").fetchone()[0])
+    by_paper: dict[str, list[SentenceUnit]] = {}
+    for unit in report.units:
+        by_paper.setdefault(unit.paper_id, []).append(unit.model_copy(update={"mentions": [m.model_copy(update={"concept_id": None}) for m in unit.mentions]}))
+    return by_paper
+
+
+def test_pregroup_gives_one_id_to_a_task_and_its_abbreviation_across_papers():
+    from app.services.concept_graph import _key
+
+    units = _q04_units_by_paper()
+    plain, grouped = _mark(units, "Task"), _mark(units, "Task", pregroup=True)
+
+    assert plain.merged == 0 and grouped.merged > 0
+    assert len(grouped.occurrences) == len(plain.occurrences) - grouped.merged
+
+    absa = {"aspect based sentiment analysis", "absa"}
+    ids = {mention_id for mention_id, occs in grouped.occurrences.items() if any(_key(o[2].text) in absa for o in occs)}
+    assert len(ids) == 1  # every spelling of the question's own task is one id, in every paper
+    (absa_id,) = ids
+    assert {o[0] for o in grouped.occurrences[absa_id]} >= {"2404.03259v3"} or len({o[0] for o in grouped.occurrences[absa_id]}) > 5
+    assert len({_key(o[2].text) for o in grouped.occurrences[absa_id]} - absa) == 0
+
+
+def test_pregroup_only_joins_an_abbreviation_with_its_expansion_and_keeps_every_mention_verbatim():
+    from app.services.concept_graph import _key
+
+    units = _q04_units_by_paper()
+    for kind in ("Method", "Task"):
+        marked = _mark(units, kind, pregroup=True)
+        for mention_id, occs in marked.occurrences.items():
+            keys = {_key(o[2].text) for o in occs}
+            assert len(keys) == 1 or any(" " not in key for key in keys), (kind, keys)  # an abbreviation bridges the spellings
+            for _, _, mention, unit_text in occs:
+                assert unit_text[mention.span[0] : mention.span[1]] == mention.text
+        flat = [unit for paper_units in units.values() for unit in paper_units]
+        assert [re.sub(r"</?m[^>]*>", "", line.text) for line in marked.lines] == [unit.text for unit in flat]
+
+
+def test_pregroup_graph_puts_all_absa_mentions_in_one_concept_and_tells_the_model_about_shared_ids():
+    units = _q04_units_by_paper()
+    prompts: list[str] = []
+
+    def one_concept_per_id(prompt: str) -> str:
+        prompts.append(prompt)
+        ids = [int(i) for i in re.search(r"ids to place are: ([0-9, ]+)\.", prompt).group(1).split(",")]
+        return json.dumps([{"id": f"c{i}", "name": "x", "mentions": [i], "parents": []} for i in ids])
+
+    settings = Settings(llm_api_key="test-key", concepts_cache_path=None, concepts_pregroup=True)
+    result = build_concept_graph(units, settings, llm=one_concept_per_id)
+
+    assert not result.graph_dropped
+    absa_concepts = {
+        m.concept_id
+        for u in result.units
+        for m in u.mentions
+        if m.entity_type == "Task" and m.text in {"ABSA", "Aspect-Based Sentiment Analysis (ABSA)", "Aspect-based sentiment analysis"}
+    }
+    assert len(absa_concepts) == 1
+    assert result.diagnostics["task"]["pregroup_merged"] > 0
+    assert all("share one id" in prompt for prompt in prompts)
+    for unit in result.units:
+        for mention in unit.mentions:
+            assert unit.text[mention.span[0] : mention.span[1]] == mention.text
+
+
+# --- Two-step graph (DEC-ARCH-30, design 3.3b): real Q04 units, scripted model answers ---
+
+
+class TwoStepLLM:
+    """Cluster calls put every id of the prompt in its own concept named after its tagged text; the tree call links the
+    first concept to the second and the second back to the first (a cycle), plus an unknown id."""
+
+    def __init__(self, tree_fails: bool = False):
+        self.cluster: list[str] = []
+        self.tree: list[str] = []
+        self.tree_fails = tree_fails
+
+    def __call__(self, prompt: str) -> str:
+        if "link every concept" in prompt:
+            self.tree.append(prompt)
+            if self.tree_fails:
+                return "not json"
+            items = json.loads(prompt.split("### INPUT\n", 1)[1])
+            if len(items) < 2:
+                return "[]"
+            return json.dumps(
+                [
+                    {"id": items[0]["id"], "parents": [items[1]["id"], items[0]["id"], "nope"]},
+                    {"id": items[1]["id"], "parents": [items[0]["id"]]},
+                    {"id": "unknown-9", "parents": [items[0]["id"]]},
+                ]
+            )
+        self.cluster.append(prompt)
+        ids = [int(i) for i in re.search(r"ids to place are: ([0-9, ]+)\.", prompt).group(1).split(", ")]
+        text = {int(i): t for i, t in re.findall(r'<m id=\\"(\d+)\\">(.*?)</m>', prompt)}
+        call = len(self.cluster)
+        return json.dumps([{"id": f"k{call}-{i}", "name": text[i], "mentions": [i]} for i in ids])
+
+
+def _two_step_settings(**extra) -> Settings:
+    return Settings(llm_api_key="test-key", concepts_cache_path=None, concepts_two_step=True, **extra)
+
+
+def test_two_step_clusters_in_small_blocks_without_parents_then_links_names_only():
+    units = _q04_units_by_paper()
+    llm = TwoStepLLM()
+    result = build_concept_graph(units, _two_step_settings(), llm=llm)
+
+    method_ids, task_ids = len(_mark(units, "Method").occurrences), len(_mark(units, "Task").occurrences)
+    block = graph_module.TWO_STEP_BLOCK_SIZE
+    assert not result.graph_dropped
+    assert len(llm.cluster) >= -(-method_ids // block) + -(-task_ids // block)  # one call per block, plus re-asks
+    assert all("build no hierarchy" in prompt and "parents" not in prompt.split("### 6. OUTPUT FORMAT")[1].split("### 7")[0] for prompt in llm.cluster)
+    assert len(llm.tree) == 2  # one call per type
+    for prompt in llm.tree:
+        listing = prompt.split("### INPUT\n", 1)[1]
+        assert "<m id" not in listing and all(set(item) == {"id", "name"} for item in json.loads(listing))
+    for kind in ("method", "task"):
+        counters = result.diagnostics[kind]
+        assert counters["two_step"] and counters["tree_calls"] == 1 and not counters["tree_failed"]
+        assert counters["unknown_id"] >= 1 and counters["cycle_edges"] == 1 and counters["bad_parent"] >= 2
+        assert counters["tree_links"] == 1
+    assert sum(1 for c in result.concepts if c.parent_concept_ids) == 2  # one edge per type survives the repairs
+
+
+def test_two_step_tree_failure_keeps_the_concepts_without_parents():
+    llm = TwoStepLLM(tree_fails=True)
+    result = build_concept_graph(_q04_units_by_paper(), _two_step_settings(), llm=llm)
+
+    assert not result.graph_dropped and result.concepts
+    assert all(not c.parent_concept_ids for c in result.concepts)
+    assert result.diagnostics["method"]["tree_failed"] and result.diagnostics["task"]["tree_failed"]
+    assert sum("parent links unusable" in w for w in result.warnings) == 2
+    assert len(llm.tree) == 2 * graph_module.CONCEPTS_ATTEMPTS
+
+
+def test_two_step_has_its_own_cache_entry(tmp_path):
+    units = _q04_units_by_paper()
+    settings = _two_step_settings().model_copy(update={"concepts_cache_path": str(tmp_path / "concepts.json")})
+    first, second = TwoStepLLM(), TwoStepLLM()
+    build_concept_graph(units, settings, llm=first)
+    build_concept_graph(units, settings, llm=second)
+    assert first.cluster and not second.cluster and not second.tree  # cache hit: no call
+
+    one_step = Settings(llm_api_key="test-key", concepts_cache_path=settings.concepts_cache_path)
+    marked = _mark(units, "Task")
+    assert _cache_key("m", "Task", marked, 0) != _cache_key("m", "Task", marked, 0, "two-step-ts2")
+    assert one_step.concepts_two_step is False
+
+
+def test_two_step_block_that_restarts_its_numbering_does_not_join_unrelated_earlier_concepts():
+    units = _q04_units_by_paper()
+    method_ids = sorted(_mark(units, "Method").occurrences)
+    block = graph_module.TWO_STEP_BLOCK_SIZE
+    second_block = method_ids[block : 2 * block]
+    seen: list[str] = []
+
+    class RestartingLLM(TwoStepLLM):
+        def __call__(self, prompt: str) -> str:
+            if "link every concept" in prompt or "Every Method mention" not in prompt:
+                return super().__call__(prompt)
+            seen.append(prompt)
+            ids = [int(i) for i in re.search(r"ids to place are: ([0-9, ]+)\.", prompt).group(1).split(", ")]
+            # every block names its concepts c1, c2, ... again, as the real model did
+            return json.dumps([{"id": f"c{n}", "name": "x", "mentions": [i]} for n, i in enumerate(ids, start=1)])
+
+    result = build_concept_graph(units, _two_step_settings(), llm=RestartingLLM())
+
+    methods = [c for c in result.concepts if c.concept_id.startswith("method-")]
+    assert len(seen) >= 2 and "b1-c1" in seen[1]  # the second block sees the first block's concepts under their prefixed ids
+    assert len(methods) == len(method_ids)  # all-different answers must stay all-different, not merge by id
+    assert all(len(c.member_mentions) >= 1 for c in methods)
+    assert second_block  # the real data has a second block
