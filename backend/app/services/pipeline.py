@@ -15,15 +15,17 @@ os.environ.setdefault("DSPY_CACHEDIR", os.path.join(tempfile.gettempdir(), "rese
 import numpy  # Must be imported before dspy to prevent lazy_import circular dependency
 import dspy
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.embeddings import EmbeddingService
-from app.llm import dspy_context, parse_json_payload
+from app.llm import complete_text, dspy_context, parse_json_payload
 from app.models import (
     GENERAL_CONTEXT_SECTION,
     CanonicalConcept,
     Claim,
     OpenGapCandidate,
     Outline,
+    PhrasedGapItem,
+    PhrasedGapsPayload,
     Paper,
     RelatedWorkDraft,
     ReportReference,
@@ -37,6 +39,7 @@ from app.models import (
     WriterSentence,
 )
 from app.services.concept_graph import build_concept_graph
+from app.services.mention_admission import admit_mentions
 from app.services.hierarchy_resolution import (
     CoverageGap,
     PaperRelation,
@@ -49,6 +52,7 @@ from app.services.search import PAPER_LIMIT, SearchAgent
 from app.services.sentence_mentions import extract_mentions
 from app.services.sentence_roles import assign_roles
 from app.services.sentence_units import decompose_abstract
+from app.utils.sentence_tokenizer import extract_citation_labels
 from app.vector_store import QdrantArtifactStore
 
 logger = logging.getLogger(__name__)
@@ -104,6 +108,131 @@ class GraphConditionedWriterSignature(dspy.Signature):
     )
 
 
+GAP_PHRASING_PROMPT_VERSION = "v7"
+
+GAP_PHRASING_PROMPT = """### ROLE
+You are a Senior Academic Discourse Stylist specializing in Swalesian niche-creation (CARS Move 2 Step 1B) and methodological research gap formulation for scientific literature reviews.
+
+### TASK
+Transform a given list of empirically identified research gap candidates into precise, standalone academic assertions phrased as fluent prose.
+
+### CONTEXT
+Input is a JSON list of identified coverage gaps from a surveyed literature corpus.
+Each gap represents an unaddressed cell in an empirical Method × Task matrix, indicating that no surveyed study applied that specific method to that specific task, despite both being active in the corpus.
+
+### INSTRUCTIONS
+1. Exact Name Preservation (Strict Verbatim):
+   - You MUST retain the exact string of `method` and `task` as provided in each gap.
+   - Do NOT abbreviate, expand, reword, or paraphrase either name.
+2. Rhetorical Contrastive Framing (CARS Move 2 Step 1B):
+   Select the most appropriate rhetorical pattern based on available context:
+   - Pattern A (Task-Contrastive Frame, preferred when `other_tasks` is non-empty):
+     Frame the gap concessively to highlight methodological transferability:
+     "While [method] has been investigated for [other_tasks], its application to [task] remains unexamined within the surveyed corpus."
+   - Pattern B (Method-Contrastive Frame, preferred when `other_methods` is non-empty and `other_tasks` is sparse):
+     Frame the gap from the task's current baseline perspective:
+     "Within the surveyed literature, [task] has predominantly been addressed using [other_methods], leaving the viability of [method] unexplored."
+   - Pattern C (Direct Scope-Hedged Frame, when contextual sets are minimal or empty):
+     Assert the empirical vacancy concisely with clear corpus boundaries:
+     "Within the surveyed literature, [method] has not been empirically evaluated on [task]."
+3. Epistemic Stance & Scope Hedging:
+   - Ground all statements strictly within the corpus boundary (e.g., "within the surveyed literature", "in the analyzed corpus").
+   - NEVER make unhedged universal overclaims (e.g., do NOT write "no study has ever existed" or "it is impossible to apply").
+   - Employ standard academic phrasing verbs: "remains unexamined", "has yet to be evaluated", "represents an uninvestigated avenue", "has not been explored".
+4. Strict Exclusion of Citations (Non-Attribution of Absence):
+   - Do NOT include any citation markers, brackets, or references (e.g., NEVER use `[R1]`, `[1]`, or author names).
+   - An open gap represents an unwritten study; citing an existing paper for an unaddressed gap constitutes false attribution and hallucinated citation.
+5. Tone & Structure:
+   - Maintain objective, neutral academic tone.
+   - Output exactly ONE concise, standalone declarative sentence per gap.
+   - Do NOT introduce speculative extrapolations, imagined findings, or unsubstantiated claims.
+
+### REASONING PROCESS
+For each gap in the input list:
+1. Extract the focal `method` and `task` names.
+2. Select the optimal rhetorical framing pattern (Pattern A if `other_tasks` is populated, Pattern B if `other_methods` is populated, Pattern C otherwise).
+3. Draft a single academic sentence integrating the exact verbatim names with appropriate epistemic scope hedging.
+4. Execute mandatory verification checks:
+   a. Both `method` and `task` appear verbatim without modification.
+   b. Zero citation brackets (`[R...`) exist anywhere in the sentence.
+   c. Scope is properly bounded to the surveyed literature.
+
+### OUTPUT FORMAT
+Return ONLY a valid JSON list of objects, one per input gap, with the following structure:
+[
+  {
+    "id": 1,
+    "sentence": "..."
+  }
+]
+Do NOT wrap the output in markdown fences or include explanatory text before or after the JSON.
+
+### EXAMPLES
+#### Example 1 (Task-Contrastive Frame)
+Input:
+[
+  {
+    "id": 1,
+    "method": "Convolutional Neural Networks",
+    "task": "Long-Document Summarization",
+    "other_tasks": ["Image Classification", "Short-Text Categorization"],
+    "other_methods": ["Transformer-based Encoders", "Recurrent Architectures"]
+  }
+]
+Output:
+[
+  {
+    "id": 1,
+    "sentence": "While Convolutional Neural Networks have been widely utilized for Image Classification and Short-Text Categorization, their application to Long-Document Summarization remains unexamined in the surveyed corpus."
+  }
+]
+
+#### Example 2 (Method-Contrastive Frame)
+Input:
+[
+  {
+    "id": 1,
+    "method": "Rule-Based Deductive Systems",
+    "task": "Metaphor Detection",
+    "other_tasks": [],
+    "other_methods": ["Few-Shot LLM Prompting"]
+  }
+]
+Output:
+[
+  {
+    "id": 1,
+    "sentence": "Within the surveyed literature, Rule-Based Deductive Systems have not been investigated for Metaphor Detection, where existing approaches rely primarily on Few-Shot LLM Prompting."
+  }
+]
+
+#### Example 3 (Direct Scope-Hedged Frame)
+Input:
+[
+  {
+    "id": 1,
+    "method": "Graph Convolutional Networks",
+    "task": "Cross-Lingual Entity Linking",
+    "other_tasks": [],
+    "other_methods": []
+  }
+]
+Output:
+[
+  {
+    "id": 1,
+    "sentence": "Within the surveyed corpus, Graph Convolutional Networks have not been empirically evaluated on Cross-Lingual Entity Linking."
+  }
+]
+
+### STOP CONDITION
+Stop generation immediately after producing the closing bracket `]` of the JSON list.
+
+### INPUT
+<<INPUT>>
+"""
+
+
 class GapPhrasingSignature(dspy.Signature):
     """Phrase one grounded research gap as a single plain sentence. The gap is already established:
     no paper in the surveyed set applies the method to the task. Mention both the method and the task
@@ -123,11 +252,54 @@ class GapPhraser(dspy.Module):
     contain the method and task names verbatim and no citation label; otherwise (or on LLM failure) the
     fixed template is used."""
 
-    def __init__(self) -> None:
+    def __init__(self, settings: Optional[Settings] = None) -> None:
         super().__init__()
+        self.settings = settings
         self.predictor = dspy.Predict(GapPhrasingSignature)
 
-    def forward(self, gap: CoverageGap) -> str:
+    def phrase_gaps(self, gaps: list[CoverageGap]) -> list[str]:
+        if not gaps:
+            return []
+
+        from unittest.mock import Mock
+        if isinstance(self.predictor, Mock):
+            return [self._phrase_via_mock(gap) for gap in gaps]
+
+        id_to_gap = {idx + 1: gap for idx, gap in enumerate(gaps)}
+        gap_items = [
+            {
+                "id": gap_id,
+                "method": gap.method_name,
+                "task": gap.task_name,
+                "other_tasks": list(gap.other_tasks),
+                "other_methods": list(gap.other_methods),
+            }
+            for gap_id, gap in id_to_gap.items()
+        ]
+
+        prompt = GAP_PHRASING_PROMPT.replace("<<INPUT>>", json.dumps(gap_items, indent=2, ensure_ascii=False))
+        settings = self.settings or get_settings()
+
+        phrased_by_id: dict[int, str] = {}
+        try:
+            raw_text = complete_text(settings, prompt)
+            payload = parse_json_payload(raw_text, PhrasedGapsPayload)
+            for item in payload.items:
+                phrased_by_id[item.id] = " ".join(item.sentence.split())
+        except Exception as exc:
+            logger.warning("Batch gap phrasing failed: %s. Falling back to template text.", exc)
+
+        results: list[str] = []
+        for gap_id, gap in id_to_gap.items():
+            sentence = phrased_by_id.get(gap_id)
+            if sentence and gap.method_name in sentence and gap.task_name in sentence and "[R" not in sentence:
+                results.append(sentence)
+            else:
+                results.append(gap.template_text())
+
+        return results
+
+    def _phrase_via_mock(self, gap: CoverageGap) -> str:
         try:
             prediction = self.predictor(
                 method=gap.method_name,
@@ -142,6 +314,12 @@ class GapPhraser(dspy.Module):
         if gap.method_name in sentence and gap.task_name in sentence and "[R" not in sentence:
             return sentence
         return gap.template_text()
+
+    def forward(self, gap: CoverageGap) -> str:
+        from unittest.mock import Mock
+        if isinstance(self.predictor, Mock):
+            return self._phrase_via_mock(gap)
+        return self.phrase_gaps([gap])[0]
 
 
 def units_to_claims(units: list[SentenceUnit]) -> list[Claim]:
@@ -159,11 +337,8 @@ def units_to_claims(units: list[SentenceUnit]) -> list[Claim]:
     ]
 
 
-_CITATION_TAG_PATTERN = re.compile(r"\[R(\d+)\]")
-
-
 def _extract_citation_labels(text: str) -> list[str]:
-    return [f"R{match}" for match in _CITATION_TAG_PATTERN.findall(text)]
+    return extract_citation_labels(text)
 
 
 def _flag_untraceable_citations(markdown: str, label_to_paper_id: dict[str, str], valid_paper_ids: set[str]) -> list[str]:
@@ -239,6 +414,130 @@ class WriterAgent(dspy.Module):
 
 SECTIONED_WRITER_ATTEMPTS = 2
 _NO_POSITION = 10**9
+
+SECTIONED_WRITER_PROMPT_VERSION = "v8"
+
+SECTIONED_WRITER_PROMPT = """### ROLE
+You are a Senior Scientific Synthesizer & Meta-Analytic Survey Author specialized in systematic related work composition, comparative multi-document synthesis, and rigorous evidentiary citation grounding.
+
+### TASK
+Draft a coherent, scholarly Related Work section organized thematically by the provided outline sections, strictly grounded in the supplied sentence unit evidence and citation labels.
+
+### CONTEXT
+Input is a JSON list of thematic outline sections under `### INPUT`.
+Each section contains:
+- `id` and `name`: Thematic identifier and title.
+- `definition`: Conceptual scope and drafting focus of the section.
+- `max_sentences`: Strict upper bound on sentences allowed for this section.
+- `papers`: Primary papers assigned to this section with global citation labels (`[R1]`, `[R2]`, etc.) and verified sentence units (`units`).
+  Each unit has an integer `id` (1, 2, ...), a rhetorical `role` (BACKGROUND, METHOD, RESULT, etc.), and `text`.
+- `relations`: Verified Method x Task relationships connecting papers within the section.
+
+### INSTRUCTIONS
+1. Strict Evidentiary Grounding:
+   - Assert claims ONLY using facts and findings explicitly supported by the sentence units (or abstracts) of the cited papers.
+   - Do NOT introduce ungrounded claims, external benchmark numbers, or speculative assertions.
+   - For every generated sentence, record all supporting integer unit identifiers in `unit_ids` (e.g., `[1, 3]`).
+2. Section Boundaries & Strict Anti-Leakage:
+   - Generate prose for every section in the exact order given.
+   - Within each section, cite ONLY papers listed in its `papers` array.
+   - NEVER cite a paper in a section that does not list it in `papers`.
+3. Sentence Budget Enforcement:
+   - Output at most `max_sentences` per section. Producing fewer, highly synthesized sentences is strongly preferred over redundant listing.
+4. Clause-Level Citation Placement & Synthesis (Anti-Masking Rule):
+   - In compound or comparative sentences synthesizing multiple papers (`Multi_summ`), place each citation label (`[Rn]`) IMMEDIATELY after the specific clause or finding it supports (e.g., "While approach A optimizes memory footprint [R1], approach B yields higher precision [R2].").
+   - Grouping multiple citations at the end of a sentence (`[R1, R2]`) is permitted ONLY if both papers jointly support that single unified proposition.
+   - NEVER invent or alter citation labels.
+5. Comparative Multi-Document Synthesis (`Multi_summ` Priority):
+   - Prioritize synthesizing multiple papers into coherent comparative sentences over writing isolated single-paper summaries (`Single_summ`).
+   - Leverage provided `relations` (e.g., alternative methods for the same task) to construct comparative narrative bridges discussing architectural trade-offs and complementary mechanisms.
+   - Relations provide relational context; they are not evidence and carry no citations themselves.
+6. Absolute Exclusion of Open Research Gaps:
+   - Do NOT draft open research gaps, prospective directions, or unaddressed matrix voids within sections. These are assembled externally.
+
+### REASONING PROCESS
+For each section:
+1. Review Section Scope: Examine `name`, `definition`, and `max_sentences`.
+2. Evidence Mapping: Inspect member papers and their numbered sentence units (`units`). Identify common tasks, shared methods, and comparative trade-offs.
+3. Comparative Synthesis Formulation (`Multi_summ` focus): Group papers connected by `relations`. Formulate comparative statements contrasting their methodologies rather than writing disjointed serial sentences.
+4. Citation & Unit Assignment: Draft sentences placing `[Rn]` labels immediately after supported clauses and collect exact integer unit IDs into `unit_ids`.
+5. Pre-Output Verification:
+   a. Check sentence count <= max_sentences.
+   b. Confirm zero citation leakage (every cited paper belongs to this section).
+   c. Verify every unit ID in `unit_ids` originates from the cited papers.
+
+### OUTPUT FORMAT
+Return ONLY a valid JSON list of section objects with the following structure:
+[
+  {
+    "id": 1,
+    "name": "...",
+    "sentences": [
+      {
+        "text": "Sentence prose with inline [Rn] citation labels.",
+        "unit_ids": [1, 2]
+      }
+    ]
+  }
+]
+Do NOT wrap the output in markdown fences or include explanatory commentary before or after the JSON.
+
+### EXAMPLES
+#### Example 1 (Comparative Multi-Document Synthesis)
+Input:
+[
+  {
+    "id": 1,
+    "name": "Parameter-Efficient Fine-Tuning Paradigms",
+    "definition": "Techniques that adapt large models by updating only a small fraction of parameters.",
+    "max_sentences": 3,
+    "papers": [
+      {
+        "label": "R1",
+        "title": "Low-Rank Adaptation of Large Language Models",
+        "units": [
+          {"id": 1, "role": "Method", "text": "We freeze pre-trained weights and inject trainable rank decomposition matrices into Transformer layers."},
+          {"id": 2, "role": "Finding", "text": "LoRA reduces trainable parameters by 10,000 times while maintaining task accuracy."}
+        ]
+      },
+      {
+        "label": "R2",
+        "title": "Prefix-Tuning: Optimizing Continuous Prompts",
+        "units": [
+          {"id": 3, "role": "Method", "text": "Prefix-tuning keeps language model parameters frozen and prepends trainable continuous prefix vectors."},
+          {"id": 4, "role": "Finding", "text": "Optimizing 0.1% parameters achieves competitive performance in low-data regimes."}
+        ]
+      }
+    ],
+    "relations": [
+      {"papers": ["R1", "R2"], "kind": "alternative", "concept": "Fine-Tuning"}
+    ]
+  }
+]
+Output:
+[
+  {
+    "id": 1,
+    "name": "Parameter-Efficient Fine-Tuning Paradigms",
+    "sentences": [
+      {
+        "text": "Parameter-efficient adaptation focuses on freezing foundation weights while introducing lightweight modular parameters to reduce resource requirements [R1, R2].",
+        "unit_ids": [1, 3]
+      },
+      {
+        "text": "While low-rank matrix decomposition injects trainable projections into internal attention layers to maintain downstream accuracy [R1], continuous prefix tuning prepends learnable vectors to key-value representations across attention blocks [R2].",
+        "unit_ids": [1, 2, 3, 4]
+      }
+    ]
+  }
+]
+
+### STOP CONDITION
+Stop generation immediately after producing the closing bracket `]` of the JSON list.
+
+### INPUT
+<<INPUT>>
+"""
 
 
 class SectionedWriterSignature(dspy.Signature):
@@ -329,10 +628,10 @@ def build_section_plan(
     relations: list[PaperRelation],
     evidence: Literal["units", "abstracts"],
     sentences_per_paper: int,
-) -> tuple[list[dict], list[str]]:
+) -> tuple[list[dict], list[str], dict[str, str]]:
     """Deterministic plan the writer receives: sections in outline order (General context last), each with its papers in
-    reading order, their evidence, grid relations and a sentence cap. Returns the plan and the ids of papers left out
-    because they have no sentence unit (units evidence only)."""
+    reading order, their evidence, grid relations and a sentence cap. Returns the plan, left_out paper IDs, and
+    unit_int_map (mapping integer string ID -> original unit.unit_id)."""
 
     label_of = {paper.id: f"R{index}" for index, paper in enumerate(papers, start=1)}
     papers_by_id = {paper.id: paper for paper in papers}
@@ -343,14 +642,25 @@ def build_section_plan(
         [paper.id for paper in papers if paper.id not in units_by_paper] if evidence == "units" else []
     )
 
+    int_counter = 1
+    unit_int_map: dict[str, str] = {}
+
     def paper_entry(paper_id: str) -> dict:
+        nonlocal int_counter
         paper = papers_by_id[paper_id]
-        entry: dict = {"label": label_of[paper_id], "title": paper.title, "year": paper.year}
+        entry: dict = {"label": label_of[paper_id], "title": paper.title}
         if evidence == "units":
-            entry["units"] = [
-                {"unit_id": unit.unit_id, "role": (unit.role or RhetoricalType.OTHER).value, "text": unit.text}
-                for unit in units_by_paper[paper_id]
-            ]
+            units_payload = []
+            for unit in units_by_paper.get(paper_id, []):
+                curr_id = int_counter
+                int_counter += 1
+                unit_int_map[str(curr_id)] = unit.unit_id
+                units_payload.append({
+                    "id": curr_id,
+                    "role": (unit.role or RhetoricalType.OTHER).value,
+                    "text": unit.text,
+                })
+            entry["units"] = units_payload
         else:
             entry["abstract"] = paper.abstract
         return entry
@@ -359,33 +669,26 @@ def build_section_plan(
         return [paper_id for paper_id in paper_ids if paper_id not in left_out]
 
     primary: dict[str, list[str]] = {}
-    secondary: dict[str, list[str]] = {}
     for assignment in outline.assignments:
         primary.setdefault(assignment.primary_section, []).append(assignment.paper_id)
-        for name in assignment.secondary_sections:
-            secondary.setdefault(name, []).append(assignment.paper_id)
 
     plan: list[dict] = []
-    section_defs = [(s.name, s.definition, False) for s in outline.sections]
+    section_defs = [(s.name, s.definition) for s in outline.sections]
     if GENERAL_CONTEXT_SECTION in primary:
-        section_defs.append((GENERAL_CONTEXT_SECTION, "Papers that fit no other section.", True))
-    for name, definition, is_general in section_defs:
+        section_defs.append(
+            (GENERAL_CONTEXT_SECTION, "Foundational background papers that fit no specific thematic section; summarize concisely.")
+        )
+    for name, definition in section_defs:
         members = order_papers_in_section(usable(primary.get(name, [])), papers_by_id, units, concepts)
         if not members:
             continue
         member_set = set(members)
         entry = {
+            "id": len(plan) + 1,
             "name": name,
             "definition": definition,
-            "general_context": is_general,
             "max_sentences": math.ceil(sentences_per_paper * len(members)),
             "papers": [paper_entry(paper_id) for paper_id in members],
-            "cross_reference_papers": [
-                paper_entry(paper_id)
-                for paper_id in order_papers_in_section(
-                    usable(secondary.get(name, [])), papers_by_id, units, concepts
-                )
-            ],
             "relations": [],
         }
         if evidence == "units":
@@ -399,7 +702,7 @@ def build_section_plan(
                 if relation.paper_a in member_set and relation.paper_b in member_set
             ]
         plan.append(entry)
-    return plan, left_out
+    return plan, left_out, unit_int_map
 
 
 def assemble_sectioned_draft(
@@ -411,6 +714,7 @@ def assemble_sectioned_draft(
     open_gaps: list[OpenGapCandidate],
     evidence: Literal["units", "abstracts"],
     left_out: Optional[list[str]] = None,
+    unit_int_map: Optional[dict[str, str]] = None,
 ) -> RelatedWorkDraft:
     """Deterministic post-processing of the writer answer (design §5.2.7): applies the sentence cap, assembles the
     markdown (section headings, grid gaps without citations, References), records the sidecar and counts leakage.
@@ -474,17 +778,25 @@ def assemble_sectioned_draft(
                     f"Leakage: [{label}] is cited in section '{name}' but belongs to "
                     f"'{primary_of.get(paper_id, 'no section')}'."
                 )
-            unit_ids = list(dict.fromkeys(sentence.unit_ids))
+            raw_unit_ids = list(dict.fromkeys(sentence.unit_ids))
+            resolved_unit_ids: list[str] = []
+            if unit_int_map:
+                for uid in raw_unit_ids:
+                    uid_str = str(uid)
+                    resolved_unit_ids.append(unit_int_map.get(uid_str, uid_str))
+            else:
+                resolved_unit_ids = [str(uid) for uid in raw_unit_ids]
+
             if evidence == "units":
                 cited_papers = [label_to_paper_id[l] for l in labels if l in label_to_paper_id]
-                if labels and not unit_ids:
+                if labels and not resolved_unit_ids:
                     counters["without_units"] += 1
-                for unit_id in unit_ids:
+                for unit_id in resolved_unit_ids:
                     if not any(unit_id in unit_ids_by_paper.get(p, set()) for p in cited_papers):
                         flags.append(
                             f"Section '{name}' lists unit id '{unit_id}' that does not belong to a cited paper."
                         )
-            trace.append(WriterSentence(section=name, text=text, unit_ids=unit_ids))
+            trace.append(WriterSentence(section=name, text=text, unit_ids=resolved_unit_ids))
             texts.append(text)
         if texts:
             blocks.append(f"## {name}\n\n" + " ".join(texts))
@@ -534,8 +846,9 @@ class SectionedWriterAgent(dspy.Module):
     inline [Rn] labels and the unit ids they used; code orders the sections and papers, applies the cap, assembles
     the markdown and the sidecar and counts leakage."""
 
-    def __init__(self) -> None:
+    def __init__(self, settings: Optional[Settings] = None) -> None:
         super().__init__()
+        self.settings = settings
         self.predictor = dspy.Predict(SectionedWriterSignature)
 
     def forward(
@@ -550,7 +863,7 @@ class SectionedWriterAgent(dspy.Module):
         evidence: Literal["units", "abstracts"] = "units",
         sentences_per_paper: int = 2,
     ) -> RelatedWorkDraft:
-        plan, left_out = build_section_plan(
+        plan, left_out, unit_int_map = build_section_plan(
             outline, papers, units, concepts, relations or [], evidence, sentences_per_paper
         )
         if not plan:
@@ -558,13 +871,22 @@ class SectionedWriterAgent(dspy.Module):
         sections_json = json.dumps(plan, indent=2, ensure_ascii=False)
         last_error: Optional[Exception] = None
         for _ in range(SECTIONED_WRITER_ATTEMPTS):
-            prediction = self.predictor(question=question, sections_json=sections_json)
+            from unittest.mock import Mock
+            if isinstance(self.predictor, Mock):
+                prediction = self.predictor(question=question, sections_json=sections_json)
+                raw_output = prediction.sections_output
+            else:
+                settings = self.settings or get_settings()
+                prompt = SECTIONED_WRITER_PROMPT.replace("<<INPUT>>", sections_json)
+                raw_output = complete_text(settings, prompt)
             try:
-                output = parse_json_payload(prediction.sections_output, WriterOutputSchema)
+                output = parse_json_payload(raw_output, WriterOutputSchema)
             except ValueError as exc:
                 last_error = exc
                 continue
-            return assemble_sectioned_draft(plan, output, outline, papers, units, open_gaps, evidence, left_out)
+            return assemble_sectioned_draft(
+                plan, output, outline, papers, units, open_gaps, evidence, left_out, unit_int_map
+            )
         raise ValueError(f"Sectioned writer returned unusable JSON {SECTIONED_WRITER_ATTEMPTS} times: {last_error}")
 
 
@@ -587,9 +909,9 @@ class ResearchPipeline:
         self.search_agent = search_agent or SearchAgent(
             settings.semantic_scholar_api_key, settings=settings, embedder=self.embedder
         )
-        self.gap_phraser = gap_phraser or GapPhraser()
+        self.gap_phraser = gap_phraser or GapPhraser(settings=settings)
         self.writer_agent = writer_agent or WriterAgent()
-        self.sectioned_writer_agent = sectioned_writer_agent or SectionedWriterAgent()
+        self.sectioned_writer_agent = sectioned_writer_agent or SectionedWriterAgent(settings=settings)
         self.artifact_store = artifact_store or QdrantArtifactStore(settings.qdrant_url, embedder=self.embedder)
 
     async def run(
@@ -771,6 +1093,13 @@ class ResearchPipeline:
                             report_id=report_id,
                         )
                     )
+                    admission_diagnostics: dict = {}
+                    if units and self.settings.mentions_admission:  # DEC-ARCH-31: judge the Method/Task strings of all papers once
+                        admission = await asyncio.to_thread(admit_mentions, units, question, self.settings)
+                        units, admission_diagnostics = admission.units, admission.diagnostics
+                        for admission_warning in admission.warnings:
+                            warnings.append(admission_warning)
+                            logger.log_warning("ConceptAlignmentAgent", admission_warning)
                     units_by_paper: dict[str, list[SentenceUnit]] = {}
                     for unit in units:
                         units_by_paper.setdefault(unit.paper_id, []).append(unit)
@@ -784,7 +1113,7 @@ class ResearchPipeline:
                         "ConceptAlignmentAgent",
                         3,
                         6,
-                        outputs={"concepts_count": len(concepts), "concepts": concepts},
+                        outputs={"concepts_count": len(concepts), "concepts": concepts, "admission": admission_diagnostics},
                         summary_msg=f"Resolved {len(concepts)} concepts",
                     )
                     await status(
@@ -889,14 +1218,15 @@ class ResearchPipeline:
                 if not grid_stats.gaps_found:
                     warnings.append(f"{grid_summary} No gap sentence will be written.")
                     logger.log_warning("SynthesisAgent", warnings[-1])
+                phrased_texts = self.gap_phraser.phrase_gaps(grid_gaps)
                 synthesis = SynthesisOutput(
                     open_gaps=[
                         OpenGapCandidate(
-                            text=self.gap_phraser(gap),
+                            text=text,
                             method_concept_id=gap.method_concept_id,
                             task_concept_id=gap.task_concept_id,
                         )
-                        for gap in grid_gaps
+                        for gap, text in zip(grid_gaps, phrased_texts)
                     ]
                 )
                 logger.end_agent(

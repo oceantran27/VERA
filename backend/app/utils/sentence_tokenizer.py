@@ -38,8 +38,9 @@ ACADEMIC_ABBREVIATIONS = [
     "al.",
 ]
 
-# Regex to find citation tags like [R1], [R12]
-CITATION_TAG_PATTERN = re.compile(r"\[R(\d+)\]")
+# Regex to find citation tags: a single label [R1], [R12] or a group [R1, R2]
+CITATION_TAG_PATTERN = re.compile(r"\[\s*R\d+(?:\s*,\s*R\d+)*\s*\]")
+_CITATION_LABEL_PATTERN = re.compile(r"R(\d+)")
 
 # Placeholder for protected periods
 PERIOD_PLACEHOLDER = "___PERIOD_PLACEHOLDER___"
@@ -56,8 +57,7 @@ class ParsedSentence(BaseModel):
 
 def extract_citation_labels(text: str) -> list[str]:
     """Extract all [Rn] citation labels from text, preserving appearance order."""
-    matches = CITATION_TAG_PATTERN.findall(text)
-    return [f"R{m}" for m in matches]
+    return [f"R{m}" for tag in CITATION_TAG_PATTERN.findall(text) for m in _CITATION_LABEL_PATTERN.findall(tag)]
 
 
 def clean_citation_tags(text: str) -> str:
@@ -119,7 +119,7 @@ def split_scientific_sentences(text: str) -> list[ParsedSentence]:
                 continue
 
             # Check if segment starts with a citation tag that belongs to the prior sentence
-            leading_citation_match = re.match(r"^((?:\[R\d+\]\s*)+)(.*)$", segment)
+            leading_citation_match = re.match(rf"^((?:{CITATION_TAG_PATTERN.pattern}\s*)+)(.*)$", segment)
             if (
                 leading_citation_match
                 and refined_splits

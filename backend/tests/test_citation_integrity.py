@@ -251,3 +251,12 @@ def test_research_report_integration(sample_references: list[ReportReference]):
     assert len(parsed_report.sentences) == 1
     assert parsed_report.sentences[0].citation_labels == ["R1", "R2"]
     assert parsed_report.sentences[0].clean_text == "Recent methods and have achieved strong results."
+
+
+def test_grouped_citation_label_of_writer_prompt_example_is_counted() -> None:
+    from app.services.pipeline import SECTIONED_WRITER_PROMPT
+
+    line = next(line for line in SECTIONED_WRITER_PROMPT.splitlines() if "[R1, R2]" in line)
+    sentence = split_scientific_sentences(line.strip().strip('",').replace('"text": "', ""))[0]
+    assert sentence.citation_labels == ["R1", "R2"]
+    assert "[" not in sentence.clean_text

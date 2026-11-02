@@ -114,12 +114,35 @@ class SynthesisOutput(BaseModel):
         return v
 
 
+class PhrasedGapItem(BaseModel):
+    id: int
+    sentence: str
+
+
+class PhrasedGapsPayload(BaseModel):
+    items: list[PhrasedGapItem] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_list(cls, data: Any) -> Any:
+        if isinstance(data, list):
+            return {"items": data}
+        return data
+
+
 class WriterSentence(BaseModel):
     """One sentence of the sectioned writer (P10) and the sentence units it used (design §5.2, sidecar)."""
 
     section: str
     text: str
     unit_ids: list[str] = Field(default_factory=list)
+
+    @field_validator("unit_ids", mode="before")
+    @classmethod
+    def _coerce_unit_ids(cls, v: Any) -> list[str]:
+        if isinstance(v, list):
+            return [str(item) for item in v if item is not None]
+        return []
 
 
 class WriterSectionDraft(BaseModel):
@@ -138,6 +161,13 @@ class WriterSectionDraft(BaseModel):
 
 class WriterOutputSchema(BaseModel):
     sections: list[WriterSectionDraft] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_list(cls, data: Any) -> Any:
+        if isinstance(data, list):
+            return {"sections": data}
+        return data
 
 
 class RelatedWorkDraft(BaseModel):

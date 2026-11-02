@@ -21,6 +21,13 @@ def test_extract_citation_labels_dedupes_and_preserves_order() -> None:
     assert _extract_citation_labels(markdown) == ["R2", "R1", "R2"]
 
 
+def test_extract_citation_labels_reads_grouped_label_of_writer_prompt_example() -> None:
+    from app.services.pipeline import SECTIONED_WRITER_PROMPT
+
+    sentence = next(line for line in SECTIONED_WRITER_PROMPT.splitlines() if "[R1, R2]" in line)
+    assert _extract_citation_labels(sentence) == ["R1", "R2"]
+
+
 def test_flag_untraceable_citations_flags_paper_with_no_claims() -> None:
     label_to_paper_id = {"R1": "p1", "R2": "p2"}
     markdown = "Method X works well [R1]. Method Y is unproven [R2].\n\n## References\n- [R1] ...\n- [R2] ..."

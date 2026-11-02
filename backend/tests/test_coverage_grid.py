@@ -179,3 +179,90 @@ def test_phraser_falls_back_to_template() -> None:
         assert phraser(_gap()) == _gap().template_text()
     phraser.predictor = MagicMock(side_effect=RuntimeError("llm down"))
     assert phraser(_gap()) == _gap().template_text()
+
+
+def test_gap_phrasing_prompt_canonical_sections() -> None:
+    from app.services.pipeline import GAP_PHRASING_PROMPT, GAP_PHRASING_PROMPT_VERSION
+
+    assert GAP_PHRASING_PROMPT_VERSION == "v7"
+    for section in [
+        "### ROLE",
+        "### TASK",
+        "### CONTEXT",
+        "### INSTRUCTIONS",
+        "### REASONING PROCESS",
+        "### OUTPUT FORMAT",
+        "### EXAMPLES",
+        "### STOP CONDITION",
+        "### INPUT",
+    ]:
+        assert section in GAP_PHRASING_PROMPT, f"Missing section {section}"
+
+    assert "VERA" not in GAP_PHRASING_PROMPT
+    assert "Downstream" not in GAP_PHRASING_PROMPT
+
+
+def test_phrase_gaps_batch_success(monkeypatch) -> None:
+    from app.services.pipeline import GapPhraser
+
+    phraser = GapPhraser()
+    # Ensure predictor is not a mock so phrase_gaps runs plain prompt path
+    phraser.predictor = None
+
+    g1 = CoverageGap("m1", "t1", "CRF", "QA", ("NER",), ("BERT",), 1)
+    g2 = CoverageGap("m2", "t2", "SVM", "NER", (), (), 1)
+
+    mock_llm_response = """[
+        {"id": 1, "sentence": "While CRF is applied to NER, it has not been tested on QA in the surveyed corpus."},
+        {"id": 2, "sentence": "No surveyed study evaluates SVM on the task of NER."}
+    ]"""
+
+    monkeypatch.setattr("app.services.pipeline.complete_text", lambda settings, prompt: mock_llm_response)
+
+    results = phraser.phrase_gaps([g1, g2])
+    assert len(results) == 2
+    assert results[0] == "While CRF is applied to NER, it has not been tested on QA in the surveyed corpus."
+    assert results[1] == "No surveyed study evaluates SVM on the task of NER."
+
+
+def test_phrase_gaps_batch_validation_and_fallback(monkeypatch) -> None:
+    from app.services.pipeline import GapPhraser
+
+    phraser = GapPhraser()
+    phraser.predictor = None
+
+    g1 = CoverageGap("m1", "t1", "CRF", "QA", ("NER",), ("BERT",), 1)
+    g2 = CoverageGap("m2", "t2", "SVM", "NER", (), (), 1)
+    g3 = CoverageGap("m3", "t3", "BERT", "Translation", (), (), 1)
+
+    # g1: violates verbatim (missing QA), g2: violates citation (contains [R1]), g3: valid
+    mock_llm_response = """[
+        {"id": 1, "sentence": "CRF has not been tested on question answering."},
+        {"id": 2, "sentence": "SVM is not evaluated on NER [R1]."},
+        {"id": 3, "sentence": "BERT has not been applied to Translation."}
+    ]"""
+
+    monkeypatch.setattr("app.services.pipeline.complete_text", lambda settings, prompt: mock_llm_response)
+
+    results = phraser.phrase_gaps([g1, g2, g3])
+    assert results[0] == g1.template_text()
+    assert results[1] == g2.template_text()
+    assert results[2] == "BERT has not been applied to Translation."
+
+
+def test_phrase_gaps_batch_llm_exception_fallback(monkeypatch) -> None:
+    from app.services.pipeline import GapPhraser
+
+    phraser = GapPhraser()
+    phraser.predictor = None
+
+    g1 = CoverageGap("m1", "t1", "CRF", "QA", (), (), 1)
+
+    def _fail(settings, prompt):
+        raise RuntimeError("API timeout")
+
+    monkeypatch.setattr("app.services.pipeline.complete_text", _fail)
+
+    results = phraser.phrase_gaps([g1])
+    assert results == [g1.template_text()]
+    assert phraser.phrase_gaps([]) == []

@@ -70,7 +70,8 @@ UNITS = [_unit(p.id) for p in PAPERS]
 
 
 def _plan(evidence="units", relations=None, units=UNITS, sentences_per_paper=2):
-    return build_section_plan(_outline(), PAPERS, units, [], relations or [], evidence, sentences_per_paper)
+    plan, left_out, unit_int_map = build_section_plan(_outline(), PAPERS, units, [], relations or [], evidence, sentences_per_paper)
+    return plan, left_out, unit_int_map
 
 
 def _output(sections: dict[str, list[dict]]) -> WriterOutputSchema:
@@ -83,19 +84,26 @@ def _good_output() -> WriterOutputSchema:
     return _output(
         {
             "A": [
-                {"text": "p1 does X [R1].", "unit_ids": ["s1.1"]},
-                {"text": "p2 does Y [R2].", "unit_ids": ["s1.1"]},
+                {"text": "p1 does X [R1].", "unit_ids": [1]},
+                {"text": "p2 does Y [R2].", "unit_ids": [1]},
             ],
-            "B": [{"text": "p3 and p4 differ [R3][R4].", "unit_ids": ["s1.1"]}],
-            GENERAL_CONTEXT_SECTION: [{"text": "p5 is background [R5].", "unit_ids": ["s1.1"]}],
+            "B": [{"text": "p3 and p4 differ [R3][R4].", "unit_ids": [1]}],
+            GENERAL_CONTEXT_SECTION: [{"text": "p5 is background [R5].", "unit_ids": [1]}],
         }
     )
 
 
 def _assemble(output, plan_and_left=None, gaps=None, evidence="units", outline=None, units=UNITS):
-    plan, left_out = plan_and_left or _plan(evidence=evidence, units=units)
+    if plan_and_left is not None:
+        if len(plan_and_left) == 3:
+            plan, left_out, unit_int_map = plan_and_left
+        else:
+            plan, left_out = plan_and_left
+            unit_int_map = None
+    else:
+        plan, left_out, unit_int_map = _plan(evidence=evidence, units=units)
     return assemble_sectioned_draft(
-        plan, output, outline or _outline(), PAPERS, units, gaps or [], evidence, left_out
+        plan, output, outline or _outline(), PAPERS, units, gaps or [], evidence, left_out, unit_int_map
     )
 
 
@@ -122,31 +130,36 @@ def test_papers_are_ordered_by_year_then_method_position_then_id() -> None:
 
 
 def test_plan_follows_outline_order_with_general_context_last_and_caps() -> None:
-    plan, left_out = _plan()
+    plan, left_out, unit_int_map = _plan()
 
     assert [s["name"] for s in plan] == ["A", "B", GENERAL_CONTEXT_SECTION]
     assert left_out == []
     section_a = plan[0]
     assert [p["label"] for p in section_a["papers"]] == ["R1", "R2"]
     assert section_a["max_sentences"] == 4 and plan[2]["max_sentences"] == 2
-    assert section_a["papers"][0]["units"] == [{"unit_id": "s1.1", "role": "METHOD", "text": "p1 says s1.1"}]
-    assert plan[2]["general_context"] is True
+    assert section_a["papers"][0]["units"] == [{"id": 1, "role": "METHOD", "text": "p1 says s1.1"}]
+    assert "cross_reference_papers" not in section_a
+    assert "year" not in section_a["papers"][0]
+    assert "general_context" not in plan[2]
+    assert "Foundational background" in plan[2]["definition"]
+    assert unit_int_map["1"] == "s1.1"
 
 
 def test_plan_lists_secondary_papers_as_cross_references_and_grid_relations() -> None:
     outline = _outline(secondary={"p1": ["B"]})
     relations = [PaperRelation("p3", "p4", "alternative", "NER"), PaperRelation("p1", "p3", "same_method", "BERT")]
-    plan, _ = build_section_plan(outline, PAPERS, UNITS, [], relations, "units", 2)
+    plan, _, _ = build_section_plan(outline, PAPERS, UNITS, [], relations, "units", 2)
 
     section_b = plan[1]
-    assert [p["label"] for p in section_b["cross_reference_papers"]] == ["R1"]
+    # cross_reference_papers is removed from plan for prompt simplicity
+    assert "cross_reference_papers" not in section_b
     # only relations between two primary papers of the section are given
     assert section_b["relations"] == [{"papers": ["R3", "R4"], "kind": "alternative", "concept": "NER"}]
 
 
 def test_abstract_evidence_has_no_units_and_no_relations() -> None:
     relations = [PaperRelation("p3", "p4", "alternative", "NER")]
-    plan, left_out = _plan(evidence="abstracts", relations=relations)
+    plan, left_out, _ = _plan(evidence="abstracts", relations=relations)
 
     assert left_out == []
     assert "units" not in plan[0]["papers"][0] and plan[0]["papers"][0]["abstract"] == "Abstract p1"
@@ -155,7 +168,7 @@ def test_abstract_evidence_has_no_units_and_no_relations() -> None:
 
 def test_paper_without_units_is_left_out_of_the_plan() -> None:
     units = [u for u in UNITS if u.paper_id != "p2"]
-    plan, left_out = _plan(units=units)
+    plan, left_out, _ = _plan(units=units)
 
     assert left_out == ["p2"]
     assert [p["label"] for p in plan[0]["papers"]] == ["R1"]
@@ -188,8 +201,8 @@ def test_gap_sentences_are_appended_verbatim_without_labels() -> None:
 def test_leakage_is_counted_and_flagged() -> None:
     output = _output(
         {
-            "A": [{"text": "p1 [R1] and a stray one [R3].", "unit_ids": ["s1.1"]}],
-            "B": [{"text": "p3 [R3].", "unit_ids": ["s1.1"]}, {"text": "p4 [R4].", "unit_ids": ["s1.1"]}],
+            "A": [{"text": "p1 [R1] and a stray one [R3].", "unit_ids": [1]}],
+            "B": [{"text": "p3 [R3].", "unit_ids": [1]}, {"text": "p4 [R4].", "unit_ids": [1]}],
         }
     )
     draft = _assemble(output)
@@ -203,14 +216,14 @@ def test_leakage_is_counted_and_flagged() -> None:
 def test_secondary_section_citation_is_not_leakage() -> None:
     outline = _outline(secondary={"p1": ["B"]})
     plan = build_section_plan(outline, PAPERS, UNITS, [], [], "units", 2)
-    output = _output({"B": [{"text": "see also [R1].", "unit_ids": ["s1.1"]}, {"text": "p3 [R3] p4 [R4].", "unit_ids": []}]})
+    output = _output({"B": [{"text": "see also [R1].", "unit_ids": [1]}, {"text": "p3 [R3] p4 [R4].", "unit_ids": []}]})
     draft = _assemble(output, plan_and_left=plan, outline=outline)
 
     assert draft.diagnostics["leaked_citations"] == 0 and draft.diagnostics["secondary_citations"] == 1
 
 
 def test_sentences_over_the_cap_are_truncated_and_counted() -> None:
-    many = [{"text": f"p3 sentence {i} [R3].", "unit_ids": ["s1.1"]} for i in range(6)]
+    many = [{"text": f"p3 sentence {i} [R3].", "unit_ids": [1]} for i in range(6)]
     draft = _assemble(_output({"B": many}))  # B has 2 papers -> cap 4
 
     assert draft.diagnostics["sentences_per_section"]["B"] == 4
@@ -260,7 +273,7 @@ def _call(agent: SectionedWriterAgent, evidence="units"):
 
 
 def test_agent_retries_once_on_invalid_json_then_assembles() -> None:
-    good = json.dumps({"sections": [{"name": "A", "sentences": [{"text": "p1 [R1].", "unit_ids": ["s1.1"]}]}]})
+    good = json.dumps({"sections": [{"name": "A", "sentences": [{"text": "p1 [R1].", "unit_ids": [1]}]}]})
     agent = _agent(["not json", good])
 
     draft = _call(agent)
@@ -333,7 +346,7 @@ def _pipeline(sectioned_writer, flat_writer, outline: Outline | None, monkeypatc
 
 @pytest.mark.anyio
 async def test_pipeline_uses_the_sectioned_writer_and_stores_the_sidecar(monkeypatch) -> None:
-    good = json.dumps({"sections": [{"name": "A", "sentences": [{"text": "p1 [R1].", "unit_ids": ["s1.1"]}]}]})
+    good = json.dumps({"sections": [{"name": "A", "sentences": [{"text": "p1 [R1].", "unit_ids": [1]}]}]})
     sectioned = _agent([good])
     flat = MagicMock()
     report = await _pipeline(sectioned, flat, _outline(), monkeypatch).run("r1", "question", _noop_status)
@@ -376,9 +389,9 @@ def test_sectioned_draft_is_scored_cleanly_by_the_evaluation_harness() -> None:
 
     output = _output(  # sentences start with a capital letter, as written prose does: the harness splitter needs it
         {
-            "A": [{"text": "Paper one does X [R1].", "unit_ids": ["s1.1"]}, {"text": "Paper two does Y [R2].", "unit_ids": ["s1.1"]}],
-            "B": [{"text": "Papers three and four differ [R3][R4].", "unit_ids": ["s1.1"]}],
-            GENERAL_CONTEXT_SECTION: [{"text": "Paper five is background [R5].", "unit_ids": ["s1.1"]}],
+            "A": [{"text": "Paper one does X [R1].", "unit_ids": [1]}, {"text": "Paper two does Y [R2].", "unit_ids": [1]}],
+            "B": [{"text": "Papers three and four differ [R3][R4].", "unit_ids": [1]}],
+            GENERAL_CONTEXT_SECTION: [{"text": "Paper five is background [R5].", "unit_ids": [1]}],
         }
     )
     draft = _assemble(output, gaps=[OpenGapCandidate(text="No paper applies X to Y.")])
@@ -401,3 +414,58 @@ def test_sectioned_draft_is_scored_cleanly_by_the_evaluation_harness() -> None:
     assert len(cited) == 4
     assert all(not s.text.lstrip().startswith("#") for s in parsed.sentences)
     assert any("No paper applies X to Y" in s.text and not s.citation_labels for s in parsed.sentences)
+
+
+def test_sectioned_writer_prompt_canonical_sections() -> None:
+    from app.services.pipeline import SECTIONED_WRITER_PROMPT, SECTIONED_WRITER_PROMPT_VERSION
+
+    assert SECTIONED_WRITER_PROMPT_VERSION == "v8"
+    for section in [
+        "### ROLE",
+        "### TASK",
+        "### CONTEXT",
+        "### INSTRUCTIONS",
+        "### REASONING PROCESS",
+        "### OUTPUT FORMAT",
+        "### EXAMPLES",
+        "### STOP CONDITION",
+        "### INPUT",
+    ]:
+        assert section in SECTIONED_WRITER_PROMPT, f"Missing section {section}"
+
+    assert "VERA" not in SECTIONED_WRITER_PROMPT
+    assert "Downstream" not in SECTIONED_WRITER_PROMPT
+
+
+def test_sectioned_writer_plain_prompt_json_list_success(monkeypatch) -> None:
+    from app.services.pipeline import SectionedWriterAgent
+
+    agent = SectionedWriterAgent()
+    # Ensure predictor is not a mock so forward runs plain prompt complete_text path
+    agent.predictor = None
+
+    mock_llm_response = """[
+        {
+            "id": 1,
+            "name": "A",
+            "sentences": [
+                {"text": "Paper one evaluates the proposed technique [R1].", "unit_ids": [1]},
+                {"text": "Paper two extends this paradigm [R2].", "unit_ids": [1]}
+            ]
+        },
+        {
+            "id": 2,
+            "name": "B",
+            "sentences": [
+                {"text": "Papers three and four represent alternative formulations [R3] [R4].", "unit_ids": [1]}
+            ]
+        }
+    ]"""
+
+    monkeypatch.setattr("app.services.pipeline.complete_text", lambda settings, prompt: mock_llm_response)
+
+    draft = agent("question", _outline(), PAPERS, UNITS, [], [])
+    assert "## A" in draft.markdown
+    assert "## B" in draft.markdown
+    assert len(draft.sentences) == 3
+    assert draft.diagnostics["citations"] == 4
