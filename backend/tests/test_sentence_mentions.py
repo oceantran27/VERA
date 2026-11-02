@@ -19,7 +19,7 @@ def _unit(unit_id: str, sentence_id: int, text: str) -> SentenceUnit:
 
 
 def _answer(*items: tuple, planning: str = "") -> str:
-    """A model answer: optional planning block (default empty for v7), then the direct JSON array. Items are (number, type, term)."""
+    """A model answer: optional planning block (default empty for v7/v8), then the direct JSON array. Items are (number, type, term)."""
     mentions = [{"id": number, "type": kind, "term": term} for number, kind, term in items]
     return planning + json.dumps(mentions)
 
@@ -223,7 +223,7 @@ def test_nothing_is_cached():
     assert {u.paper_id for u in second.units} == {"p2"}
 
 
-def test_prompt_v7_has_8_canonical_sections_including_context_and_json_input():
+def test_prompt_v9_has_8_canonical_sections_including_context_and_json_input():
     prompt = mentions_module.MENTIONS_PROMPT
     for heading in (
         "### 1. ROLE",
@@ -246,7 +246,7 @@ def test_prompt_v7_has_8_canonical_sections_including_context_and_json_input():
     assert "Do NOT output your verification steps" in prompt
     for internal in ("SciERC", "OQ-", "P3", "P7", "s<k>"):
         assert internal not in prompt
-    assert mentions_module.MENTIONS_PROMPT_VERSION == "v7"
+    assert mentions_module.MENTIONS_PROMPT_VERSION == "v9"
 
 
 def test_parser_handles_both_direct_list_and_legacy_object_wrapper():
@@ -282,3 +282,35 @@ def test_unplaced_terms_are_recorded_in_diagnostics():
     result = extract_mentions("p1", units, _settings(), llm=FakeLLM(_answer((1, "Method", "NonexistentTerm"))))
     assert result.diagnostics["unplaced"] == 1
     assert result.diagnostics["unplaced_terms"] == ["s1.1:NonexistentTerm"]
+
+
+def test_multi_unit_retention_and_subject_predicate_coverage():
+    units = [
+        _unit("s1.1", 1, "Pointwise ranking methods fail to capture comparative item relations."),
+        _unit("s2.1", 2, "Our model achieves higher accuracy on semantic segmentation across all classes."),
+        _unit("s2.2", 2, "Our model achieves higher mean IoU on semantic segmentation across all classes."),
+    ]
+    answer = _answer(
+        (1, "Method", "Pointwise ranking methods"),
+        (1, "OtherScientificTerm", "comparative item relations"),
+        (2, "Generic", "Our model"),
+        (2, "Metric", "accuracy"),
+        (2, "Task", "semantic segmentation"),
+        (3, "Generic", "Our model"),
+        (3, "Metric", "mean IoU"),
+        (3, "Task", "semantic segmentation"),
+    )
+    result = extract_mentions("p1", units, _settings(), llm=FakeLLM(answer))
+    assert _by_unit(result)["s1.1"] == [
+        ("Pointwise ranking methods", "Method"),
+        ("comparative item relations", "OtherScientificTerm"),
+    ]
+    assert _by_unit(result)["s2.1"] == [
+        ("accuracy", "Metric"),
+        ("semantic segmentation", "Task"),
+    ]
+    assert _by_unit(result)["s2.2"] == [
+        ("mean IoU", "Metric"),
+        ("semantic segmentation", "Task"),
+    ]
+    _assert_verbatim(result)

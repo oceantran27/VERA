@@ -37,6 +37,7 @@ EntityType = Literal[
     "Material",
     "OtherScientificTerm",
     "Generic",
+    "Family",  # set by the admission step (DEC-ARCH-31): a broad category kept for the hierarchy, not a concept of its own
 ]
 
 

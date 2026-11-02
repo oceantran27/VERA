@@ -12,7 +12,7 @@ from app.models import SentenceUnit
 from app.utils.sentence_splitter import SplitSentence, split_abstract_into_sentences
 
 # Bump when the prompt below changes (DEC-ARCH-20, DEC-ARCH-25); the P1-P3 caches key on unit text, not on this.
-UNITS_PROMPT_VERSION = "v5"
+UNITS_PROMPT_VERSION = "v6"
 UNITS_ATTEMPTS = 2
 
 PRONOUNS = frozenset("it its they their them this these those he she his her".split())
@@ -42,7 +42,7 @@ Decompose each numbered sentence from the academic text under INPUT into one or 
 DO:
 1. [Predicate-Level Splitting]: Split a sentence only when clauses have their own independent predicates (coordinate clauses, relative clauses with "which"/"that", subordinate clauses with "while", "although", "because").
 2. [Subject Restatement]: Repeat the shared subject in coordinate clauses so every unit forms a grammatically complete, self-contained sentence.
-3. [Intra-Abstract Anaphora Resolution]: Replace pronouns ("it", "they", "this", "these") with the explicit noun phrase they reference from the local sentence or abstract.
+3. [Intra-Abstract Anaphora & Reference Resolution]: Ensure every unit is fully self-contained by resolving all context-dependent referring expressions (including pronouns, possessive forms, demonstrative noun phrases, and unspecified references) to the explicit antecedent concept, method, or entity they denote from the local sentence or earlier abstract context. Do not leave any technical subject, object, or finding dependent on surrounding sentences to be understood.
 4. [Drop Discourse Connectives]: Omit sentence-initial transition connectives ("However", "Additionally", "Furthermore") from the unit text.
 5. [Verbatim Technical Lexicon]: Preserve all domain terminology, model architectures, dataset names, and numerical values exactly as written.
 
@@ -50,7 +50,7 @@ DO NOT:
 1. [NO Coordinated Phrasal Splitting]: NEVER split coordinated noun phrases or prepositional phrases without distinct verbs (e.g., "we evaluate precision and recall" remains ONE unit).
 2. [NO Loss of Modality or Framing]: NEVER drop or weaken numbers, negations ("not", "never", "without"), epistemic hedges ("may", "can", "potentially"), or attribution frames ("results indicate that", "we demonstrate that"); maintain the framing across all dependent units.
 3. [NO Extraneous Knowledge]: NEVER introduce outside facts, ungrounded definitions, or speculative content not asserted in the input text.
-4. [NO Cross-Sentence Information Bleed]: NEVER migrate propositions across sentence boundaries (except noun phrases needed to resolve pronouns).
+4. [NO Cross-Sentence Information Bleed]: NEVER migrate independent assertions or propositions across sentence boundaries. Resolving context-dependent referring expressions by borrowing their explicit antecedent noun phrases from the abstract is explicitly permitted and required.
 5. [NO Duplicate Units]: NEVER output identical units for the same sentence.
 
 ### 5. REASONING
@@ -80,7 +80,7 @@ Output ONLY a JSON list of objects matching this schema:
 Input:
 [
   {"id": 1, "text": "We introduce SciBERT, which outperforms standard BERT by 3.2% on biomedical benchmarks."},
-  {"id": 2, "text": "The proposed architecture optimizes memory efficiency and can scale up to 100M parameters."},
+  {"id": 2, "text": "This framework optimizes memory efficiency and can scale up to 100M parameters."},
   {"id": 3, "text": "We evaluate accuracy and latency on mobile devices."}
 ]
 Output:
@@ -95,8 +95,8 @@ Output:
   {
     "id": 2,
     "units": [
-      "The proposed architecture optimizes memory efficiency.",
-      "The proposed architecture can scale up to 100M parameters."
+      "SciBERT optimizes memory efficiency.",
+      "SciBERT can scale up to 100M parameters."
     ]
   },
   {

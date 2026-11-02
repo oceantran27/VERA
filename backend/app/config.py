@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     # mentions of a type in one call: a first A/B on 3 questions showed no benefit of blocks of 100 (taken from SPARROW's
     # block size, no source for scientific mentions), see evidence.md.
     concepts_block_size: int = Field(default=0, alias="CONCEPTS_BLOCK_SIZE")
+    # DEC-ARCH-31: one LLM judgement over the distinct Method/Task strings of all papers before P3 (mention_admission.py):
+    # rejects non-concepts, marks broad families, fixes the type. Off by default until measured on the gold sheet.
+    mentions_admission: bool = Field(default=False, alias="MENTIONS_ADMISSION")
+    mentions_admission_model: str = Field(default="", alias="MENTIONS_ADMISSION_MODEL")  # empty = MENTIONS_MODEL
     # P7 coverage grid: at most this many grounded gaps go to the writer, ranked by support (heuristic, no source).
     coverage_gap_limit: int = Field(default=5, alias="COVERAGE_GAP_LIMIT")
     # DEC-ARCH-18: sectioned writer. At most this many sentences per paper in a section (heuristic, no source, tuned
