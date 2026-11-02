@@ -17,6 +17,9 @@ from app.models import (
     OutlineSection,
     Paper,
     PaperAssignment,
+    PaperGroup,
+    PaperGroupingDraft,
+    PartitionDraft,
 )
 
 # Bump when either prompt below changes: it invalidates cached outlines (DEC-ARCH-11, DEC-ARCH-25).
@@ -377,6 +380,96 @@ def _rate(count: int, total: int) -> float:
     return round(count / total, 3) if total else 0.0
 
 
+# Grouping of the "General context" papers (design: the writer covers each group in one sentence).
+GENERAL_GROUPING_PROMPT_VERSION = "v1"
+MIN_PAPERS_TO_GROUP = 4  # heuristic: two groups of MIN_PAPERS_PER_SECTION papers
+
+GENERAL_GROUPING_PROMPT = """### TASK
+Partition the papers below into groups of papers that discuss the same topic or technique, so that a related-work paragraph can discuss each group together. Use only the titles and abstracts.
+
+### RULES
+1. Each group has at least 2 papers, a short name and a one-sentence definition of what its papers share.
+2. A paper that fits no group is left out of every group. Do not force a paper into a group.
+3. Each paper number appears in at most one group. Use only the numbers given.
+4. Output only JSON: {"groups": [{"name": "...", "definition": "...", "ids": [1, 2]}]}
+
+### CONTEXT
+The related-work section is for this paper: <<QUESTION>>
+
+### PAPERS
+<<PAPERS>>
+"""
+
+Grouper = Callable[[str, list[Paper]], PaperGroupingDraft]
+
+
+def _llm_grouper(settings: Settings) -> Grouper:
+    outline_settings = _outline_settings(settings)
+
+    def group(question: str, papers: list[Paper]) -> PaperGroupingDraft:
+        papers_json = json.dumps(
+            [{"id": index, "title": p.title, "abstract": p.abstract or ""} for index, p in enumerate(papers, start=1)],
+            ensure_ascii=False,
+            indent=2,
+        )
+        prompt = GENERAL_GROUPING_PROMPT.replace("<<QUESTION>>", question).replace("<<PAPERS>>", papers_json)
+        return parse_json_payload(complete_text(outline_settings, prompt), PaperGroupingDraft)
+
+    return group
+
+
+def repair_groups(draft: PaperGroupingDraft, papers: list[Paper]) -> tuple[list[PaperGroup], list[str]]:
+    """Make the model's partition valid by code: numbers outside 1..N are dropped, a number used twice stays in its
+    first group, a group left with fewer than MIN_PAPERS_PER_SECTION papers is dissolved and its papers stay
+    ungrouped, and duplicate group names get a numeric suffix. Returns the groups and a warning per repair."""
+
+    warnings: list[str] = []
+    seen: set[int] = set()
+    names: set[str] = set()
+    groups: list[PaperGroup] = []
+    for raw in draft.groups:
+        ids: list[int] = []
+        for number in raw.ids:
+            if not 1 <= number <= len(papers):
+                warnings.append(f"General-context grouping: unknown paper number {number} dropped.")
+            elif number in seen:
+                warnings.append(f"General-context grouping: paper number {number} was in two groups; kept the first.")
+            elif number not in ids:
+                ids.append(number)
+        if len(ids) < MIN_PAPERS_PER_SECTION:
+            warnings.append(f"General-context grouping: group '{raw.name}' has fewer than {MIN_PAPERS_PER_SECTION} valid papers; dissolved.")
+            continue
+        seen.update(ids)
+        name = " ".join(raw.name.split()) or "Group"
+        base, suffix = name, 2
+        while name.lower() in names:
+            name, suffix = f"{base} ({suffix})", suffix + 1
+        names.add(name.lower())
+        groups.append(
+            PaperGroup(name=name, definition=" ".join(raw.definition.split()), paper_ids=[papers[n - 1].id for n in ids])
+        )
+    return groups, warnings
+
+
+def group_papers(
+    question: str, papers: list[Paper], settings: Settings, grouper: Optional[Grouper] = None
+) -> tuple[list[PaperGroup], list[str]]:
+    """Group the "General context" papers by shared topic or technique (one LLM call, retried once). Returns the
+    groups and warnings; when the call stays unusable or there are fewer than MIN_PAPERS_TO_GROUP papers it returns
+    no groups, and the writer covers the papers one by one as before."""
+
+    if len(papers) < MIN_PAPERS_TO_GROUP:
+        return [], []
+    grouper = grouper or _llm_grouper(settings)
+    last_error: Optional[Exception] = None
+    for _ in range(OUTLINE_ATTEMPTS):
+        try:
+            return repair_groups(grouper(question, papers), papers)
+        except Exception as exc:  # bad JSON / schema / transient LLM error: retry, then fall back to no groups
+            last_error = exc
+    return [], [f"General-context grouping failed, papers are covered one by one: {last_error}"]
+
+
 async def build_outline(
     question: str,
     papers: list[Paper],
@@ -494,6 +587,233 @@ async def build_outline(
         },
         warnings=warnings,
         prompt_version=OUTLINE_PROMPT_VERSION,
+        model=model,
+    )
+    try:
+        _store_cached_outline(settings.outline_cache_path, key, question, outline)
+    except OSError as exc:
+        outline.warnings.append(f"Outline cache not written: {exc}")
+    return outline
+
+
+# --- Global partition outline (DEC-EVAL-21, arm A2) ---
+# One call sees all papers and returns the groups; a paper that fits no group stays in "General context". There is no
+# planner/assigner pair, no second order and no secondary section. Bump the version when the prompt changes.
+PARTITION_PROMPT_VERSION = "v1"
+
+Partitioner = Callable[[str, list[Paper], int], PartitionDraft]
+
+OUTLINE_PARTITION_PROMPT = """### 1. ROLE
+You are a Senior Academic Literature Editor and Corpus Partitioning Specialist who organizes a set of scientific papers into thematic groups for a related-work text.
+
+### 2. TASK
+Given a research question and N candidate papers (title and abstract), partition the papers into thematic groups in ONE pass, looking at all papers together. Each group becomes one section of the related-work text, in which its papers are compared with each other. A paper whose core contribution fits no group stays out of every group.
+
+### 3. CONTEXT
+- Input: a research question, an integer `max_groups`, and the papers as a JSON list under INPUT; each paper has an integer "id" (1 to N), a "title" and an "abstract".
+- Downstream use: each group is written as a paragraph that compares its papers, so a group is useful only if its papers can be discussed side by side. A paper left out of all groups is covered separately in a short background paragraph, so leaving a paper out is acceptable and better than forcing it into a group.
+
+### 4. INSTRUCTIONS (Do's & Don'ts)
+DO'S:
+1. [Read Everything First]: Read every abstract before forming any group. Build groups bottom-up from what the papers actually do, then name them.
+2. [Single Comparative Axis]: Partition along one axis that the research question demands (for example the technical mechanism, or the way the problem is formulated).
+3. [Uniform Granularity]: All groups sit at the same level of abstraction (families or paradigms, not a mix of families and single algorithms).
+4. [Minimum Two Papers]: Every group lists at least 2 paper ids.
+5. [Operational Criteria]: `criteria` is one sentence with an active verb stating what a listed paper does (for example "The paper proposes ..."), never "explores" or "discusses".
+6. [Leave Out Honestly]: Omit a paper from all groups when its core contribution does not fit any group.
+
+DON'TS:
+1. [NO Forcing]: NEVER place a paper in a group only to avoid leaving it out.
+2. [NO Double Membership]: NEVER list a paper id in two groups.
+3. [NO Orthogonal Conflation]: NEVER group by dataset, application domain, model size or metric unless the research question asks for it.
+4. [NO Catch-All Names]: NEVER name a group "General context", "Background", "Introduction", "Related Work" or "Miscellaneous".
+5. [NO Single-Paper Groups]: NEVER create a group for one paper, and NEVER name a group after a paper title or author.
+6. [NO Invented Ids]: Use only ids from 1 to N.
+
+### 5. CHAIN OF THOUGHT (CoT Reasoning)
+Reason silently and do not write the reasoning in the answer:
+1. Axis: Decide the comparative axis from the research question.
+2. Core Contribution: For each paper, note its core contribution along that axis.
+3. Clustering: Put papers with the same core contribution type together.
+4. Audit: Check that every group has at least 2 papers, that groups are at the same abstraction level, and that no paper is forced; move doubtful papers out of the groups. If there are more than `max_groups` groups, merge the closest peers.
+5. Verification: Check that each id appears at most once and all ids are between 1 and N.
+
+### 6. OUTPUT FORMAT
+Output exactly ONE valid JSON list with this schema:
+[
+  {
+    "name": "<concise academic title, 2 to 6 words>",
+    "definition": "<one sentence stating the technical scope of the group>",
+    "criteria": "<one sentence operational rule with an active verb>",
+    "ids": [<paper ids>]
+  }
+]
+
+### 7. EXAMPLES
+Example:
+Question: How do extractive summarization methods handle long documents?
+Papers (titles only, for illustration): 1 "Graph-based sentence ranking for long reports", 2 "A hierarchical encoder for long inputs", 3 "A corpus of long scientific articles", 4 "Centrality scoring over sentence graphs", 5 "Segment-level encoders with global attention", 6 "Block-wise encoding of long documents", 7 "Evaluating summaries with a new metric".
+Answer:
+[
+  {
+    "name": "Graph-Based Sentence Ranking",
+    "definition": "Methods that score sentences by their position in a similarity graph over the document.",
+    "criteria": "The paper ranks or selects sentences using graph centrality or graph propagation.",
+    "ids": [1, 4]
+  },
+  {
+    "name": "Hierarchical Long-Input Encoders",
+    "definition": "Neural encoders that split a long document into segments and combine segment representations.",
+    "criteria": "The paper encodes a long document with a segment-level or block-level hierarchy before selecting sentences.",
+    "ids": [2, 5, 6]
+  }
+]
+Papers 3 (a dataset) and 7 (an evaluation metric) are left out of both groups.
+
+### 8. STOP CONDITION
+Output only the single JSON list starting with "[" and ending with "]". Stop immediately after the closing bracket. Do not include markdown commentary, notes, or explanations outside the JSON list.
+
+### INPUT
+Question: <<QUESTION>>
+Max groups: <<MAX_GROUPS>>
+Papers:
+<<PAPERS>>
+"""
+
+
+def _build_partition_prompt(question: str, papers: list[Paper], max_groups: int) -> str:
+    papers_json = json.dumps(
+        [{"id": index, "title": p.title, "abstract": p.abstract or ""} for index, p in enumerate(papers, start=1)],
+        ensure_ascii=False,
+        indent=2,
+    )
+    return (
+        OUTLINE_PARTITION_PROMPT
+        .replace("<<QUESTION>>", question)
+        .replace("<<MAX_GROUPS>>", str(max_groups))
+        .replace("<<PAPERS>>", papers_json)
+    )
+
+
+def _llm_partitioner(settings: Settings) -> Partitioner:
+    outline_settings = _outline_settings(settings)
+
+    def partition(question: str, papers: list[Paper], max_groups: int) -> PartitionDraft:
+        raw = complete_text(outline_settings, _build_partition_prompt(question, papers, max_groups))
+        return parse_json_payload(raw, PartitionDraft)
+
+    return partition
+
+
+def repair_partition(
+    draft: PartitionDraft, papers: list[Paper]
+) -> tuple[list[tuple[OutlineSection, list[str]]], list[str], list[str]]:
+    """Make the model's partition valid by code: numbers outside 1..N are dropped, a number used twice stays in its
+    first group, a group left with fewer than MIN_PAPERS_PER_SECTION papers or without a definition is dissolved and
+    its papers stay ungrouped, a reserved or repeated name gets a safe name, and an empty `criteria` reuses the
+    definition. Returns (section, paper ids) pairs, the names of the dissolved groups and a warning per repair."""
+
+    warnings: list[str] = []
+    dissolved: list[str] = []
+    seen: set[int] = set()
+    names: set[str] = set()
+    kept: list[tuple[OutlineSection, list[str]]] = []
+    for raw in draft.groups:
+        ids: list[int] = []
+        for number in raw.ids:
+            if not 1 <= number <= len(papers):
+                warnings.append(f"Partition: unknown paper number {number} dropped.")
+            elif number in seen:
+                warnings.append(f"Partition: paper number {number} was in two groups; kept the first.")
+            elif number not in ids:
+                ids.append(number)
+        definition = " ".join(raw.definition.split())
+        if len(ids) < MIN_PAPERS_PER_SECTION or not definition:
+            dissolved.append(raw.name)
+            warnings.append(f"Partition: group '{raw.name}' has fewer than {MIN_PAPERS_PER_SECTION} valid papers or no definition; dissolved.")
+            continue
+        seen.update(ids)
+        name = " ".join(raw.name.split()) or "Group"
+        if name.lower() == GENERAL_CONTEXT_SECTION.lower():
+            warnings.append(f"Partition: group name '{name}' is reserved; renamed 'Group'.")
+            name = "Group"
+        base, suffix = name, 2
+        while name.lower() in names:
+            name, suffix = f"{base} ({suffix})", suffix + 1
+        names.add(name.lower())
+        criteria = " ".join(raw.criteria.split()) or definition
+        kept.append((OutlineSection(name=name, definition=definition, criteria=criteria), [papers[n - 1].id for n in ids]))
+    return kept, dissolved, warnings
+
+
+def _partition_cache_key(question: str, model: str, paper_ids: list[str]) -> str:
+    raw = f"partition-{PARTITION_PROMPT_VERSION}|{model}|{question}|{'|'.join(sorted(paper_ids))}"
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+
+async def build_partition_outline(
+    question: str,
+    papers: list[Paper],
+    settings: Settings,
+    partitioner: Optional[Partitioner] = None,
+) -> Outline:
+    """Global partition outline (DEC-EVAL-21, arm A2): one LLM call (retried once) groups all papers; groups of fewer
+    than 2 papers are dissolved and their papers, like any paper left out by the model, go to "General context". Same
+    cache file as `build_outline`, different key. Raises when no usable group is left after the attempts."""
+    paper_ids = [paper.id for paper in papers]
+    if len(set(paper_ids)) != len(paper_ids):
+        raise ValueError("paper ids must be unique")
+    max_groups = len(papers) // 2
+    if max_groups < MIN_PAPERS_PER_SECTION:
+        raise ValueError(f"an outline needs at least {2 * MIN_PAPERS_PER_SECTION} papers, got {len(papers)}")
+
+    model = settings.outline_model or settings.llm_model
+    warnings: list[str] = []
+    key = _partition_cache_key(question, model, paper_ids)
+    try:
+        cached = _load_cached_outline(settings.outline_cache_path, key)
+    except (OSError, ValueError) as exc:  # unreadable or corrupt cache: treat as a miss
+        cached = None
+        warnings.append(f"Outline cache unreadable, regenerating: {exc}")
+    if cached is not None:
+        return cached
+
+    partitioner = partitioner or _llm_partitioner(settings)
+    last_error: Optional[Exception] = None
+    for _ in range(OUTLINE_ATTEMPTS):
+        try:
+            draft = await asyncio.to_thread(partitioner, question, papers, max_groups)
+            kept, dissolved, repair_warnings = repair_partition(draft, papers)
+            if not kept:
+                raise ValueError("the partition has no group of at least 2 papers")
+            break
+        except Exception as exc:  # bad JSON / schema / empty partition / transient LLM error: retry, then raise
+            last_error = exc
+    else:
+        assert last_error is not None
+        raise last_error
+
+    warnings.extend(repair_warnings)
+    if len(draft.groups) > max_groups:
+        warnings.append(f"Partition proposed {len(draft.groups)} groups, above the bound of {max_groups}.")
+    group_of = {paper_id: section.name for section, ids in kept for paper_id in ids}
+    assignments = [
+        PaperAssignment(paper_id=paper.id, primary_section=group_of.get(paper.id, GENERAL_CONTEXT_SECTION))
+        for paper in papers
+    ]
+    outline = Outline(
+        sections=[section for section, _ in kept],
+        assignments=assignments,
+        diagnostics={
+            "mode": "partition",
+            "paper_count": len(papers),
+            "sections_planned": len(draft.groups),
+            "sections_final": len(kept),
+            "sections_removed": dissolved,
+            "general_context_rate": _rate(sum(a.primary_section == GENERAL_CONTEXT_SECTION for a in assignments), len(papers)),
+        },
+        warnings=warnings,
+        prompt_version=f"partition-{PARTITION_PROMPT_VERSION}",
         model=model,
     )
     try:

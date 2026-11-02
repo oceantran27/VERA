@@ -17,18 +17,18 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 from uuid import uuid4
 
 from app.config import Settings, get_settings
 from app.embeddings import EmbeddingService
 from app.llm import dspy_context
-from app.models import ResearchReport, StatusEvent
+from app.models import Paper, ResearchReport, SearchResults, StatusEvent
 from app.services.pipeline import ResearchPipeline
 from app.services.search import PAPER_LIMIT, SearchAgent
 from app.store import SQLiteReportStore
 
-ARMS = ("vera-core", "baseline-outline")
+ARMS = ("vera-core", "baseline-outline", "writer-flat", "vera-grouped", "vera-partition")
 SEARCH_CHECK_PATH = "app/evaluation/data/benchmark_search_check.json"
 MIN_PAPERS = 10  # design section 7: a question needs at least this many papers with an abstract
 
@@ -37,7 +37,22 @@ def settings_for_arm(settings: Settings, arm: str) -> Settings:
     """`baseline-outline`: same outline, assignment, cap and N, but the writer reads raw abstracts (DEC-EVAL-15)."""
     if arm == "baseline-outline":
         return settings.model_copy(update={"writer_evidence": "abstracts"})
+    if arm == "vera-grouped":  # VERA-Core plus the grouping of the "General context" papers
+        return settings.model_copy(update={"general_context_grouping": True})
+    if arm == "vera-partition":  # DEC-EVAL-21 arm A2: global partition outline instead of planner + assigner
+        return settings.model_copy(update={"outline_mode": "partition"})
     return settings
+
+
+class GivenPapersSearch:
+    """Search stand-in for the OARelatedWork runs: returns the cited papers of the target paper, keyed by question text."""
+
+    def __init__(self, papers_file: str) -> None:
+        raw = json.loads(Path(papers_file).read_text(encoding="utf-8"))
+        self.papers = {question: [Paper(**paper) for paper in papers] for question, papers in raw.items()}
+
+    async def run(self, question: str, limit: int = PAPER_LIMIT) -> SearchResults:
+        return SearchResults(papers=self.papers[question][:limit])
 
 
 def load_questions(questions_file: str, start_id: Optional[str] = None, limit: Optional[int] = None) -> list[dict[str, str]]:
@@ -130,6 +145,7 @@ async def process_single_question(
     current_idx: int,
     total_count: int,
     max_retries: int = 1,
+    pipeline_mode: Literal["full", "flat"] = "full",
 ) -> Optional[ResearchReport]:
     """Execute a single benchmark question with automatic retry capability."""
     q_id = question_item.get("id", f"Q{current_idx:02d}")
@@ -154,6 +170,7 @@ async def process_single_question(
                 report_id=report_id,
                 question=question_text,
                 status=logger.on_status,
+                pipeline_mode=pipeline_mode,
             )
 
             # Persist to SQLite database
@@ -182,6 +199,7 @@ async def run_benchmark_batch(
     max_retries: int = 1,
     skip_existing: bool = False,
     arm: str = "vera-core",
+    papers_file: Optional[str] = None,
 ) -> None:
     """Run sequential benchmark questions through the research pipeline in the given arm."""
     questions = load_questions(questions_file, start_id, limit)
@@ -199,7 +217,7 @@ async def run_benchmark_batch(
     print("=" * 75)
 
     settings = settings_for_arm(get_settings(), arm)
-    pipeline = ResearchPipeline(settings)
+    pipeline = ResearchPipeline(settings, search_agent=GivenPapersSearch(papers_file) if papers_file else None)
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     store = SQLiteReportStore(db_path)
 
@@ -233,6 +251,7 @@ async def run_benchmark_batch(
             current_idx=idx,
             total_count=total,
             max_retries=max_retries,
+            pipeline_mode="flat" if arm == "writer-flat" else "full",
         )
 
         if result is not None:
@@ -285,7 +304,12 @@ def main() -> None:
         "--arm",
         choices=ARMS,
         default="vera-core",
-        help="vera-core (mặc định) hoặc baseline-outline (cùng dàn ý, writer chỉ đọc abstract thô).",
+        help="vera-core (mặc định), baseline-outline (cùng dàn ý, writer chỉ đọc abstract thô) hoặc writer-flat (không dàn ý, không đồ thị; writer phẳng cũ).",
+    )
+    parser.add_argument(
+        "--papers-file",
+        default=None,
+        help="JSON {question: [Paper]} (scripts/oarw_prepare.py): use these papers instead of the search.",
     )
     parser.add_argument(
         "--search-only",
@@ -338,6 +362,7 @@ def main() -> None:
             max_retries=args.max_retries,
             skip_existing=args.skip_existing,
             arm=args.arm,
+            papers_file=args.papers_file,
         )
     )
 

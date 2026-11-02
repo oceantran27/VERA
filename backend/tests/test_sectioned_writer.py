@@ -16,6 +16,7 @@ from app.models import (
     OutlineSection,
     Paper,
     PaperAssignment,
+    PaperGroup,
     RhetoricalType,
     SearchResults,
     SentenceUnit,
@@ -31,7 +32,9 @@ from app.services.pipeline import (
     ResearchPipeline,
     assemble_sectioned_draft,
     build_section_plan,
+    fold_general_context,
     order_papers_in_section,
+    split_general_context,
 )
 
 
@@ -469,3 +472,87 @@ def test_sectioned_writer_plain_prompt_json_list_success(monkeypatch) -> None:
     assert "## B" in draft.markdown
     assert len(draft.sentences) == 3
     assert draft.diagnostics["citations"] == 4
+
+
+# --- grouped "General context" ---
+
+
+def _grouped_outline() -> Outline:
+    assignments = [
+        PaperAssignment(paper_id="p1", primary_section="A"),
+        PaperAssignment(paper_id="p2", primary_section="A"),
+        PaperAssignment(paper_id="p3", primary_section=GENERAL_CONTEXT_SECTION),
+        PaperAssignment(paper_id="p4", primary_section=GENERAL_CONTEXT_SECTION),
+        PaperAssignment(paper_id="p5", primary_section=GENERAL_CONTEXT_SECTION),
+    ]
+    return Outline(sections=[_section("A")], assignments=assignments)
+
+
+GROUPS = [PaperGroup(name="Retrieval", definition="uses retrieval", paper_ids=["p3", "p4"])]
+
+
+def _grouped_plan():
+    plan, _, unit_int_map = build_section_plan(_grouped_outline(), PAPERS, UNITS, [], [], "units", 2)
+    return plan, unit_int_map
+
+
+def test_split_replaces_general_context_by_group_sections_and_an_other_works_section() -> None:
+    plan, _ = _grouped_plan()
+
+    writer_plan = split_general_context(plan, GROUPS, PAPERS)
+
+    assert [s["name"] for s in writer_plan] == ["A", "General context: Retrieval", "General context: other works"]
+    assert [s["id"] for s in writer_plan] == [1, 2, 3]
+    assert writer_plan[1]["max_sentences"] == 1 and [p["label"] for p in writer_plan[1]["papers"]] == ["R3", "R4"]
+    assert [p["label"] for p in writer_plan[2]["papers"]] == ["R5"] and writer_plan[2]["max_sentences"] == 1
+    assert writer_plan[1]["papers"][0]["units"] == plan[1]["papers"][0]["units"]  # unit numbers are reused
+
+
+def test_split_without_a_usable_group_returns_the_plan_unchanged() -> None:
+    plan, _ = _grouped_plan()
+
+    assert split_general_context(plan, [], PAPERS) is plan
+    assert split_general_context(plan, [PaperGroup(name="x", definition="x", paper_ids=["p3", "zzz"])], PAPERS) is plan
+
+
+def test_fold_merges_group_sentences_into_general_context_and_flags_group_leakage() -> None:
+    plan, _ = _grouped_plan()
+    writer_plan = split_general_context(plan, GROUPS, PAPERS)
+    output = _output(
+        {
+            "A": [{"text": "p1 and p2 [R1][R2].", "unit_ids": [1]}],
+            "General context: Retrieval": [{"text": "p3 and p4 retrieve [R3][R5].", "unit_ids": [3, 4]}],
+            "General context: other works": [{"text": "p5 stands alone [R5].", "unit_ids": [5]}],
+        }
+    )
+
+    folded, flags = fold_general_context(output, writer_plan)
+
+    assert [s.name for s in folded.sections] == ["A", GENERAL_CONTEXT_SECTION]
+    assert [s.text for s in folded.sections[1].sentences] == ["p3 and p4 retrieve [R3][R5].", "p5 stands alone [R5]."]
+    assert flags == ["Group leakage: ['R5'] cited in 'General context: Retrieval' but not in that group."]
+
+
+def test_agent_with_groups_writes_one_general_context_paragraph_and_records_the_groups(monkeypatch) -> None:
+    agent = SectionedWriterAgent()
+    agent.predictor = None
+    prompts: list[str] = []
+
+    def fake_llm(settings, prompt):
+        prompts.append(prompt)
+        return json.dumps(
+            [
+                {"id": 1, "name": "A", "sentences": [{"text": "p1 and p2 agree [R1][R2].", "unit_ids": [1]}]},
+                {"id": 2, "name": "General context: Retrieval", "sentences": [{"text": "p3 and p4 retrieve [R3][R4].", "unit_ids": [3]}]},
+                {"id": 3, "name": "General context: other works", "sentences": [{"text": "p5 is apart [R5].", "unit_ids": [5]}]},
+            ]
+        )
+
+    monkeypatch.setattr("app.services.pipeline.complete_text", fake_llm)
+
+    draft = agent("q", _grouped_outline(), PAPERS, UNITS, [], [], general_groups=GROUPS)
+
+    assert draft.markdown.count("## General context") == 1
+    assert "General context: Retrieval" in prompts[0] and "Grouped sections" in prompts[0]
+    assert draft.diagnostics["general_groups"] == [{"name": "Retrieval", "paper_ids": ["p3", "p4"]}]
+    assert draft.diagnostics["leaked_citations"] == 0 and draft.diagnostics["group_leaked_citations"] == 0

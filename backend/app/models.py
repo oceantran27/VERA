@@ -8,11 +8,14 @@ from uuid import uuid4
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
+PaperSource = Literal["semantic_scholar", "arxiv", "oarelatedwork"]
+
+
 class Paper(BaseModel):
     id: str
     title: str
     abstract: str
-    source: Literal["semantic_scholar", "arxiv"]
+    source: PaperSource
     url: Optional[str] = None
     year: Optional[int] = None
     authors: list[str] = Field(default_factory=list)
@@ -181,7 +184,7 @@ class ReportReference(BaseModel):
     label: str
     paper_id: str
     title: str
-    source: Literal["semantic_scholar", "arxiv"]
+    source: PaperSource
     year: Optional[int] = None
     url: Optional[str] = None
 
@@ -258,6 +261,57 @@ class AssignmentDraft(BaseModel):
         self.primary_section = " ".join(self.primary_section.split())
         self.secondary_sections = [" ".join(name.split()) for name in self.secondary_sections]
         return self
+
+
+class PaperGroupDraft(BaseModel):
+    """One group of the raw LLM answer of the general-context grouper: papers shown to the model as numbers 1..N."""
+
+    name: str
+    definition: str
+    ids: list[int] = Field(default_factory=list)
+
+
+class PaperGroupingDraft(BaseModel):
+    """Raw LLM answer of the general-context grouper, before code repairs the partition."""
+
+    groups: list[PaperGroupDraft]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _wrap_list(cls, data: Any) -> Any:
+        if isinstance(data, list):
+            return {"groups": data}
+        return data
+
+
+class PartitionGroupDraft(BaseModel):
+    """One group of the raw LLM answer of the global partition outline (DEC-EVAL-21): papers shown as numbers 1..N."""
+
+    name: str
+    definition: str
+    criteria: str = ""
+    ids: list[int] = Field(default_factory=list)
+
+
+class PartitionDraft(BaseModel):
+    """Raw LLM answer of the global partition outline, before code repairs it."""
+
+    groups: list[PartitionGroupDraft]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _wrap_list(cls, data: Any) -> Any:
+        if isinstance(data, list):
+            return {"groups": data}
+        return data
+
+
+class PaperGroup(BaseModel):
+    """A group of at least two "General context" papers that the writer covers in one sentence."""
+
+    name: str
+    definition: str
+    paper_ids: list[str]
 
 
 class PaperAssignment(BaseModel):

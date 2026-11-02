@@ -61,6 +61,18 @@ Additionally, retrieval mechanisms demonstrate strong synergy with language mode
     assert len(parsed.reference_entries) == 3
 
 
+def test_reference_lines_that_look_like_link_definitions_do_not_swallow_body_citations() -> None:
+    markdown = (
+        "## Related Work\n\nProbing shows syntax is encoded [R1], [R2].\n\n"
+        "## References\n\n[R1]: oarw:29324482  \n[R2]: oarw:45418002  \n"
+    )
+
+    parsed = parse_markdown_report(markdown)
+
+    assert parsed.unique_body_citations == ["R1", "R2"]
+    assert [entry.label for entry in parsed.reference_entries] == ["R1", "R2"]
+
+
 def test_phantom_citations_in_body(sample_references: list[ReportReference]):
     markdown = """In this review, we examine [R1] and [R2].
 However, unsupported claims cite phantom papers [R15] and [R99].

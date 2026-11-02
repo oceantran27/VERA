@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     outline_enabled: bool = Field(default=True, alias="OUTLINE_ENABLED")
     outline_model: str = Field(default="", alias="OUTLINE_MODEL")
     outline_cache_path: Optional[str] = Field(default="data/outlines.json", alias="OUTLINE_CACHE_PATH")
+    # DEC-EVAL-21 arm A2: "partition" groups all papers in one LLM call (a paper that fits no group stays in "General
+    # context") instead of planning sections and assigning each paper. Default "sections" keeps the DEC-ARCH-11 outline.
+    outline_mode: Literal["sections", "partition"] = Field(default="sections", alias="OUTLINE_MODE")
     # DEC-ARCH-20: LLM rewrite of an abstract into sentence units. An empty UNITS_MODEL uses LLM_MODEL.
     units_model: str = Field(default="", alias="UNITS_MODEL")
     # DEC-ARCH-23: LLM roles over sentence units. An empty ROLES_MODEL uses LLM_MODEL.
@@ -67,6 +70,8 @@ class Settings(BaseSettings):
     # on trial runs). WRITER_EVIDENCE=abstracts gives the Baseline-Outline arm: same outline and cap, raw abstracts only.
     writer_sentences_per_paper: int = Field(default=2, alias="WRITER_SENTENCES_PER_PAPER")
     writer_evidence: Literal["units", "abstracts"] = Field(default="units", alias="WRITER_EVIDENCE")
+    # Groups the "General context" papers (one LLM call) and has the writer cover each group in one sentence.
+    general_context_grouping: bool = Field(default=False, alias="GENERAL_CONTEXT_GROUPING")
     qdrant_url: str = Field(default="http://localhost:6333", alias="QDRANT_URL")
     report_db_path: str = Field(default="data/researchpilot.db", alias="REPORT_DB_PATH")
     pipeline_log_dir: str = Field(default="logs/pipeline_runs", alias="PIPELINE_LOG_DIR")

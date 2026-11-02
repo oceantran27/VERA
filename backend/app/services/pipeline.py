@@ -27,6 +27,7 @@ from app.models import (
     PhrasedGapItem,
     PhrasedGapsPayload,
     Paper,
+    PaperGroup,
     RelatedWorkDraft,
     ReportReference,
     ResearchReport,
@@ -46,7 +47,7 @@ from app.services.hierarchy_resolution import (
     build_coverage_grid,
     paper_relations,
 )
-from app.services.outline import OutlineBuilder, build_outline
+from app.services.outline import OutlineBuilder, build_outline, build_partition_outline, group_papers
 from app.services.pipeline_logger import PipelineExecutionLogger
 from app.services.search import PAPER_LIMIT, SearchAgent
 from app.services.sentence_mentions import extract_mentions
@@ -705,6 +706,92 @@ def build_section_plan(
     return plan, left_out, unit_int_map
 
 
+GROUP_SECTION_PREFIX = f"{GENERAL_CONTEXT_SECTION}: "
+OTHER_WORKS_NAME = f"{GROUP_SECTION_PREFIX}other works"
+GROUPED_SECTION_RULE = (
+    "8. Grouped sections: a section whose name starts with 'General context:' is a group of papers that belong "
+    "together. Write exactly ONE sentence for it that cites every paper of the group, each label right after the "
+    "clause it supports, describing only what their units state. The section 'General context: other works' holds "
+    "papers that fit no group: write one short sentence per paper."
+)
+
+
+def split_general_context(plan: list[dict], groups: list[PaperGroup], papers: list[Paper]) -> list[dict]:
+    """Writer plan in which the "General context" section is replaced by one section per group (one sentence each)
+    and a last section for its papers that fit no group. Paper entries and unit numbers are reused, so the unit map
+    of the original plan still applies. Returns the plan unchanged when there is no usable group."""
+
+    label_of = {paper.id: f"R{index}" for index, paper in enumerate(papers, start=1)}
+    general = next((entry for entry in plan if entry["name"] == GENERAL_CONTEXT_SECTION), None)
+    if general is None:
+        return plan
+    by_label = {entry["label"]: entry for entry in general["papers"]}
+    sections: list[dict] = []
+    used: set[str] = set()
+    for group in groups:
+        labels = [label_of[paper_id] for paper_id in group.paper_ids if label_of.get(paper_id) in by_label]
+        if len(labels) < 2:
+            continue
+        used.update(labels)
+        sections.append(
+            {
+                "name": GROUP_SECTION_PREFIX + group.name,
+                "definition": group.definition,
+                "max_sentences": 1,
+                "papers": [by_label[label] for label in labels],
+                "relations": [r for r in general["relations"] if set(r["papers"]) <= set(labels)],
+            }
+        )
+    if not sections:
+        return plan
+    rest = [entry for entry in general["papers"] if entry["label"] not in used]
+    if rest:
+        sections.append(
+            {
+                "name": OTHER_WORKS_NAME,
+                "definition": "Papers that fit no group.",
+                "max_sentences": len(rest),
+                "papers": rest,
+                "relations": [],
+            }
+        )
+    expanded: list[dict] = []
+    for entry in plan:
+        expanded.extend(sections if entry is general else [entry])
+    for number, entry in enumerate(expanded, start=1):
+        entry["id"] = number
+    return expanded
+
+
+def fold_general_context(output: WriterOutputSchema, writer_plan: list[dict]) -> tuple[WriterOutputSchema, list[str]]:
+    """Merge the sentences of the group sections back into one "General context" section, in plan order, and flag a
+    sentence that cites a paper outside its group."""
+
+    group_labels = {
+        entry["name"]: {paper["label"] for paper in entry["papers"]}
+        for entry in writer_plan
+        if entry["name"].startswith(GROUP_SECTION_PREFIX)
+    }
+    by_name = {section.name: section for section in output.sections}
+    flags: list[str] = []
+    folded: list[dict] = []
+    merged: list[dict] = []
+    for entry in writer_plan:
+        name = entry["name"]
+        section = by_name.get(name)
+        if name in group_labels:
+            for sentence in section.sentences if section else []:
+                outside = sorted(set(_extract_citation_labels(sentence.text)) - group_labels[name])
+                if outside:
+                    flags.append(f"Group leakage: {outside} cited in '{name}' but not in that group.")
+                merged.append({"text": sentence.text, "unit_ids": sentence.unit_ids})
+        elif section is not None:
+            folded.append({"name": name, "sentences": [{"text": s.text, "unit_ids": s.unit_ids} for s in section.sentences]})
+    if group_labels and merged:
+        folded.append({"name": GENERAL_CONTEXT_SECTION, "sentences": merged})
+    return WriterOutputSchema.model_validate({"sections": folded}), flags
+
+
 def assemble_sectioned_draft(
     plan: list[dict],
     output: WriterOutputSchema,
@@ -862,13 +949,19 @@ class SectionedWriterAgent(dspy.Module):
         relations: Optional[list[PaperRelation]] = None,
         evidence: Literal["units", "abstracts"] = "units",
         sentences_per_paper: int = 2,
+        general_groups: Optional[list[PaperGroup]] = None,
     ) -> RelatedWorkDraft:
         plan, left_out, unit_int_map = build_section_plan(
             outline, papers, units, concepts, relations or [], evidence, sentences_per_paper
         )
         if not plan:
             raise ValueError("No outline section has a paper with evidence for the sectioned writer.")
-        sections_json = json.dumps(plan, indent=2, ensure_ascii=False)
+        writer_plan = split_general_context(plan, general_groups, papers) if general_groups else plan
+        grouped = writer_plan is not plan
+        sections_json = json.dumps(writer_plan, indent=2, ensure_ascii=False)
+        writer_prompt = SECTIONED_WRITER_PROMPT
+        if grouped:
+            writer_prompt = writer_prompt.replace("### REASONING PROCESS", GROUPED_SECTION_RULE + "\n\n### REASONING PROCESS")
         last_error: Optional[Exception] = None
         for _ in range(SECTIONED_WRITER_ATTEMPTS):
             from unittest.mock import Mock
@@ -877,16 +970,26 @@ class SectionedWriterAgent(dspy.Module):
                 raw_output = prediction.sections_output
             else:
                 settings = self.settings or get_settings()
-                prompt = SECTIONED_WRITER_PROMPT.replace("<<INPUT>>", sections_json)
+                prompt = writer_prompt.replace("<<INPUT>>", sections_json)
                 raw_output = complete_text(settings, prompt)
             try:
                 output = parse_json_payload(raw_output, WriterOutputSchema)
             except ValueError as exc:
                 last_error = exc
                 continue
-            return assemble_sectioned_draft(
+            group_flags: list[str] = []
+            if grouped:
+                output, group_flags = fold_general_context(output, writer_plan)
+            draft = assemble_sectioned_draft(
                 plan, output, outline, papers, units, open_gaps, evidence, left_out, unit_int_map
             )
+            if grouped:
+                draft.citation_flags.extend(group_flags)
+                draft.diagnostics["general_groups"] = [
+                    {"name": group.name, "paper_ids": group.paper_ids} for group in general_groups or []
+                ]
+                draft.diagnostics["group_leaked_citations"] = len(group_flags)
+            return draft
         raise ValueError(f"Sectioned writer returned unusable JSON {SECTIONED_WRITER_ATTEMPTS} times: {last_error}")
 
 
@@ -904,7 +1007,8 @@ class ResearchPipeline:
     ) -> None:
         self.settings = settings
         self.unit_extractor = unit_extractor or extract_paper_units
-        self.outline_builder = outline_builder or (build_outline if settings.outline_enabled else None)
+        default_builder = build_partition_outline if settings.outline_mode == "partition" else build_outline
+        self.outline_builder = outline_builder or (default_builder if settings.outline_enabled else None)
         self.embedder = EmbeddingService(settings)
         self.search_agent = search_agent or SearchAgent(
             settings.semantic_scholar_api_key, settings=settings, embedder=self.embedder
@@ -1274,6 +1378,20 @@ class ResearchPipeline:
                     # P10: one paragraph per outline section; falls back to the flat writer, with a warning, when the
                     # sectioned call cannot produce a usable answer.
                     try:
+                        general_groups: list[PaperGroup] = []
+                        if self.settings.general_context_grouping:
+                            general_ids = {
+                                a.paper_id for a in outline.assignments if a.primary_section == GENERAL_CONTEXT_SECTION
+                            }
+                            general_groups, grouping_warnings = await asyncio.to_thread(
+                                group_papers,
+                                question,
+                                [paper for paper in papers if paper.id in general_ids],
+                                self.settings,
+                            )
+                            for warning in grouping_warnings:
+                                warnings.append(warning)
+                                logger.log_warning("WriterAgent", warning)
                         draft = self.sectioned_writer_agent(
                             question,
                             outline,
@@ -1284,6 +1402,7 @@ class ResearchPipeline:
                             relations=paper_relations(units, concepts),
                             evidence=self.settings.writer_evidence,
                             sentences_per_paper=self.settings.writer_sentences_per_paper,
+                            **({"general_groups": general_groups} if self.settings.general_context_grouping else {}),
                         )
                     except Exception as exc:
                         warning = f"Sectioned writer failed, using the flat writer: {exc}"

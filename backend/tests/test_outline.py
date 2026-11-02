@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -14,18 +16,30 @@ from app.models import (
     OutlineSection,
     Paper,
     PaperAssignment,
+    PaperGroupDraft,
+    PaperGroupingDraft,
+    PartitionDraft,
+    PartitionGroupDraft,
     RelatedWorkDraft,
     SearchResults,
 )
 from app.services import outline as outline_module
 from app.services.outline import (
+    OUTLINE_PARTITION_PROMPT,
     OUTLINE_PLANNER_PROMPT,
     OUTLINE_PROMPT_VERSION,
     PAPER_ASSIGNMENT_PROMPT,
+    PARTITION_PROMPT_VERSION,
     _build_assigner_prompt,
+    _build_partition_prompt,
     _build_planner_prompt,
     _outline_cache_key,
+    _partition_cache_key,
     build_outline,
+    build_partition_outline,
+    group_papers,
+    repair_groups,
+    repair_partition,
 )
 from app.services.pipeline import ResearchPipeline
 
@@ -382,3 +396,171 @@ async def test_pipeline_asks_the_search_agent_for_twenty_papers() -> None:
     await pipeline.run("r1", "question", _noop_status)
 
     assert seen == [20]
+
+
+# --- grouping of the "General context" papers ---
+
+
+def _draft(*groups: tuple[str, list[int]]) -> PaperGroupingDraft:
+    return PaperGroupingDraft(groups=[PaperGroupDraft(name=n, definition=f"{n} definition", ids=ids) for n, ids in groups])
+
+
+def test_repair_keeps_a_valid_partition_and_maps_numbers_to_paper_ids() -> None:
+    groups, warnings = repair_groups(_draft(("IR", [1, 2]), ("Memory", [3, 4])), _papers(4))
+
+    assert [(g.name, g.paper_ids) for g in groups] == [("IR", ["p0", "p1"]), ("Memory", ["p2", "p3"])]
+    assert warnings == []
+
+
+def test_repair_handles_the_malformed_answers_seen_on_the_pilot() -> None:
+    # O03 pilot: one paper in two groups, and a number that is not in the paper list
+    groups, warnings = repair_groups(_draft(("A", [1, 2, 3]), ("B", [3, 4]), ("C", [9, 5])), _papers(5))
+
+    assert [(g.name, g.paper_ids) for g in groups] == [("A", ["p0", "p1", "p2"])]  # B and C fall under two papers
+    assert any("two groups" in w for w in warnings) and any("unknown paper number 9" in w for w in warnings)
+    assert sum("dissolved" in w for w in warnings) == 2
+
+
+def test_repair_makes_group_names_unique() -> None:
+    groups, _ = repair_groups(_draft(("Same", [1, 2]), ("same", [3, 4])), _papers(4))
+
+    assert [g.name for g in groups] == ["Same", "same (2)"]
+
+
+def test_grouping_is_skipped_below_four_papers_and_calls_nothing() -> None:
+    grouper = MagicMock()
+
+    assert group_papers("q", _papers(3), Settings(llm_api_key="k"), grouper) == ([], [])
+    grouper.assert_not_called()
+
+
+def test_grouping_retries_once_then_falls_back_to_no_groups_with_a_warning() -> None:
+    grouper = MagicMock(side_effect=ValueError("bad json"))
+
+    groups, warnings = group_papers("q", _papers(6), Settings(llm_api_key="k"), grouper)
+
+    assert groups == [] and grouper.call_count == 2
+    assert len(warnings) == 1 and "bad json" in warnings[0]
+
+
+# --- global partition outline (DEC-EVAL-21, arm A2) ---
+# The papers are the cached real search result of Q04 (the output of the search step); only the LLM answer is a
+# hand-written double, as for the planner and assigner above.
+
+REAL_PAPERS_PATH = Path(__file__).resolve().parents[1] / "app" / "evaluation" / "data" / "phase2" / "run_cache" / "Q04.json"
+
+
+def _real_papers() -> list[Paper]:
+    return [Paper(**p) for p in json.loads(REAL_PAPERS_PATH.read_text(encoding="utf-8"))["papers"]]
+
+
+def _group(name: str, ids: list[int], criteria: str = "The paper does X.") -> PartitionGroupDraft:
+    return PartitionGroupDraft(name=name, definition=f"{name} scope.", criteria=criteria, ids=ids)
+
+
+def _partitioner(*groups: PartitionGroupDraft):
+    calls: list[int] = []
+
+    def partition(question, papers, max_groups) -> PartitionDraft:
+        calls.append(max_groups)
+        return PartitionDraft(groups=list(groups))
+
+    partition.calls = calls  # type: ignore[attr-defined]
+    return partition
+
+
+def test_repair_partition_maps_numbers_to_ids_and_repairs_the_malformed_answers() -> None:
+    papers = _real_papers()
+    draft = PartitionDraft(
+        groups=[
+            _group("Alpha", [1, 2, 99]),  # 99 is unknown
+            _group("Beta", [2, 3, 4], criteria=""),  # 2 is already in Alpha; empty criteria reuses the definition
+            _group("Gamma", [5]),  # one paper: dissolved
+            _group(GENERAL_CONTEXT_SECTION, [6, 7]),  # reserved name
+            _group("alpha", [8, 9]),  # same name as the first group, other case
+        ]
+    )
+
+    kept, dissolved, warnings = repair_partition(draft, papers)
+
+    by_name = {section.name: ids for section, ids in kept}
+    assert by_name["Alpha"] == [papers[0].id, papers[1].id]
+    assert by_name["Beta"] == [papers[2].id, papers[3].id]
+    assert by_name["Group"] == [papers[5].id, papers[6].id]
+    assert by_name["alpha (2)"] == [papers[7].id, papers[8].id]
+    assert [s.criteria for s, _ in kept if s.name == "Beta"] == ["Beta scope."]
+    assert dissolved == ["Gamma"]
+    assert len(warnings) == 4
+
+
+@pytest.mark.anyio
+async def test_partition_outline_sends_unassigned_papers_to_general_context(tmp_path) -> None:
+    papers = _real_papers()
+    partitioner = _partitioner(_group("Alpha", [1, 2, 3]), _group("Beta", [4, 5]))
+
+    outline = await build_partition_outline("q", papers, _settings(tmp_path), partitioner=partitioner)
+
+    assert partitioner.calls == [len(papers) // 2]
+    primary = {a.paper_id: a.primary_section for a in outline.assignments}
+    assert [primary[p.id] for p in papers[:5]] == ["Alpha"] * 3 + ["Beta"] * 2
+    assert all(primary[p.id] == GENERAL_CONTEXT_SECTION for p in papers[5:])
+    assert outline.diagnostics["general_context_rate"] == 0.5
+    assert outline.diagnostics["sections_final"] == 2
+    assert outline.prompt_version == f"partition-{PARTITION_PROMPT_VERSION}"
+    assert all(not a.secondary_sections for a in outline.assignments)
+
+
+@pytest.mark.anyio
+async def test_partition_outline_retries_once_then_raises_when_no_group_is_usable(tmp_path) -> None:
+    partitioner = _partitioner(_group("Alone", [1]))
+
+    with pytest.raises(ValueError, match="no group"):
+        await build_partition_outline("q", _real_papers(), _settings(tmp_path), partitioner=partitioner)
+
+    assert len(partitioner.calls) == 2
+
+
+@pytest.mark.anyio
+async def test_partition_outline_is_cached_under_its_own_key(tmp_path) -> None:
+    papers = _real_papers()
+    settings = _settings(tmp_path)
+    first = await build_partition_outline("q", papers, settings, partitioner=_partitioner(_group("Alpha", [1, 2])))
+
+    def must_not_run(*args):
+        raise AssertionError("cache miss")
+
+    second = await build_partition_outline("q", list(reversed(papers)), settings, partitioner=must_not_run)
+
+    assert second.model_dump() == first.model_dump()
+    ids = [p.id for p in papers]
+    assert _partition_cache_key("q", "m", ids) != _outline_cache_key("q", "m", ids)
+
+
+@pytest.mark.anyio
+async def test_partition_outline_needs_four_papers(tmp_path) -> None:
+    with pytest.raises(ValueError, match="at least"):
+        await build_partition_outline("q", _real_papers()[:3], _settings(tmp_path), partitioner=_partitioner())
+
+
+def test_partition_prompt_has_the_eight_sections_and_fills_its_placeholders() -> None:
+    for header in ("### 1. ROLE", "### 2. TASK", "### 3. CONTEXT", "### 4. INSTRUCTIONS", "### 5. CHAIN OF THOUGHT",
+                   "### 6. OUTPUT FORMAT", "### 7. EXAMPLES", "### 8. STOP CONDITION", "### INPUT"):
+        assert header in OUTLINE_PARTITION_PROMPT
+    for placeholder in ("<<QUESTION>>", "<<MAX_GROUPS>>", "<<PAPERS>>"):
+        assert placeholder in OUTLINE_PARTITION_PROMPT
+
+    papers = _real_papers()[:2]
+    prompt = _build_partition_prompt("What is X?", papers, 5)
+
+    assert "What is X?" in prompt and "Max groups: 5" in prompt and papers[0].title in prompt
+    assert "<<" not in prompt.split("### INPUT")[1]
+
+
+def test_outline_mode_selects_the_builder_and_the_partition_arm_sets_it() -> None:
+    import run_benchmark_pipeline as runner
+
+    assert Settings(llm_api_key="k").outline_mode == "sections"
+    arm = runner.settings_for_arm(Settings(llm_api_key="k"), "vera-partition")
+    assert arm.outline_mode == "partition"
+    assert ResearchPipeline(settings=arm).outline_builder is build_partition_outline
+    assert ResearchPipeline(settings=Settings(llm_api_key="k")).outline_builder is build_outline

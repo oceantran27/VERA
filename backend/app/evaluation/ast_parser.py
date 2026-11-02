@@ -26,6 +26,9 @@ REFERENCE_ITEM_PATTERN = re.compile(
     r"^(?:[-*+]|\d+\.)?\s*\[R(\d+)\][:\s]*(.*)$", re.IGNORECASE
 )
 
+# "[R1]: ..." at the start of a line
+LINK_DEFINITION_PATTERN = re.compile(r"(?im)^(\s*(?:[-*+]|\d+\.)?\s*)\[R(\d+)\]:[ \t]*")
+
 # Regex to extract 4-digit years (1900-2099)
 YEAR_PATTERN = re.compile(r"\b(19\d{2}|20\d{2})\b")
 
@@ -127,6 +130,11 @@ def parse_markdown_report(
             raw_references_text="",
             has_references_section=False,
         )
+
+    # A line "[R1]: oarw:123" is a Markdown link reference definition: markdown-it would consume it and render every
+    # "[R1]" in the body as a link, dropping the brackets and the citation. Reference lines are matched with an
+    # optional colon (REFERENCE_ITEM_PATTERN), so remove the colon to keep them plain text.
+    markdown_text = LINK_DEFINITION_PATTERN.sub(r"\1[R\2] ", markdown_text)
 
     md = MarkdownIt()
     tokens: list[Token] = md.parse(markdown_text)
