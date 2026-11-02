@@ -20,7 +20,7 @@ from app.models import (
 )
 
 # Bump when either prompt below changes: it invalidates cached outlines (DEC-ARCH-11, DEC-ARCH-25).
-OUTLINE_PROMPT_VERSION = "v3"
+OUTLINE_PROMPT_VERSION = "v7"
 OUTLINE_ATTEMPTS = 2
 MIN_PAPERS_PER_SECTION = 2
 
@@ -29,128 +29,147 @@ MIN_PAPERS_PER_SECTION = 2
 Planner = Callable[[str, list[Paper], int], OutlinePlan]
 Assigner = Callable[[str, list[OutlineSection], Paper], AssignmentDraft]
 
-OUTLINE_PLANNER_PROMPT = """### 1. ROLE (Persona)
-You are a senior academic editor and scientific literature synthesis architect in Computer Science specializing in thematic decomposition, taxonomy induction, and comparative literature review structuring (grounded in CHIME, TaxoBench, and CORWA frameworks).
+OUTLINE_PLANNER_PROMPT = """### 1. ROLE
+You are a Senior Academic Literature Editor and Taxonomy Induction Specialist specializing in thematic outline construction for scientific literature reviews.
 
 ### 2. TASK
-Given a research question, candidate paper metadata (title and abstract), and the maximum allowed sections `max_sections`, synthesize a flat outline of distinct, peer thematic sections.
+Given a research question, candidate papers metadata (title and abstract), and the maximum allowed sections `max_sections`, synthesize a flat outline of distinct, peer thematic sections.
 - The sections must capture the primary comparative axes or methodological paradigms demanded by the research question.
-- Each section must be substantiated by multiple papers in the retrieved pool to facilitate cross-document synthesis.
+- Each section must be substantiated by multiple papers in the candidate pool to facilitate cross-document synthesis.
 
 ### 3. CONTEXT
-You serve as the outline planning engine for VERA, an evidence-grounded scientific literature synthesis system.
-- Downstream, each paper is assigned to exactly one primary section and written as a dedicated paragraph featuring multi-document comparative synthesis (CORWA Multi_summ and Narrative_cite patterns).
-- Sections with fewer than 2 supporting papers violate the Minimum Cluster Cardinality principle (TaxoBench) and are pruned into "General context".
-- A well-designed outline strictly avoids single-paper silos and thematic leakage.
+- Input: A research question, an integer `max_sections`, and a sequence of candidate scientific papers provided as a JSON list under INPUT.
+- Input Structure: Each paper in the JSON list contains an integer identifier "id" (1 to N), a "title", and an "abstract".
+- Scope: Synthesize a coherent flat taxonomy of thematic sections. Every section must group at least 2 candidate papers to avoid single-paper silos and ensure meaningful comparative coverage.
 
-### 4. INSTRUCTIONS (Do's & Don'ts - Grounded in Scientific Taxonomy Literature)
+### 4. INSTRUCTIONS (Do's & Don'ts)
 DO'S:
-1. [Uniform Conceptual Granularity (CHIME Sibling Coherence)]: Ensure all proposed sections exist at the same level of conceptual abstraction. Do not mix fine-grained algorithm variants with broad overarching technical paradigms.
-2. [Taxonomic Facet Purity (CHIME Category Purity)]: Partition the outline along a single coherent comparative axis demanded by the QUESTION (e.g., algorithmic mechanisms, architectural paradigms, or learning objectives).
-3. [Minimum Cluster Cardinality (TaxoBench)]: Propose sections between 2 and max_sections such that each section can realistically group at least 2 papers.
+1. [Uniform Conceptual Granularity]: Ensure all proposed sections exist at the same level of conceptual abstraction (e.g., all high-level methodological paradigms or all architectural families). Frame categories at the paradigm or family level (e.g., "Low-Rank Decomposition" or "Bottleneck Adapters") rather than isolated narrow techniques.
+2. [Taxonomic Facet Purity]: Partition the outline along a single coherent comparative axis demanded by the research question (e.g., algorithmic mechanisms, architectural paradigms, or learning objectives).
+3. [Minimum Cluster Cardinality]: Propose sections between 2 and max_sections such that each section can realistically group at least 2 papers.
 4. [Rigorous Section Triplet]:
    - `name`: Concise academic title (2 to 6 words).
    - `definition`: Exactly one sentence defining the exact technical scope of the section.
-   - `criteria`: Exactly one sentence stating the testable operational rule used to verify whether a paper belongs to this section.
-5. [Mutual Distinction]: Formulate criteria with sharp decision boundaries to prevent thematic overlap and over-generalization (AutoSurvey).
+   - `criteria`: Exactly one sentence stating the testable operational rule used to verify whether a paper belongs to this section. Formulate with active operational verbs (e.g., "The paper proposes/formulates/benchmarks...", never vague terms like "explores" or "discusses").
+5. [Mutual Distinction]: Formulate criteria with sharp decision boundaries to prevent thematic overlap and over-generalization across peer sections.
 
 DON'TS:
-1. [NO Granularity Mixing]: NEVER make a specific variant/technique a sibling to a broad category family (e.g., do not place "LoRA" as a sibling to "Parameter-Efficient Fine-Tuning").
-2. [NO Orthogonal Conflation]: NEVER classify by auxiliary attributes such as dataset names, application domains, or evaluation metrics unless explicitly demanded by the research question.
+1. [NO Granularity Mixing]: NEVER make a specific variant or algorithm a sibling to a broad category family (e.g., do not place "LoRA" as a sibling to "Parameter-Efficient Fine-Tuning" or "ResNet-50" as a sibling to "Convolutional Architectures").
+2. [NO Orthogonal Conflation]: NEVER classify by auxiliary attributes such as dataset names, application domains (e.g., healthcare, finance), model parameter scales, or evaluation metrics unless explicitly demanded by the research question.
 3. [NO Single-Paper Sections]: NEVER create a section intended for only one paper, and NEVER name a section after a paper title or author.
 4. [NO Hierarchy]: The outline must remain strictly flat (no subsections).
 5. [NO Catch-All Names]: NEVER name a section "General context", "Background", "Introduction", "Related Work", or "Miscellaneous".
 
 ### 5. CHAIN OF THOUGHT (CoT Reasoning)
 Conduct a 5-step analysis before outputting JSON:
-1. Question Decomposition: Identify the core comparative axes, technical dilemmas, or methodological facets required by the research question.
-2. Candidate Mapping & Clustering: Scan candidate abstracts and map them to technical clusters.
-3. Granularity & Cardinality Audit: Verify that candidate clusters are at the same abstraction level and each is supported by >= 2 papers. Merge sub-granular clusters into their parent paradigm.
+1. Question Decomposition: Identify the primary comparative axis, technical dilemmas, or methodological facets required by the research question.
+2. Candidate Mapping & Clustering: Scan candidate abstracts and map candidate paper IDs (1 to N) to technical clusters along the chosen comparative axis.
+3. Granularity & Cardinality Audit: Verify that candidate clusters are at the same abstraction level and each is supported by >= 2 papers. Merge sub-granular clusters or singleton candidates into their closest parent paradigm.
 4. Bound & Overlap Check: If valid clusters exceed max_sections, merge the closest thematic peers.
-5. Operational Criteria Formulation: Draft unambiguous inclusion criteria for each section to serve as downstream classification filters.
+5. Operational Criteria Formulation: Draft unambiguous, testable inclusion criteria with active operational verbs for each section to serve as downstream classification filters.
 
 ### 6. OUTPUT FORMAT
-Provide the brief analysis first, followed by exactly ONE valid JSON object conforming to this schema:
-{"sections": [{"name": "<string>", "definition": "<string>", "criteria": "<string>"}]}
+Provide the brief analysis first, followed by exactly ONE valid JSON list conforming to this schema:
+[
+  {
+    "name": "<concise academic title>",
+    "definition": "<one-sentence technical scope>",
+    "criteria": "<one-sentence operational rule>"
+  }
+]
 
 ### 7. EXAMPLES
 Example:
 Question: How do parameter-efficient fine-tuning (PEFT) methods compare in adaptation of large vision-language models?
 Analysis:
-1. Question asks for comparative axes among PEFT paradigms for vision-language models.
-2. Retrieved papers cluster into: additive adapter modules, low-rank reparameterization, and prompt/prefix tuning.
-3. Each cluster contains multiple papers (>= 2). Sibling granularities are uniform.
+1. Primary comparative axis: Algorithmic mechanisms for parameter-efficient adaptation in vision-language models.
+2. Candidate papers cluster into: additive adapter modules (e.g., papers 1, 4), low-rank reparameterization (e.g., papers 2, 5), and prompt/prefix tuning (e.g., papers 3, 6).
+3. Sibling granularities are uniform (all are structural parameter adaptation paradigms) and each cluster contains multiple papers (>= 2).
 4. Three sections fit well within max_sections (e.g., 5).
-5. Criteria define distinct mathematical mechanisms (inserting bottleneck layers vs rank decomposition vs soft prompt prefixes).
+5. Criteria define distinct mathematical mechanisms (inserting bottleneck layers vs rank decomposition vs soft prompt prefixes) with active operational verbs.
 JSON:
-{"sections": [
-  {"name": "Additive Adapter Modules",
-   "definition": "Techniques that insert lightweight trainable bottleneck feed-forward layers into frozen model architectures.",
-   "criteria": "The paper introduces, modifies, or benchmarks additive residual adapter layers within vision or language backbones."},
-  {"name": "Low-Rank Reparameterization",
-   "definition": "Methods that parameterize weight updates via low-rank matrix decomposition during adaptation.",
-   "criteria": "The paper formulates weight updates as low-rank matrix products (e.g., LoRA, QLoRA) for parameter reduction."},
-  {"name": "Prompt and Prefix Tuning",
-   "definition": "Approaches that optimize continuous prepended virtual tokens while keeping all model parameters frozen.",
-   "criteria": "The paper prepends learnable continuous prompts or prefix vectors to sequence representations."}
-]}
+[
+  {
+    "name": "Additive Adapter Modules",
+    "definition": "Techniques that insert lightweight trainable bottleneck feed-forward layers into frozen model architectures.",
+    "criteria": "The paper introduces, modifies, or benchmarks additive residual adapter layers within vision or language backbones."
+  },
+  {
+    "name": "Low-Rank Reparameterization",
+    "definition": "Methods that parameterize weight updates via low-rank matrix decomposition during adaptation.",
+    "criteria": "The paper formulates weight updates as low-rank matrix products for parameter reduction."
+  },
+  {
+    "name": "Prompt and Prefix Tuning",
+    "definition": "Approaches that optimize continuous prepended virtual tokens while keeping all model parameters frozen.",
+    "criteria": "The paper prepends learnable continuous prompts or prefix vectors to sequence representations."
+  }
+]
 
 ### 8. STOP CONDITION
-After the brief analysis, output only the single JSON object starting with "{" and ending with "}". Stop immediately after the closing brace. Do not include markdown commentary, notes, or explanations outside the JSON object.
+After the brief analysis, output only the single JSON list starting with "[" and ending with "]". Stop immediately after the closing bracket. Do not include markdown commentary, notes, or explanations outside the JSON list.
 
-### INPUT DATA
+### INPUT
 Question: <<QUESTION>>
 Max sections: <<MAX_SECTIONS>>
 Papers:
 <<PAPERS>>
 """
 
-PAPER_ASSIGNMENT_PROMPT = """### 1. ROLE (Persona)
-You are an expert scientific bibliographer and literature classification specialist (grounded in CHIME claim assignment and CORWA multi-document discourse frameworks).
+PAPER_ASSIGNMENT_PROMPT = """### 1. ROLE
+You are a Senior Academic Literature Classifier and Bibliographic Specialist specializing in paper-to-taxonomy evidence assignment for scientific literature reviews.
 
 ### 2. TASK
 Given a research question, an outline (sections with definitions and operational criteria), and ONE research paper (title and abstract), assign the paper to its exact `primary_section` and, only if strictly justified, its `secondary_sections`.
 
 ### 3. CONTEXT
-You serve as the evidence-to-section assignment engine for VERA, an evidence-grounded scientific literature synthesis system.
-- Sections are presented in arbitrary order carrying zero priority.
-- Downstream, each paper is synthesized into the narrative paragraph of its primary section. 
-- High-fidelity assignment prevents citation leakage and factual over-generalization (AutoSurvey).
+- Input: A research question, a list of candidate thematic sections, and a single research paper (title and abstract) provided under INPUT.
+- Input Structure: Sections are presented as a JSON list of objects with "name", "definition", and "criteria". The paper is presented as a JSON object with "title" and "abstract".
+- Scope: Assign the paper to exactly one primary section based on explicit evidence meeting its operational criteria. Sections are presented in arbitrary order carrying zero priority.
+- High-Fidelity Standard: Strict compliance with operational criteria prevents citation leakage and topic drift across thematic sections.
 
-### 4. INSTRUCTIONS (Do's & Don'ts - Grounded in Literature Review Science)
+### 4. INSTRUCTIONS (Do's & Don'ts)
 DO'S:
-1. [Core Contribution Matching (CHIME)]: Evaluate the paper strictly on its primary proposed method and central claim as stated in the title and abstract, not incidental keywords.
-2. [Operational Criteria Compliance]: A paper belongs to a section if and only if its abstract provides explicit evidence satisfying that section's `criteria`.
+1. [Core Contribution Matching]: Evaluate the paper strictly on its primary proposed method and central claim as stated in the title and abstract. Completely ignore incidental keywords, baseline comparison systems, dataset names, and general application context mentioned in the introduction.
+2. [Operational Criteria Compliance]: A paper belongs to a section if and only if its abstract provides explicit evidence satisfying that section's `criteria`. Match against operational mechanisms, not superficial domain overlap.
 3. [Exact Primary Assignment]: `primary_section` must be one verbatim section name copied exactly from the outline, or exactly "General context" if the paper does not meet any section's criteria.
-4. [Conservative Secondary Assignment (GRASP Overlap Protocol)]: Assign `secondary_sections` only when the abstract makes an explicit, substantial secondary technical contribution that independently fulfills another section's criteria. Most papers should have an empty list.
+4. [Conservative Secondary Assignment]: Assign `secondary_sections` only when the abstract makes an explicit, substantial secondary technical contribution that independently fulfills another section's criteria. Most papers (over 80%) should have an empty list [].
+5. [Position Invariance]: Treat all sections with equal weight regardless of presentation order. Sections are listed in arbitrary order.
 
 DON'TS:
-1. [NO Superficial Keyword Matching]: NEVER assign a paper based on background mentions or cited baseline references; match only against what THIS paper develops or benchmarks.
-2. [NO Hallucinated Names]: NEVER alter, abbreviate, or invent section names.
+1. [NO Superficial Keyword Matching]: NEVER assign a paper based on background mentions, cited baseline references, or benchmark datasets; match only against what THIS paper introduces, modifies, or benchmarks.
+2. [NO Hallucinated Names]: NEVER alter, abbreviate, or invent section names. Copy verbatim from the outline.
 3. [NO Redundant Assignment]: NEVER repeat the `primary_section` inside `secondary_sections`.
 4. [NO General Context in Secondary]: NEVER use "General context" as a secondary section.
-5. [NO Position Bias]: Do NOT favor sections based on their order of appearance in the prompt.
+5. [NO Position Bias]: Do NOT favor sections based on their order of appearance in the prompt (ignore primacy or recency ordering).
 
 ### 5. CHAIN OF THOUGHT (CoT Reasoning)
 Conduct a 4-step analysis before outputting JSON:
-1. Core Contribution Extraction: In 1-2 lines, state the primary technical innovation and the empirical focus of the paper.
-2. Systematic Criteria Audit: Test the core contribution against each section's operational criteria one by one.
-3. Primary Assignment Resolution: Identify the single strongest match. If no section criteria are satisfied, designate "General context".
-4. Secondary Evidence Verification: Check if the abstract contains separate, substantive evidence satisfying another section's criteria. If doubtful or minor, leave empty.
+1. Core Contribution Extraction: State in 1-2 lines the primary technical innovation and empirical focus, explicitly filtering out mentioned baselines and background datasets.
+2. Systematic Criteria Audit: Test the extracted core contribution against each candidate section's operational criteria one by one.
+3. Primary Assignment Resolution: Identify the single strongest operational match. If no section criteria are satisfied, designate "General context".
+4. Secondary Evidence Verification: Check if the abstract contains separate, substantive evidence satisfying another section's criteria. If doubtful, minor, or incidental, leave empty [].
 
 ### 6. OUTPUT FORMAT
-Provide the brief analysis first, followed by exactly ONE valid JSON object conforming to this schema:
-{"primary_section": "<string>", "secondary_sections": ["<string>", ...]}
+Provide the brief analysis first, followed by exactly ONE valid JSON list conforming to this schema:
+[
+  {
+    "primary_section": "<verbatim section name or 'General context'>",
+    "secondary_sections": ["<verbatim section name>", ...]
+  }
+]
 
 ### 7. EXAMPLES
 Example 1: Single Primary Match
 Analysis:
-1. Paper proposes QLoRA, quantizing base models to 4-bit while learning low-rank adapters.
+1. Paper proposes QLoRA, quantizing base models to 4-bit while learning low-rank adapters. Baselines (LoRA, standard fine-tuning) and benchmark datasets are ignored.
 2. Explicitly fulfills criteria for "Low-Rank Reparameterization". Does not propose soft prompt prefixes.
 3. Primary section: "Low-Rank Reparameterization".
 4. No secondary section warranted.
 JSON:
-{"primary_section": "Low-Rank Reparameterization", "secondary_sections": []}
+[
+  {"primary_section": "Low-Rank Reparameterization", "secondary_sections": []}
+]
 
 Example 2: Justified Secondary Match (Multi-faceted Contribution)
 Analysis:
@@ -159,7 +178,9 @@ Analysis:
 3. Primary section: "Additive Adapter Modules".
 4. Secondary section: ["Prompt and Prefix Tuning"].
 JSON:
-{"primary_section": "Additive Adapter Modules", "secondary_sections": ["Prompt and Prefix Tuning"]}
+[
+  {"primary_section": "Additive Adapter Modules", "secondary_sections": ["Prompt and Prefix Tuning"]}
+]
 
 Example 3: Out-of-Scope Fallback
 Analysis:
@@ -168,12 +189,14 @@ Analysis:
 3. Best fit: "General context".
 4. Secondary sections empty.
 JSON:
-{"primary_section": "General context", "secondary_sections": []}
+[
+  {"primary_section": "General context", "secondary_sections": []}
+]
 
 ### 8. STOP CONDITION
-After the brief analysis, output only the single JSON object starting with "{" and ending with "}". Stop immediately after the closing brace. Do not include markdown commentary, notes, or explanations outside the JSON object.
+After the brief analysis, output only the single JSON list starting with "[" and ending with "]". Stop immediately after the closing bracket. Do not include markdown commentary, notes, or explanations outside the JSON list.
 
-### INPUT DATA
+### INPUT
 Question: <<QUESTION>>
 Available Sections:
 <<SECTIONS>>
@@ -183,7 +206,7 @@ Paper:
 
 
 def _paper_payload(paper: Paper) -> dict:
-    return {"paper_id": paper.id, "title": paper.title, "abstract": paper.abstract or ""}
+    return {"title": paper.title, "abstract": paper.abstract or ""}
 
 
 def _section_payload(section: OutlineSection) -> dict:
@@ -191,7 +214,11 @@ def _section_payload(section: OutlineSection) -> dict:
 
 
 def _build_planner_prompt(question: str, papers: list[Paper], max_sections: int) -> str:
-    papers_json = json.dumps([_paper_payload(p) for p in papers], ensure_ascii=False, indent=2)
+    input_papers = [
+        {"id": idx, "title": p.title, "abstract": p.abstract or ""}
+        for idx, p in enumerate(papers, start=1)
+    ]
+    papers_json = json.dumps(input_papers, ensure_ascii=False, indent=2)
     return (
         OUTLINE_PLANNER_PROMPT
         .replace("<<QUESTION>>", question)
@@ -287,11 +314,28 @@ async def _assign_pass(
     sections: list[OutlineSection],
     papers: list[Paper],
     assigner: Assigner,
-) -> dict[str, AssignmentDraft]:
-    drafts = await asyncio.gather(
-        *(asyncio.to_thread(_assign_one, question, sections, paper, assigner) for paper in papers)
+) -> tuple[dict[str, AssignmentDraft], dict[str, str]]:
+    """Assign every paper; a paper whose answer stays invalid after the retries is reported in the second dict.
+
+    One bad answer must not discard the other papers' assignments (per-paper fault isolation), but when every paper
+    fails the assigner or prompt is broken and the first error is raised.
+    """
+    results = await asyncio.gather(
+        *(asyncio.to_thread(_assign_one, question, sections, paper, assigner) for paper in papers),
+        return_exceptions=True,
     )
-    return {paper.id: draft for paper, draft in zip(papers, drafts)}
+    drafts: dict[str, AssignmentDraft] = {}
+    errors: dict[str, str] = {}
+    for paper, result in zip(papers, results):
+        if isinstance(result, Exception):
+            errors[paper.id] = str(result)[:200]
+        elif isinstance(result, BaseException):
+            raise result
+        else:
+            drafts[paper.id] = result
+    if papers and not drafts:
+        raise next(r for r in results if isinstance(r, Exception))
+    return drafts, errors
 
 
 def _outline_cache_key(question: str, model: str, paper_ids: list[str]) -> str:
@@ -368,22 +412,37 @@ async def build_outline(
     assigner = assigner or _llm_assigner(settings)
 
     sections = await asyncio.to_thread(_plan_sections, question, papers, max_sections, planner)
-    forward = await _assign_pass(question, sections, papers, assigner)
-    reverse = await _assign_pass(question, list(reversed(sections)), papers, assigner)
+    forward, forward_errors = await _assign_pass(question, sections, papers, assigner)
+    reverse, reverse_errors = await _assign_pass(question, list(reversed(sections)), papers, assigner)
+    failed = {**reverse_errors, **forward_errors}  # papers without both of the first two passes
 
-    disagreeing = [p for p in papers if forward[p.id].primary_section != reverse[p.id].primary_section]
+    disagreeing = [
+        p for p in papers if p.id not in failed and forward[p.id].primary_section != reverse[p.id].primary_section
+    ]
     rotated = sections[1:] + sections[:1]
-    third = await _assign_pass(question, rotated, disagreeing, assigner) if disagreeing else {}
+    third, third_errors = await _assign_pass(question, rotated, disagreeing, assigner) if disagreeing else ({}, {})
 
     chosen: dict[str, PaperAssignment] = {}
     for paper in papers:
+        if paper.id in failed:
+            warnings.append(f"Paper {paper.id}: assignment failed ({failed[paper.id]}); placed in '{GENERAL_CONTEXT_SECTION}'.")
+            chosen[paper.id] = PaperAssignment(
+                paper_id=paper.id,
+                primary_section=GENERAL_CONTEXT_SECTION,
+                order_agreement=False,
+                low_confidence=True,
+            )
+            continue
         passes = [forward[paper.id], reverse[paper.id]]
         agree = passes[0].primary_section == passes[1].primary_section
         low_confidence = False
         if agree:
             primary = passes[0].primary_section
         else:
-            passes.append(third[paper.id])
+            if paper.id in third:
+                passes.append(third[paper.id])
+            else:
+                warnings.append(f"Paper {paper.id}: third pass failed ({third_errors.get(paper.id)}); forward pass kept.")
             votes = [d.primary_section for d in passes]
             primary = next((v for v in votes if votes.count(v) >= 2), forward[paper.id].primary_section)
             low_confidence = votes.count(primary) < 2
@@ -412,7 +471,7 @@ async def build_outline(
             assignment.primary_section = GENERAL_CONTEXT_SECTION
         assignment.secondary_sections = [n for n in assignment.secondary_sections if n not in removed]
     for assignment in chosen.values():
-        if assignment.low_confidence:
+        if assignment.low_confidence and assignment.paper_id not in failed:
             warnings.append(f"Paper {assignment.paper_id}: three passes gave three different sections.")
 
     assignments = [chosen[paper.id] for paper in papers]
@@ -431,6 +490,7 @@ async def build_outline(
                 sum(a.primary_section == GENERAL_CONTEXT_SECTION for a in assignments), total
             ),
             "low_confidence_count": sum(a.low_confidence for a in assignments),
+            "assignment_failed_count": len(failed),
         },
         warnings=warnings,
         prompt_version=OUTLINE_PROMPT_VERSION,

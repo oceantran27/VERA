@@ -174,6 +174,24 @@ async def test_unknown_section_name_from_assigner_raises_after_retry(tmp_path) -
 
 
 @pytest.mark.anyio
+async def test_one_failing_paper_goes_to_general_context_and_the_others_keep_their_sections(tmp_path) -> None:
+    good = _assigner()
+
+    def assigner(question, sections, paper) -> AssignmentDraft:
+        if paper.id == "p3":
+            raise ValueError("Input should be a valid dictionary or instance of AssignmentDraft")
+        return good(question, sections, paper)
+
+    outline = await build_outline("q", _papers(), _settings(tmp_path), planner=_planner(), assigner=assigner)
+
+    by_id = {a.paper_id: a for a in outline.assignments}
+    assert by_id["p3"].primary_section == GENERAL_CONTEXT_SECTION and by_id["p3"].low_confidence
+    assert {pid: by_id[pid].primary_section for pid in TRUTH if pid != "p3"} == {pid: s for pid, s in TRUTH.items() if pid != "p3"}
+    assert outline.diagnostics["assignment_failed_count"] == 1
+    assert any("p3" in warning and "assignment failed" in warning for warning in outline.warnings)
+
+
+@pytest.mark.anyio
 async def test_planner_section_count_is_bounded_and_retried(tmp_path) -> None:
     answers = [("A", "B", "C", "D", "E", "F"), ("A", "B", "C")]  # first answer exceeds N//2 = 5
     seen = []
@@ -230,7 +248,7 @@ async def test_corrupt_cache_is_a_warning_not_a_failure(tmp_path) -> None:
 
 
 def test_prompts_conform_to_eight_canonical_sections() -> None:
-    assert OUTLINE_PROMPT_VERSION == "v3"
+    assert OUTLINE_PROMPT_VERSION == "v7"
 
     expected_sections = [
         "### 1. ROLE",
@@ -250,7 +268,7 @@ def test_prompts_conform_to_eight_canonical_sections() -> None:
     assert "<<QUESTION>>" in OUTLINE_PLANNER_PROMPT
     assert "<<MAX_SECTIONS>>" in OUTLINE_PLANNER_PROMPT
     assert "<<PAPERS>>" in OUTLINE_PLANNER_PROMPT
-    assert '{"sections":' in OUTLINE_PLANNER_PROMPT
+    assert '"name":' in OUTLINE_PLANNER_PROMPT
     assert "Uniform Conceptual Granularity" in OUTLINE_PLANNER_PROMPT
     assert "Taxonomic Facet Purity" in OUTLINE_PLANNER_PROMPT
     assert "Minimum Cluster Cardinality" in OUTLINE_PLANNER_PROMPT

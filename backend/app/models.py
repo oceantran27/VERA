@@ -200,12 +200,28 @@ class OutlinePlan(BaseModel):
 
     sections: list[OutlineSection]
 
+    @model_validator(mode="before")
+    @classmethod
+    def _wrap_list(cls, data: Any) -> Any:
+        if isinstance(data, list):
+            return {"sections": data}
+        return data
+
 
 class AssignmentDraft(BaseModel):
     """Raw LLM answer of the paper assigner: a primary section and optional secondary sections."""
 
     primary_section: str
     secondary_sections: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _wrap_list(cls, data: Any) -> Any:
+        if isinstance(data, list):
+            if data and isinstance(data[0], dict):
+                return data[0]
+            return {"primary_section": GENERAL_CONTEXT_SECTION, "secondary_sections": []}
+        return data
 
     @model_validator(mode="after")
     def _normalize(self) -> "AssignmentDraft":
