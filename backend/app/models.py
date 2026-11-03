@@ -139,6 +139,7 @@ class WriterSentence(BaseModel):
     section: str
     text: str
     unit_ids: list[str] = Field(default_factory=list)
+    relation: Optional[str] = None  # DEC-EVAL-21: relation kind of the group the sentence was planned from, if any
 
     @field_validator("unit_ids", mode="before")
     @classmethod
@@ -207,6 +208,8 @@ class RuntimeSettings(BaseModel):
 
 
 GENERAL_CONTEXT_SECTION = "General context"
+GROUP_PLAN_KINDS = ("common_approach", "contrast", "extension", "other")  # relation kinds a planned group may carry
+GROUP_PLAN_SINGLE = "single"  # kind of a planned sentence about one paper that fits no group
 
 
 class OutlineSection(BaseModel):
@@ -304,6 +307,38 @@ class PartitionDraft(BaseModel):
         if isinstance(data, list):
             return {"groups": data}
         return data
+
+
+class GroupPlanItemDraft(BaseModel):
+    """One group of the raw LLM answer of the group planner: sentence units shown to the model as numbers 1..M."""
+
+    kind: str = ""
+    point: str = ""
+    unit_ids: list[int] = Field(default_factory=list)
+
+
+class GroupPlanDraft(BaseModel):
+    """Raw LLM answer of the group planner, before code repairs it."""
+
+    groups: list[GroupPlanItemDraft]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _wrap_list(cls, data: Any) -> Any:
+        if isinstance(data, list):
+            return {"groups": data}
+        return data
+
+
+class GroupPlanItem(BaseModel):
+    """One planned sentence of the group-plan writer (DEC-EVAL-21): a group of at least two papers with the units that
+    carry its shared point, or a single paper that fits no group."""
+
+    item_id: str  # "G1".. for groups, "S1".. for single-paper sentences
+    kind: str  # one of GROUP_PLAN_KINDS, or "single"
+    point: str = ""
+    paper_ids: list[str]
+    unit_numbers: list[int]  # unit numbers of this run's cards (unit ids repeat across papers, so they cannot key a unit)
 
 
 class PaperGroup(BaseModel):

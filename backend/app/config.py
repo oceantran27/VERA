@@ -41,6 +41,11 @@ class Settings(BaseSettings):
     # DEC-EVAL-21 arm A2: "partition" groups all papers in one LLM call (a paper that fits no group stays in "General
     # context") instead of planning sections and assigning each paper. Default "sections" keeps the DEC-ARCH-11 outline.
     outline_mode: Literal["sections", "partition"] = Field(default="sections", alias="OUTLINE_MODE")
+    # DEC-EVAL-21 arm A3-g: "groups" plans one sentence per group of papers (one LLM call over the sentence units) and
+    # writes them in a second call, instead of the per-section writer. An empty GROUP_PLAN_MODEL uses LLM_MODEL.
+    writer_mode: Literal["sections", "groups"] = Field(default="sections", alias="WRITER_MODE")
+    group_plan_model: str = Field(default="", alias="GROUP_PLAN_MODEL")
+    group_plan_cache_path: Optional[str] = Field(default="data/group_plans.json", alias="GROUP_PLAN_CACHE_PATH")
     # DEC-ARCH-20: LLM rewrite of an abstract into sentence units. An empty UNITS_MODEL uses LLM_MODEL.
     units_model: str = Field(default="", alias="UNITS_MODEL")
     # DEC-ARCH-23: LLM roles over sentence units. An empty ROLES_MODEL uses LLM_MODEL.

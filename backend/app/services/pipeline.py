@@ -20,6 +20,7 @@ from app.embeddings import EmbeddingService
 from app.llm import complete_text, dspy_context, parse_json_payload
 from app.models import (
     GENERAL_CONTEXT_SECTION,
+    GROUP_PLAN_SINGLE,
     CanonicalConcept,
     Claim,
     OpenGapCandidate,
@@ -46,6 +47,16 @@ from app.services.hierarchy_resolution import (
     PaperRelation,
     build_coverage_grid,
     paper_relations,
+)
+from app.services.group_plan import (
+    GROUP_PLAN_PROMPT_VERSION,
+    GROUP_WRITER_PROMPT,
+    GROUP_WRITER_PROMPT_VERSION,
+    GroupPlanner,
+    assign_sections,
+    fold_group_output,
+    group_writer_plan,
+    plan_group_items,
 )
 from app.services.outline import OutlineBuilder, build_outline, build_partition_outline, group_papers
 from app.services.pipeline_logger import PipelineExecutionLogger
@@ -883,7 +894,7 @@ def assemble_sectioned_draft(
                         flags.append(
                             f"Section '{name}' lists unit id '{unit_id}' that does not belong to a cited paper."
                         )
-            trace.append(WriterSentence(section=name, text=text, unit_ids=resolved_unit_ids))
+            trace.append(WriterSentence(section=name, text=text, unit_ids=resolved_unit_ids, relation=sentence.relation))
             texts.append(text)
         if texts:
             blocks.append(f"## {name}\n\n" + " ".join(texts))
@@ -993,6 +1004,71 @@ class SectionedWriterAgent(dspy.Module):
         raise ValueError(f"Sectioned writer returned unusable JSON {SECTIONED_WRITER_ATTEMPTS} times: {last_error}")
 
 
+GroupPlanWriter = Callable[..., RelatedWorkDraft]
+
+
+def write_group_plan_draft(
+    question: str,
+    outline: Outline,
+    papers: list[Paper],
+    units: list[SentenceUnit],
+    concepts: list[CanonicalConcept],
+    open_gaps: list[OpenGapCandidate],
+    settings: Settings,
+    planner: Optional[GroupPlanner] = None,
+    writer: Optional[Callable[[str], str]] = None,
+) -> RelatedWorkDraft:
+    """DEC-EVAL-21 arm A3-g (no gate): one LLM call plans groups of units from at least two papers, one call writes one
+    sentence per planned item, and the outline only orders and heads them. A paper that fits no group gets a single
+    sentence. The assembler applies the same checks as the sectioned writer; leakage is counted against the primary
+    section of each cited paper, so a paper placed under another heading through a group shows up as leakage."""
+
+    if settings.writer_evidence != "units":
+        raise ValueError("the group-plan writer needs sentence units (WRITER_EVIDENCE=units)")
+    papers_by_id = {paper.id: paper for paper in papers}
+    order = order_papers_in_section([paper.id for paper in papers], papers_by_id, units, concepts)
+    paper_rank = {paper_id: position for position, paper_id in enumerate(order)}
+    items, cards, int_map, paper_of_number, plan_warnings = plan_group_items(
+        question, papers, units, settings, settings.writer_sentences_per_paper, paper_rank, planner
+    )
+    ordered = assign_sections(items, outline, paper_rank)
+    writer_plan = group_writer_plan(ordered, papers, cards, paper_of_number)
+    prompt = GROUP_WRITER_PROMPT.replace("<<QUESTION>>", question).replace(
+        "<<PLAN>>", json.dumps(writer_plan, indent=2, ensure_ascii=False)
+    )
+    write = writer or (lambda text: complete_text(settings, text))
+    left_out = [paper.id for paper in papers if paper.id not in {unit.paper_id for unit in units}]
+    last_error: Optional[Exception] = None
+    for _ in range(SECTIONED_WRITER_ATTEMPTS):
+        try:
+            output = parse_json_payload(write(prompt), WriterOutputSchema)
+        except ValueError as exc:
+            last_error = exc
+            continue
+        folded, section_plan, group_flags = fold_group_output(output, ordered, papers)
+        draft = assemble_sectioned_draft(
+            section_plan, folded, outline, papers, units, open_gaps, "units", left_out, int_map
+        )
+        draft.citation_flags.extend(plan_warnings + group_flags)
+        label_of = {paper.id: f"R{index}" for index, paper in enumerate(papers, start=1)}
+        draft.diagnostics.update(
+            {
+                "writer_mode": "groups",
+                "group_plan_prompt_version": GROUP_PLAN_PROMPT_VERSION,
+                "group_writer_prompt_version": GROUP_WRITER_PROMPT_VERSION,
+                "group_plan": [
+                    {"item_id": item.item_id, "kind": item.kind, "point": item.point, "papers": [label_of[p] for p in item.paper_ids]}
+                    for _, item in ordered
+                ],
+                "groups": sum(item.kind != GROUP_PLAN_SINGLE for _, item in ordered),
+                "single_sentences": sum(item.kind == GROUP_PLAN_SINGLE for _, item in ordered),
+                "group_flags": len(group_flags),
+            }
+        )
+        return draft
+    raise ValueError(f"Group-plan writer returned unusable JSON {SECTIONED_WRITER_ATTEMPTS} times: {last_error}")
+
+
 class ResearchPipeline:
     def __init__(
         self,
@@ -1004,8 +1080,10 @@ class ResearchPipeline:
         outline_builder: Optional[OutlineBuilder] = None,
         unit_extractor: Optional[UnitExtractor] = None,
         sectioned_writer_agent: Optional[SectionedWriterAgent] = None,
+        group_plan_writer: Optional[GroupPlanWriter] = None,
     ) -> None:
         self.settings = settings
+        self.group_plan_writer = group_plan_writer or write_group_plan_draft
         self.unit_extractor = unit_extractor or extract_paper_units
         default_builder = build_partition_outline if settings.outline_mode == "partition" else build_outline
         self.outline_builder = outline_builder or (default_builder if settings.outline_enabled else None)
@@ -1378,32 +1456,46 @@ class ResearchPipeline:
                     # P10: one paragraph per outline section; falls back to the flat writer, with a warning, when the
                     # sectioned call cannot produce a usable answer.
                     try:
-                        general_groups: list[PaperGroup] = []
-                        if self.settings.general_context_grouping:
-                            general_ids = {
-                                a.paper_id for a in outline.assignments if a.primary_section == GENERAL_CONTEXT_SECTION
-                            }
-                            general_groups, grouping_warnings = await asyncio.to_thread(
-                                group_papers,
+                        if self.settings.writer_mode == "groups":  # DEC-EVAL-21 arm A3-g
+                            draft = await asyncio.to_thread(
+                                self.group_plan_writer,
                                 question,
-                                [paper for paper in papers if paper.id in general_ids],
+                                outline,
+                                papers,
+                                units,
+                                concepts,
+                                synthesis.open_gaps,
                                 self.settings,
                             )
-                            for warning in grouping_warnings:
-                                warnings.append(warning)
-                                logger.log_warning("WriterAgent", warning)
-                        draft = self.sectioned_writer_agent(
-                            question,
-                            outline,
-                            papers,
-                            units,
-                            concepts,
-                            synthesis.open_gaps,
-                            relations=paper_relations(units, concepts),
-                            evidence=self.settings.writer_evidence,
-                            sentences_per_paper=self.settings.writer_sentences_per_paper,
-                            **({"general_groups": general_groups} if self.settings.general_context_grouping else {}),
-                        )
+                        else:
+                            general_groups: list[PaperGroup] = []
+                            if self.settings.general_context_grouping:
+                                general_ids = {
+                                    a.paper_id
+                                    for a in outline.assignments
+                                    if a.primary_section == GENERAL_CONTEXT_SECTION
+                                }
+                                general_groups, grouping_warnings = await asyncio.to_thread(
+                                    group_papers,
+                                    question,
+                                    [paper for paper in papers if paper.id in general_ids],
+                                    self.settings,
+                                )
+                                for warning in grouping_warnings:
+                                    warnings.append(warning)
+                                    logger.log_warning("WriterAgent", warning)
+                            draft = self.sectioned_writer_agent(
+                                question,
+                                outline,
+                                papers,
+                                units,
+                                concepts,
+                                synthesis.open_gaps,
+                                relations=paper_relations(units, concepts),
+                                evidence=self.settings.writer_evidence,
+                                sentences_per_paper=self.settings.writer_sentences_per_paper,
+                                **({"general_groups": general_groups} if self.settings.general_context_grouping else {}),
+                            )
                     except Exception as exc:
                         warning = f"Sectioned writer failed, using the flat writer: {exc}"
                         warnings.append(warning)

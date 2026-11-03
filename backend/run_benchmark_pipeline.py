@@ -28,7 +28,7 @@ from app.services.pipeline import ResearchPipeline
 from app.services.search import PAPER_LIMIT, SearchAgent
 from app.store import SQLiteReportStore
 
-ARMS = ("vera-core", "baseline-outline", "writer-flat", "vera-grouped", "vera-partition")
+ARMS = ("vera-core", "baseline-outline", "writer-flat", "vera-grouped", "vera-partition", "vera-groupplan")
 SEARCH_CHECK_PATH = "app/evaluation/data/benchmark_search_check.json"
 MIN_PAPERS = 10  # design section 7: a question needs at least this many papers with an abstract
 
@@ -41,6 +41,8 @@ def settings_for_arm(settings: Settings, arm: str) -> Settings:
         return settings.model_copy(update={"general_context_grouping": True})
     if arm == "vera-partition":  # DEC-EVAL-21 arm A2: global partition outline instead of planner + assigner
         return settings.model_copy(update={"outline_mode": "partition"})
+    if arm == "vera-groupplan":  # DEC-EVAL-21 arm A3-g: group-plan writer without the gate, A0 outline
+        return settings.model_copy(update={"writer_mode": "groups"})
     return settings
 
 

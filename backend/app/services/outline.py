@@ -82,32 +82,118 @@ Provide the brief analysis first, followed by exactly ONE valid JSON list confor
 ]
 
 ### 7. EXAMPLES
-Example:
-Question: How do parameter-efficient fine-tuning (PEFT) methods compare in adaptation of large vision-language models?
-Analysis:
-1. Primary comparative axis: Algorithmic mechanisms for parameter-efficient adaptation in vision-language models.
-2. Candidate papers cluster into: additive adapter modules (e.g., papers 1, 4), low-rank reparameterization (e.g., papers 2, 5), and prompt/prefix tuning (e.g., papers 3, 6).
-3. Sibling granularities are uniform (all are structural parameter adaptation paradigms) and each cluster contains multiple papers (>= 2).
-4. Three sections fit well within max_sections (e.g., 5).
-5. Criteria define distinct mathematical mechanisms (inserting bottleneck layers vs rank decomposition vs soft prompt prefixes) with active operational verbs.
-JSON:
+Example 1: Canonical Thematic Partitioning (Two Methodological Paradigms)
+Question: How do parameter-efficient adaptation methods modify transformer representations?
+Papers:
+1. Title: Low-Rank Adaptation for Large Language Models
+   Abstract: We propose LoRA, freezing pre-trained weights and injecting trainable rank decomposition matrices into Transformer attention layers.
+2. Title: Parameter-Efficient Fine-Tuning via Subspace Factorization
+   Abstract: This work formulates parameter updates as low-rank matrix products across linear projections to minimize trainable parameters.
+3. Title: Parameter-Efficient Transfer Learning with Bottleneck Modules
+   Abstract: We insert lightweight residual bottleneck adapter layers into Transformer sublayers while keeping all base parameters frozen.
+4. Title: Modular Residual Adapters for Cross-Task Generalization
+   Abstract: We introduce modular bottleneck adapter blocks inserted between self-attention and feed-forward layers for efficient adaptation.
+Answer:
 [
   {
-    "name": "Additive Adapter Modules",
-    "definition": "Techniques that insert lightweight trainable bottleneck feed-forward layers into frozen model architectures.",
-    "criteria": "The paper introduces, modifies, or benchmarks additive residual adapter layers within vision or language backbones."
-  },
-  {
-    "name": "Low-Rank Reparameterization",
+    "name": "Low-Rank Weight Parameterization",
     "definition": "Methods that parameterize weight updates via low-rank matrix decomposition during adaptation.",
-    "criteria": "The paper formulates weight updates as low-rank matrix products for parameter reduction."
+    "criteria": "The paper parameterizes or factorizes parameter updates as low-rank matrix products.",
+    "ids": [1, 2]
   },
   {
-    "name": "Prompt and Prefix Tuning",
-    "definition": "Approaches that optimize continuous prepended virtual tokens while keeping all model parameters frozen.",
-    "criteria": "The paper prepends learnable continuous prompts or prefix vectors to sequence representations."
+    "name": "Residual Bottleneck Adapters",
+    "definition": "Techniques that insert lightweight trainable bottleneck feed-forward layers into frozen model architectures.",
+    "criteria": "The paper introduces, modifies, or benchmarks additive residual bottleneck adapter layers.",
+    "ids": [3, 4]
   }
 ]
+
+Example 2: Contrastive Pair & Baseline De-biasing (Proposing Mechanism vs Evaluating Baselines)
+Question: How do dense retrieval models optimize representation learning for passage retrieval?
+Papers:
+1. Title: Contrastive Representation Learning for Dense Passage Retrieval
+   Abstract: We propose a contrastive dual-encoder framework trained with iterative hard negative mining to align query and passage vector representations.
+2. Title: Evaluating Dense Dual-Encoder Baselines on Multi-Domain Passage Datasets
+   Abstract: We benchmark existing dense dual-encoder retrieval baselines, including hard-negative dual encoders, across five new multi-domain retrieval datasets.
+3. Title: Cross-Batch Negative Memory for Dense Retrieval Optimization
+   Abstract: We introduce a dynamic cross-batch memory queue to scale negative sample contrast in dual-encoder passage representation learning.
+Answer:
+[
+  {
+    "name": "Contrastive Dual-Encoder Optimization",
+    "definition": "Dense retrieval frameworks that optimize dual-encoder representations using hard negative contrast or memory queues.",
+    "criteria": "The paper formulates contrastive learning objectives, negative mining, or memory queues for dual encoders.",
+    "ids": [1, 3]
+  }
+]
+Note: Paper 2 is omitted despite mentioning dual-encoder baselines because its core contribution is a benchmark evaluation dataset.
+
+Example 3: Sibling Granularity & Singleton Resolution (Paradigms vs Micro-Heuristic Leaf)
+Question: How do neural summarization methods encode long scientific articles?
+Papers:
+1. Title: Hierarchical Block-Sparse Attention for Long Document Encoding
+   Abstract: We formulate a two-level hierarchical self-attention mechanism that splits long inputs into blocks and combines block representations with sparse attention.
+2. Title: Segment-Level Recursive Encoding with Global Latent Memory
+   Abstract: This paper proposes a segment-by-segment recursive encoder that propagates global latent state vectors across long document sections.
+3. Title: Sentence-Length Threshold Filtering for Document Preprocessing
+   Abstract: We investigate an empirical heuristic that filters out sentences shorter than five tokens during data preprocessing for summarization.
+4. Title: Recurrent Chunk-Wise Encoders for Extended Text Representations
+   Abstract: We design a chunked recurrent transformer architecture that encodes successive text chunks and pools their latent vectors.
+Answer:
+[
+  {
+    "name": "Hierarchical and Segmented Encoders",
+    "definition": "Architectures that divide long documents into blocks or chunks and recursively combine their segment representations.",
+    "criteria": "The paper encodes long texts using hierarchical blocks, recursive segments, or chunked recurrent representations.",
+    "ids": [1, 2, 4]
+  }
+]
+Note: Paper 3 is omitted because a pre-processing heuristic violates uniform conceptual granularity with architectural paradigms and cannot form a singleton group.
+
+Example 4: Ambiguous / Multi-Faceted Resolution (Prioritizing the Question's Comparative Axis)
+Question: How do vision-language models formulate cross-modal alignment objectives?
+Papers:
+1. Title: Fine-Grained Optimal Transport for Vision-Language Alignment
+   Abstract: We formulate a token-patch optimal transport loss to compute bidirectional semantic alignment between image patches and text tokens.
+2. Title: Asymmetric Contrastive Objectives and GPU Memory Caching for Vision-Language Models
+   Abstract: We propose an asymmetric contrastive alignment objective between image and text features, and introduce an engineering GPU cache to reduce training memory.
+3. Title: Mutual Information Maximization across Vision and Language Representations
+   Abstract: This paper optimizes a soft mutual information bound between visual and textual embeddings to align multimodal representations.
+Answer:
+[
+  {
+    "name": "Cross-Modal Alignment Objectives",
+    "definition": "Formulations that optimize bidirectional alignment losses or mutual information bounds between visual and textual tokens.",
+    "criteria": "The paper formulates or optimizes token-level or embedding-level cross-modal alignment objectives.",
+    "ids": [1, 2, 3]
+  }
+]
+Note: Paper 2 belongs to the group because its primary technical innovation satisfies the alignment loss criteria, while its incidental GPU memory caching trick is ignored.
+
+Example 5: Out-of-Scope Corpus & Missing Information (Honest Omission of Non-Fitting Papers)
+Question: How do graph neural networks propagate relational evidence for multi-hop question answering?
+Papers:
+1. Title: Relational Graph Convolutions for Multi-Hop Evidence Propagation
+   Abstract: We construct multi-document entity graphs and formulate relational convolutions to propagate multi-hop reasoning paths.
+2. Title: A Comprehensive Survey of Artificial Intelligence in Clinical Diagnostics
+   Abstract: This survey reviews deep learning applications and deployment challenges in hospital clinical diagnostic systems.
+3. Title: Dynamic Path Traversal and Attention over Multi-Hop Knowledge Subgraphs
+   Abstract: We propose an attention-guided path traversal mechanism over evidence graphs to score connected answer candidates.
+4. Title: Empirical Study of Learning Rate Decay Schedules in Neural Language Models
+   Abstract: We measure the impact of cosine versus linear learning rate decay on transformer perplexity across reading comprehension tasks.
+5. Title: Adaptive Edge-Filtered Message Passing for Multi-Hop Graph Reasoning
+   Abstract: We introduce adaptive edge filtering during graph message passing to eliminate spurious reasoning chains connecting entity mentions.
+Answer:
+[
+  {
+    "name": "Relational Graph Neural Propagation",
+    "definition": "Methods that propagate evidence over entity graphs using relational convolutions, path traversal, or message passing.",
+    "criteria": "The paper formulates graph convolutions, path traversal, or message passing over multi-hop evidence graphs.",
+    "ids": [1, 3, 5]
+  }
+]
+Note: Papers 2 (a domain survey) and 4 (a hyperparameter study) have no methodological mechanism matching the question and are left out of all groups.
 
 ### 8. STOP CONDITION
 After the brief analysis, output only the single JSON list starting with "[" and ending with "]". Stop immediately after the closing bracket. Do not include markdown commentary, notes, or explanations outside the JSON list.
@@ -599,7 +685,7 @@ async def build_outline(
 # --- Global partition outline (DEC-EVAL-21, arm A2) ---
 # One call sees all papers and returns the groups; a paper that fits no group stays in "General context". There is no
 # planner/assigner pair, no second order and no secondary section. Bump the version when the prompt changes.
-PARTITION_PROMPT_VERSION = "v1"
+PARTITION_PROMPT_VERSION = "v2"
 
 Partitioner = Callable[[str, list[Paper], int], PartitionDraft]
 
@@ -607,36 +693,38 @@ OUTLINE_PARTITION_PROMPT = """### 1. ROLE
 You are a Senior Academic Literature Editor and Corpus Partitioning Specialist who organizes a set of scientific papers into thematic groups for a related-work text.
 
 ### 2. TASK
-Given a research question and N candidate papers (title and abstract), partition the papers into thematic groups in ONE pass, looking at all papers together. Each group becomes one section of the related-work text, in which its papers are compared with each other. A paper whose core contribution fits no group stays out of every group.
+Given a research question and N candidate papers (title and abstract), partition the papers into distinct peer thematic groups in ONE pass, looking at all papers together. Each group becomes one comparative section of the related-work text, facilitating multi-document synthesis (citing multiple papers per sentence or comparative proposition). A paper whose core technical contribution fits no group stays out of every group.
 
 ### 3. CONTEXT
-- Input: a research question, an integer `max_groups`, and the papers as a JSON list under INPUT; each paper has an integer "id" (1 to N), a "title" and an "abstract".
-- Downstream use: each group is written as a paragraph that compares its papers, so a group is useful only if its papers can be discussed side by side. A paper left out of all groups is covered separately in a short background paragraph, so leaving a paper out is acceptable and better than forcing it into a group.
+- Input: A research question, an integer `max_groups`, and the candidate scientific papers as a JSON list under INPUT; each paper has an integer "id" (1 to N), a "title" and an "abstract".
+- Downstream use: Each group is written as a synthesized comparative paragraph comparing its papers side by side. A group is useful only if its papers share a technical dilemma, paradigm, or mechanism that can be meaningfully contrasted.
+- Honest Leave-Out Standard: A paper left out of all groups is covered separately in a short background paragraph ('General context'). Leaving a paper out is completely acceptable and strictly superior to forcing an unrelated paper into a group.
 
 ### 4. INSTRUCTIONS (Do's & Don'ts)
 DO'S:
-1. [Read Everything First]: Read every abstract before forming any group. Build groups bottom-up from what the papers actually do, then name them.
-2. [Single Comparative Axis]: Partition along one axis that the research question demands (for example the technical mechanism, or the way the problem is formulated).
-3. [Uniform Granularity]: All groups sit at the same level of abstraction (families or paradigms, not a mix of families and single algorithms).
-4. [Minimum Two Papers]: Every group lists at least 2 paper ids.
-5. [Operational Criteria]: `criteria` is one sentence with an active verb stating what a listed paper does (for example "The paper proposes ..."), never "explores" or "discusses".
-6. [Leave Out Honestly]: Omit a paper from all groups when its core contribution does not fit any group.
+1. [Single Comparative Axis]: Partition along one unified comparative axis demanded by the research question (e.g., algorithmic mechanisms, architectural paradigms, or learning formulations).
+2. [Core Contribution De-biasing]: Evaluate each paper strictly on its primary proposed method and novel technical claim. Completely ignore mentioned baselines, background motivations, and evaluation datasets.
+3. [Uniform Conceptual Granularity]: Ensure all groups sit at the same level of conceptual abstraction (methodological families or paradigms, e.g., 'Low-Rank Parameterization' or 'Residual Bottleneck Adapters', never an isolated algorithm variant).
+4. [Minimum Cardinality (>= 2 Papers)]: Every group must contain at least 2 paper ids to enable cross-document synthesis.
+5. [Operational Verification Criteria]: `criteria` must be exactly one sentence with an active operational verb stating what a member paper introduces, modifies, or benchmarks (e.g., 'The paper formulates/proposes/optimizes...'), never passive or vague verbs ('explores', 'discusses').
+6. [Leave Out Honestly]: Omit a paper from all groups whenever its core contribution does not satisfy any group's operational criteria.
 
 DON'TS:
-1. [NO Forcing]: NEVER place a paper in a group only to avoid leaving it out.
-2. [NO Double Membership]: NEVER list a paper id in two groups.
-3. [NO Orthogonal Conflation]: NEVER group by dataset, application domain, model size or metric unless the research question asks for it.
-4. [NO Catch-All Names]: NEVER name a group "General context", "Background", "Introduction", "Related Work" or "Miscellaneous".
-5. [NO Single-Paper Groups]: NEVER create a group for one paper, and NEVER name a group after a paper title or author.
-6. [NO Invented Ids]: Use only ids from 1 to N.
+1. [NO Forcing]: NEVER assign a paper to a group merely to avoid leaving it out.
+2. [NO Baseline or Dataset Matching]: NEVER cluster papers based on shared evaluation benchmarks (e.g., GLUE, ImageNet), application domains (e.g., healthcare, finance), model parameter scales, or cited baseline methods.
+3. [NO Granularity Mixing]: NEVER make a specific variant or algorithm a sibling to a broad category family.
+4. [NO Double Membership]: NEVER list a paper id in more than one group.
+5. [NO Single-Paper Groups]: NEVER create a group for only one paper, and NEVER name a group after a paper title or author.
+6. [NO Catch-All Names]: NEVER name a group 'General context', 'Background', 'Introduction', 'Related Work', or 'Miscellaneous'.
+7. [NO Invented Ids]: Use only ids from 1 to N verbatim.
 
 ### 5. CHAIN OF THOUGHT (CoT Reasoning)
-Reason silently and do not write the reasoning in the answer:
-1. Axis: Decide the comparative axis from the research question.
-2. Core Contribution: For each paper, note its core contribution along that axis.
-3. Clustering: Put papers with the same core contribution type together.
-4. Audit: Check that every group has at least 2 papers, that groups are at the same abstraction level, and that no paper is forced; move doubtful papers out of the groups. If there are more than `max_groups` groups, merge the closest peers.
-5. Verification: Check that each id appears at most once and all ids are between 1 and N.
+Conduct a 5-step analysis silently before outputting JSON (do not include the reasoning in the output):
+1. Primary Axis Identification: Determine the single comparative axis demanded by the research question (e.g., technical mechanism, architectural structure, or optimization objective).
+2. Contribution De-noising: For each paper, extract its core proposed innovation while stripping away cited baselines, benchmark datasets, and peripheral application domains.
+3. Consensus Clustering: Group papers that share a core technical premise or dilemma that can be contrasted side by side.
+4. Granularity & Cardinality Audit: Verify that candidate groups are at uniform abstraction levels (families/paradigms) and each contains >= 2 papers. If doubtful or solitary, leave the paper out. If groups exceed `max_groups`, merge closest thematic peers.
+5. Operational Criteria Formulation & Verification: Formulate sharp, testable inclusion criteria with active operational verbs. Verify that each paper id appears at most once and falls within 1 to N.
 
 ### 6. OUTPUT FORMAT
 Output exactly ONE valid JSON list with this schema:
