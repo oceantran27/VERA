@@ -94,6 +94,25 @@ def paper_relations(
     return relations
 
 
+def paper_concept_names(
+    claims: Sequence[Claim | SentenceUnit], concepts: list[CanonicalConcept]
+) -> dict[str, dict[str, list[str]]]:
+    """Method and Task concept names of each paper, in reading order and without repeats (hints for the group planner;
+    they come from the automatic P3 concepts, so they can be wrong)."""
+
+    info = {concept.concept_id: _concept_type_and_name(concept) for concept in concepts}
+    names: dict[str, dict[str, list[str]]] = {}
+    for item in claims:
+        for mention in item.entities if isinstance(item, Claim) else item.mentions:
+            kind, name = info.get(mention.concept_id or "", ("", ""))
+            if kind not in ("Method", "Task"):
+                continue
+            bucket = names.setdefault(item.paper_id, {"methods": [], "tasks": []})["methods" if kind == "Method" else "tasks"]
+            if name not in bucket:
+                bucket.append(name)
+    return names
+
+
 def build_coverage_gaps(
     claims: Sequence[Claim | SentenceUnit], concepts: list[CanonicalConcept], max_gaps: int
 ) -> list[CoverageGap]:

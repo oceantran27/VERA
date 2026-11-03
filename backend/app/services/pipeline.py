@@ -1029,10 +1029,10 @@ def write_group_plan_draft(
     order = order_papers_in_section([paper.id for paper in papers], papers_by_id, units, concepts)
     paper_rank = {paper_id: position for position, paper_id in enumerate(order)}
     items, cards, int_map, paper_of_number, plan_warnings = plan_group_items(
-        question, papers, units, settings, settings.writer_sentences_per_paper, paper_rank, planner
+        question, papers, units, settings, settings.writer_sentences_per_paper, paper_rank, planner, outline, concepts
     )
     ordered = assign_sections(items, outline, paper_rank)
-    writer_plan = group_writer_plan(ordered, papers, cards, paper_of_number)
+    writer_plan = group_writer_plan(ordered, papers, cards, paper_of_number, outline)
     prompt = GROUP_WRITER_PROMPT.replace("<<QUESTION>>", question).replace(
         "<<PLAN>>", json.dumps(writer_plan, indent=2, ensure_ascii=False)
     )
@@ -1057,12 +1057,19 @@ def write_group_plan_draft(
                 "group_plan_prompt_version": GROUP_PLAN_PROMPT_VERSION,
                 "group_writer_prompt_version": GROUP_WRITER_PROMPT_VERSION,
                 "group_plan": [
-                    {"item_id": item.item_id, "kind": item.kind, "point": item.point, "papers": [label_of[p] for p in item.paper_ids]}
+                    {
+                        "item_id": item.item_id,
+                        "kind": item.kind,
+                        "point": item.point,
+                        "rationale": item.rationale,
+                        "papers": [label_of[p] for p in item.paper_ids],
+                    }
                     for _, item in ordered
                 ],
                 "groups": sum(item.kind != GROUP_PLAN_SINGLE for _, item in ordered),
                 "single_sentences": sum(item.kind == GROUP_PLAN_SINGLE for _, item in ordered),
                 "group_flags": len(group_flags),
+                "group_members_omitted": sum(flag.startswith("Group member omitted") for flag in group_flags),
             }
         )
         return draft

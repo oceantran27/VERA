@@ -152,6 +152,14 @@ class WriterSentence(BaseModel):
 class WriterSectionDraft(BaseModel):
     name: str
     sentences: list[WriterSentence] = Field(default_factory=list)
+    omitted: list[str] = Field(default_factory=list)  # group writer: member labels the units could not support
+
+    @field_validator("omitted", mode="before")
+    @classmethod
+    def _coerce_omitted(cls, v: Any) -> list[str]:
+        if isinstance(v, list):
+            return [str(item).strip() for item in v if item is not None and str(item).strip()]
+        return []
 
     @field_validator("sentences", mode="before")
     @classmethod
@@ -208,7 +216,7 @@ class RuntimeSettings(BaseModel):
 
 
 GENERAL_CONTEXT_SECTION = "General context"
-GROUP_PLAN_KINDS = ("common_approach", "contrast", "extension", "other")  # relation kinds a planned group may carry
+GROUP_PLAN_KINDS = ("common_approach", "contrast", "extension", "same_problem", "other")  # relation kinds a planned group may carry
 GROUP_PLAN_SINGLE = "single"  # kind of a planned sentence about one paper that fits no group
 
 
@@ -312,6 +320,7 @@ class PartitionDraft(BaseModel):
 class GroupPlanItemDraft(BaseModel):
     """One group of the raw LLM answer of the group planner: sentence units shown to the model as numbers 1..M."""
 
+    rationale: str = ""
     kind: str = ""
     point: str = ""
     unit_ids: list[int] = Field(default_factory=list)
@@ -337,6 +346,7 @@ class GroupPlanItem(BaseModel):
     item_id: str  # "G1".. for groups, "S1".. for single-paper sentences
     kind: str  # one of GROUP_PLAN_KINDS, or "single"
     point: str = ""
+    rationale: str = ""  # the planner's own reasoning for the group; a trace, never evidence
     paper_ids: list[str]
     unit_numbers: list[int]  # unit numbers of this run's cards (unit ids repeat across papers, so they cannot key a unit)
 

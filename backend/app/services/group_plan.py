@@ -18,6 +18,7 @@ from app.models import (
     GENERAL_CONTEXT_SECTION,
     GROUP_PLAN_KINDS,
     GROUP_PLAN_SINGLE,
+    CanonicalConcept,
     GroupPlanDraft,
     GroupPlanItem,
     Outline,
@@ -26,10 +27,12 @@ from app.models import (
     SentenceUnit,
     WriterOutputSchema,
 )
+from app.services.hierarchy_resolution import paper_concept_names, paper_relations
 from app.utils.sentence_tokenizer import extract_citation_labels
 
-GROUP_PLAN_PROMPT_VERSION = "v8"
-GROUP_WRITER_PROMPT_VERSION = "v4"
+GROUP_PLAN_PROMPT_VERSION = "v9"
+GROUP_WRITER_PROMPT_VERSION = "v5"
+GENERAL_CONTEXT_DEFINITION = "Papers that fit no thematic section."
 MAX_PAPERS_PER_GROUP = 5  # DEC-EVAL-21: 90th percentile of papers per multi-cited sentence in the human text (dev targets)
 GROUP_PLAN_ATTEMPTS = 2
 
@@ -39,63 +42,73 @@ GROUP_PLAN_PROMPT = """### 1. ROLE
 You are an Academic Research Synthesizer specializing in cross-document scientific literature analysis and multi-paper proposition grouping.
 
 ### 2. TASK
-Analyze the candidate scientific papers provided under INPUT and propose multi-paper sentence groups that synthesize shared technical mechanisms, empirical contrasts, or conceptual extensions across at least two distinct papers.
+Analyze the candidate scientific papers provided under INPUT and propose multi-paper sentence groups that synthesize shared technical mechanisms, a shared stated problem, empirical contrasts, or conceptual extensions across at least two distinct papers.
 
 ### 3. CONTEXT
 - Input: A single JSON object under `### INPUT` with two keys:
   1. `question`: The central research question governing the literature synthesis (string).
   2. `papers`: A list of candidate papers. Each paper object contains:
-     - `label`: Citation identifier (string, e.g., "R1", "R2").
+     - `label`: Citation identifier (string, e.g., "R1", "R2"). Labels follow the search ranking, NOT the publication order.
      - `title`: Paper title (string).
+     - `year`: (optional) Publication year (integer).
+     - `section`: (optional) The paper's primary section in the outline of the review ("General context" means it fits no thematic section).
+     - `methods`, `tasks`: (optional) Method and Task concept names that an automatic extraction found in the paper (lists of strings).
+     - `related`: (optional) Relations to other papers found by that extraction: a list of `{"paper": label, "kind": "alternative" | "same_method", "concept": name}`; "alternative" means the same task with a different method, "same_method" means the same method applied to another task.
      - `units`: A list of sentence units from the paper's abstract. Each unit is a proposition rewritten by an LLM from exactly one abstract sentence, so it can be imperfect; what a paper asserts is only what its unit `text` says. Each unit contains:
        - `id`: Global unit number assigned by code (integer, 1 to M).
        - `role`: Rhetorical category (string, exactly one of "BACKGROUND", "OBJECTIVE", "METHOD", "RESULT", "OTHER").
        - `text`: Proposition statement (string).
+- Hints: `year`, `section`, `methods`, `tasks` and `related` only help you find candidate groups. They come from automatic steps and can be wrong, they are never evidence, and every group must be justified by the `text` of its units.
 - Scope & Cardinality:
   * Select specific proposition units, not entire papers.
   * Each group MUST synthesize units from at least 2 and at most <<MAX_PAPERS>> distinct papers.
-  * Papers or units that do not share a substantive technical relation must be omitted (omitting an unfitted paper is strictly preferred over forcing an invalid group).
+  * A paper that no group covers still receives its own single-paper sentence from code, so leave a paper out only when its units share no specific mechanism, stated problem, contrast or extension with another paper; do not force an invalid group, and do not leave a paper out when such a relation exists.
 
 ### 4. INSTRUCTIONS (Do's & Don'ts)
 DO:
 1. [Rhetorical Role-Compatible Pairing]: Ensure units paired across papers share compatible rhetorical functions:
    - `common_approach`: Synthesize units that both describe core METHOD mechanisms (e.g., shared architectural design, similar loss formulation) or identical OBJECTIVE targets.
-   - `contrast`: Compare opposing METHOD paradigms tackling a shared problem (e.g., sparse vs dense attention), or juxtapose RESULT units demonstrating divergent empirical trade-offs (e.g., higher accuracy vs reduced latency).
+   - `contrast`: Compare opposing METHOD paradigms tackling a shared problem (e.g., sparse vs dense attention), or juxtapose RESULT units only when both units name the same dataset or task and the same metric.
    - `extension`: Link a foundational METHOD unit from an earlier paper with an adaptive, specialized, or mitigating METHOD unit from a subsequent paper.
+   - `same_problem`: Link units that address the same specific problem or task, named in the units themselves, with mechanisms that are neither shared nor set against each other.
 2. [Compositional Entailment]: Ensure the group's `point` is strictly an inferential intersection or valid logical consequence of the selected units. If unit 1 states fact A and unit 2 states fact B, the `point` must state only what logically holds across A and B without introducing external unasserted claims.
 3. [Sharp Group Point]: Formulate `point` as exactly one concise, academically rigorous sentence stating what the papers share, how their methods/results contrast, or how one work generalizes another.
 4. [Standard Relation Kind]: Assign `kind` strictly as one of:
    - `common_approach`: The papers converge on a shared algorithmic mechanism, formulation, or architectural paradigm.
-   - `contrast`: The papers propose alternative, competing solutions to the same challenge or demonstrate contrasting empirical trade-offs.
-   - `extension`: A subsequent work directly builds upon, adapts, improves, or resolves a bottleneck of an earlier framework.
+   - `contrast`: The papers propose alternative, competing solutions to the same challenge, or demonstrate contrasting empirical trade-offs; the units themselves set the two against each other.
+   - `extension`: A subsequent work directly builds upon, adapts, improves, or resolves a bottleneck of an earlier framework. Use it only when the later paper's own unit says so (e.g., "we extend", "building on"), or when the `year` values show the order and the later unit states the build-on relation. Never infer the order from the labels, the titles or prior knowledge.
+   - `same_problem`: The papers address the same specific problem or task that their units name, in parallel ways; use it instead of `contrast` when no unit opposes the mechanisms. A shared application domain or benchmark alone is not a shared problem.
    - `other`: An authentic, well-grounded multi-paper technical relation (e.g., complementary pipeline components) not captured by the above.
 5. [Multi-Paper Cardinality]: Ensure every group contains units from at least 2 and at most <<MAX_PAPERS>> distinct papers.
 6. [Disjoint Unit Usage]: Assign each unit `id` to at most ONE group across the entire plan. (A paper may participate in at most <<MAX_GROUPS_PER_PAPER>> groups, each time through different units).
 7. [Valid Unit IDs]: Populate `unit_ids` strictly using the integer unit `id`s from the input.
+8. [Section Preference]: Prefer groups whose papers share the same `section`. Combine papers of different sections only when their units clearly share the same mechanism or problem.
+9. [Use of Hints]: Use `methods`, `tasks` and `related` to find candidates: papers with an "alternative" relation are candidates for `contrast` or `same_problem`; papers with a "same_method" relation are candidates for `common_approach`. Confirm each candidate against the unit text, and drop it when the units do not support it.
+10. [Rationale]: Before `kind` and `point`, write `rationale`: one or two sentences naming, for each selected unit, the proposition it contributes and why the units belong together.
 
 DON'T:
 1. [NO Over-Attribution]: NEVER ascribe an attribute, capability, or technical mechanism from one paper to all papers in the group. If Paper A proposes offline optimization and Paper B proposes online retrieval, do NOT assert that "both methods optimize models without additional resources" unless every paper's units explicitly assert that claim.
 2. [NO Connective-Only Pseudo-Synthesis]: NEVER group papers simply because their independent assertions can be joined by a grammatical connective ("while", "and", "whereas"). A valid group requires an authentic conceptual or methodological intersection, not syntactic juxtaposition of unrelated facts.
-3. [NO Superficial / Metadata Grouping]: NEVER group papers solely based on general application domain, shared evaluation benchmarks, or common baseline models. The synthesis must be grounded in primary methodological mechanisms or empirical findings.
+3. [NO Superficial / Metadata Grouping]: NEVER group papers solely based on general application domain, shared evaluation benchmarks, or common baseline models. The synthesis must be grounded in primary methodological mechanisms, a specifically named problem, or empirical findings.
 4. [NO Conceptual Granularity Mismatch]: NEVER group a broad architectural paradigm with a minor low-level implementation heuristic as peer siblings. Group units at comparable levels of abstraction.
-5. [NO Single-Paper Silos]: NEVER output a group containing units from only one paper. Leaving a paper out is strictly preferred over forcing an ungrounded or singleton group.
+5. [NO Single-Paper Silos]: NEVER output a group containing units from only one paper.
 6. [NO Unit Hallucination]: NEVER invent unit IDs or reference unit IDs not present in the input.
 7. [NO Speculative Editorializing]: Do not inject editorial praise, ungrounded critique, or future research gap claims into `point`.
+8. [NO Cross-Benchmark Comparison]: NEVER contrast numbers or results that the units report on different datasets or metrics.
 
-### 5. CHAIN OF THOUGHT (Internal Verification)
-Execute the following 5-step analysis internally before generating the final JSON:
-1. Question & Axis Decomposition: Identify the primary technical dilemmas, methodological dimensions, and comparative axes demanded by the research question.
-2. Candidate Mapping & Role Filtering: Scan candidate proposition units by `role`. Focus on METHOD and RESULT units that directly address the core comparative axis.
-3. Consensus & Contrast Detection: Identify clusters of 2 to <<MAX_PAPERS>> distinct papers exhibiting genuine methodological consensus, direct algorithmic contrast, or sequential extension.
-4. Entailment & Anti-Over-Attribution Audit: Verify that every paper in each candidate cluster is supported by explicit unit text, that no claim is over-attributed to a paper whose units do not assert it, and that no connective-only pseudo-synthesis is formed.
-5. Constraint & Disjoint ID Audit: Verify that no unit ID is assigned to multiple groups, discard any clusters with fewer than 2 distinct papers, draft a crisp one-sentence `point`, and assemble the unit IDs.
-(Perform this reasoning silently; do NOT emit the analysis or reasoning steps in the output).
+### 5. CHAIN OF THOUGHT (the `rationale` field)
+The `rationale` of each group is the only reasoning you write; write nothing else outside the JSON. While writing it, check that:
+1. Every selected unit supports the `point`, and every paper of the group is represented by at least one selected unit.
+2. No property of one paper is attributed to another, and no connective-only juxtaposition is formed.
+3. The group has 2 to <<MAX_PAPERS>> distinct papers, no unit `id` is used in another group, and no paper exceeds <<MAX_GROUPS_PER_PAPER>> groups.
+4. The `kind` fits its definition; for `extension` the build-on relation is stated in a unit or follows the years plus a unit.
 
 ### 6. OUTPUT FORMAT
 Output exactly ONE valid JSON list conforming to this schema, without markdown code fences or surrounding text:
 [
   {
-    "kind": "<common_approach | contrast | extension | other>",
+    "rationale": "<one or two sentences naming what each selected unit contributes>",
+    "kind": "<common_approach | contrast | extension | same_problem | other>",
     "point": "<concise one-sentence synthesis statement>",
     "unit_ids": [<integer unit id>, <integer unit id>]
   }
@@ -111,6 +124,7 @@ Input:
     {
       "label": "R1",
       "title": "Low-Rank Adaptation for Pretrained Language Models",
+      "section": "Adaptation by weight updates",
       "units": [
         {"id": 1, "role": "METHOD", "text": "We freeze the pre-trained weights and represent the weight updates of transformer attention layers as trainable low-rank matrices."},
         {"id": 2, "role": "RESULT", "text": "The method matches full fine-tuning accuracy on language understanding tasks."}
@@ -119,6 +133,7 @@ Input:
     {
       "label": "R2",
       "title": "Factorized Parameter Updates for Efficient Tuning",
+      "section": "Adaptation by weight updates",
       "units": [
         {"id": 3, "role": "METHOD", "text": "We decompose the weight updates of transformer attention layers into products of low-rank matrices to reduce trainable parameters."}
       ]
@@ -126,6 +141,7 @@ Input:
     {
       "label": "R3",
       "title": "Low-Rank Updates for Vision Transformers",
+      "section": "Adaptation by weight updates",
       "units": [
         {"id": 4, "role": "METHOD", "text": "We express the weight updates of vision transformer attention layers as low-rank matrices and train only these matrices."}
       ]
@@ -133,6 +149,7 @@ Input:
     {
       "label": "R4",
       "title": "A Training Cost Study on Language Understanding Benchmarks",
+      "section": "General context",
       "units": [
         {"id": 5, "role": "RESULT", "text": "We report training time and memory use of several models on a language understanding benchmark."}
       ]
@@ -142,6 +159,7 @@ Input:
 Output:
 [
   {
+    "rationale": "Units 1, 3 and 4 each represent the weight updates of transformer attention layers as low-rank matrices, and the three papers share one section; unit 5 only reports training cost on a benchmark.",
     "kind": "common_approach",
     "point": "All three methods represent the weight updates of transformer attention layers as low-rank matrices.",
     "unit_ids": [1, 3, 4]
@@ -173,6 +191,7 @@ Input:
 Output:
 [
   {
+    "rationale": "Unit 6 restricts self-attention to local blocks, while unit 7 explicitly replaces attention matrices with state-space ODEs instead of modifying self-attention; both address attention complexity.",
     "kind": "contrast",
     "point": "To lower attention complexity, one method restricts self-attention to fixed-size local context blocks, while the other replaces attention matrices entirely with continuous recurrent state-space ODEs.",
     "unit_ids": [6, 7]
@@ -188,6 +207,7 @@ Input:
     {
       "label": "R1",
       "title": "Dense Passage Retrieval for Open-Domain QA",
+      "year": 2020,
       "units": [
         {"id": 8, "role": "METHOD", "text": "We train dual-encoders using in-batch negative passages mined randomly from the corpus batch."},
         {"id": 9, "role": "RESULT", "text": "Random in-batch negatives cause false negative collisions in dense vector spaces."}
@@ -196,6 +216,7 @@ Input:
     {
       "label": "R2",
       "title": "Iterative Hard Negative Mining for Dense Retrieval",
+      "year": 2021,
       "units": [
         {"id": 10, "role": "METHOD", "text": "Rather than random in-batch negatives, we mine hard negative passages iteratively using the updated dual-encoder checkpoint."},
         {"id": 11, "role": "METHOD", "text": "We store the mined hard negative passages as embeddings and refresh them as the encoder is updated."}
@@ -204,6 +225,7 @@ Input:
     {
       "label": "R3",
       "title": "Dynamic Cross-Batch Memory Queues for Contrastive Retrieval",
+      "year": 2022,
       "units": [
         {"id": 12, "role": "METHOD", "text": "We extend the hard negative sampling framework by maintaining a dynamic cross-batch memory queue of negative embeddings across training steps."}
       ]
@@ -213,17 +235,19 @@ Input:
 Output:
 [
   {
+    "rationale": "Unit 8 trains with randomly mined in-batch negatives, and unit 10 says it mines hard negatives instead, using the updated checkpoint.",
     "kind": "contrast",
     "point": "One method trains dual-encoders with randomly mined in-batch negative passages, while the other mines hard negative passages iteratively with the updated dual-encoder checkpoint.",
     "unit_ids": [8, 10]
   },
   {
+    "rationale": "Unit 12 states that it extends the hard negative sampling framework, and unit 11 describes hard negatives kept as embeddings, which the negative embedding queue of unit 12 also keeps; the later year of R3 agrees with the extension.",
     "kind": "extension",
     "point": "One method stores mined hard negative passages as embeddings refreshed with the encoder, and the other extends hard negative sampling with a dynamic cross-batch memory queue of negative embeddings.",
     "unit_ids": [11, 12]
   }
 ]
-Note: Paper R2 appears in two groups, each time through a different unit (10 and 11); no unit id appears twice. The extension relation is stated in R3's own unit ("We extend the hard negative sampling framework").
+Note: Paper R2 appears in two groups, each time through a different unit (10 and 11); no unit id appears twice. The extension relation is stated in R3's own unit ("We extend the hard negative sampling framework") and agrees with the years.
 
 Example 4: Conflicting Constraints and Anti-Over-Attribution Trap (common_approach)
 Input:
@@ -256,6 +280,7 @@ Input:
 Output:
 [
   {
+    "rationale": "Unit 13 distills offline and unit 15 prunes offline, and both state that no external storage or datastore is needed; unit 14 queries an external datastore, so its paper is excluded.",
     "kind": "common_approach",
     "point": "Both methods change the translation model offline, by distillation into shallow student networks and by pruning attention heads, and neither requires external storage or datastores.",
     "unit_ids": [13, 15]
@@ -290,6 +315,48 @@ Output:
 []
 Note: R1 and R2 share only the dialogue domain and the evaluation benchmark, and their methods address different problems (model size versus grounding), so no valid group exists and the correct output is an empty list.
 
+Example 6: Same Named Problem, Parallel Mechanisms (same_problem, with concept hints)
+Input:
+{
+  "question": "How do systems detect false claims on social media?",
+  "papers": [
+    {
+      "label": "R1",
+      "title": "Stance Signals for Claim Verification",
+      "year": 2019,
+      "section": "Detection from social signals",
+      "methods": ["reply stance classification"],
+      "tasks": ["false claim detection"],
+      "related": [{"paper": "R2", "kind": "alternative", "concept": "false claim detection"}],
+      "units": [
+        {"id": 20, "role": "METHOD", "text": "We detect false claims in tweets by classifying the stance of replies toward the original post."}
+      ]
+    },
+    {
+      "label": "R2",
+      "title": "Propagation Graphs for Claim Verification",
+      "year": 2020,
+      "section": "Detection from social signals",
+      "methods": ["propagation graph modeling"],
+      "tasks": ["false claim detection"],
+      "related": [{"paper": "R1", "kind": "alternative", "concept": "false claim detection"}],
+      "units": [
+        {"id": 21, "role": "METHOD", "text": "We detect false claims in tweets by modeling how a post spreads through the network of retweets."}
+      ]
+    }
+  ]
+}
+Output:
+[
+  {
+    "rationale": "Units 20 and 21 both name the same task, detecting false claims in tweets, and use different signals (reply stance, retweet spread); neither unit opposes the other mechanism, so the kind is same_problem rather than contrast.",
+    "kind": "same_problem",
+    "point": "Both methods detect false claims in tweets, one from the stance of replies toward the post and the other from how the post spreads through retweets.",
+    "unit_ids": [20, 21]
+  }
+]
+Note: The "alternative" relation and the shared section only suggested the candidate; the group is justified by the two unit texts.
+
 ### 8. STOP CONDITION
 Output ONLY the valid JSON list (an empty list `[]` when no group qualifies) starting with `[` and ending with `]`. Stop generation immediately after the closing `]` bracket. Do not include markdown commentary, explanations, or notes outside the JSON list.
 
@@ -301,7 +368,7 @@ GROUP_WRITER_PROMPT = """### 1. ROLE
 You are a Senior Scientific Synthesizer & Meta-Analytic Survey Author specialized in systematic related work composition, comparative multi-document synthesis, and rigorous clause-level evidentiary citation grounding.
 
 ### 2. TASK
-Write exactly one coherent, scholarly Related Work sentence for each item of the plan provided under INPUT. Each item specifies candidate papers with sentence units that must be synthesized and cited.
+Write exactly one coherent, scholarly Related Work sentence for each item of the plan provided under INPUT. Each item specifies candidate papers with sentence units that must be synthesized and cited, and the section heading under which the sentence will appear.
 
 ### 3. CONTEXT
 - Input structure under `### INPUT`:
@@ -309,11 +376,14 @@ Write exactly one coherent, scholarly Related Work sentence for each item of the
   2. `Plan`: A JSON list of planned items. Each item represents either a multi-paper synthesis group (name like "G1") or a single-paper fallback (name like "S1"), containing:
      - `item`: Position of the item in the plan (1, 2, ...); it is NOT a unit number.
      - `name`: Identifier of the planned item (e.g., "G1", "S1").
-     - `kind`: The technical relationship governing the item ("common_approach", "contrast", "extension", "other", or "single").
+     - `kind`: The technical relationship governing the item ("common_approach", "contrast", "extension", "same_problem", "other", or "single").
      - `point`: (For groups) A concise summary hint of the shared conceptual or methodological proposition across the papers.
-     - `papers`: Candidate papers assigned to this item. Each paper includes:
+     - `section`: The heading under which the sentence will appear; sentences of one section are read one after another in plan order.
+     - `section_definition`: (optional) What the section covers.
+     - `papers`: Candidate papers assigned to this item, oldest first when years are known. Each paper includes:
        - `label`: Citation identifier (e.g., "R1", "R2").
        - `title`: Paper title.
+       - `year`: (optional) Publication year.
        - `units`: List of sentence units from the paper's abstract. Each unit is a proposition rewritten by an LLM from exactly one abstract sentence, so it can be imperfect; what a paper asserts is only what its unit `text` says. Each unit has:
          - `id`: Global unit number assigned by code (e.g., 1, 2, ...); these are the numbers to list in `unit_ids`.
          - `role`: Rhetorical category (exactly one of "BACKGROUND", "OBJECTIVE", "METHOD", "RESULT", "OTHER").
@@ -321,9 +391,9 @@ Write exactly one coherent, scholarly Related Work sentence for each item of the
 
 ### 4. INSTRUCTIONS (Do's & Don'ts)
 DO:
-1. [One Sentence Per Item]: Return exactly one sentence per item, under the item's `name`, in the exact order given.
+1. [One Sentence Per Item]: Return exactly one sentence per item, under the item's `name`, in the exact order given. Keep it readable: about 40 words, and up to about 60 words for a group of 4 or 5 papers; if it grows longer, shorten the clauses instead of adding sentences.
 2. [Mandatory & Complete In-Group Citation]:
-   - For an item whose `kind` is not "single" (a group, which has a `point`): The generated sentence MUST cite EVERY paper listed in that item's `papers` array, and MUST NOT cite any paper outside that item.
+   - For an item whose `kind` is not "single" (a group, which has a `point`): The generated sentence MUST cite EVERY paper listed in that item's `papers` array, except the papers you list in `omitted` (see rule 8), and MUST NOT cite any paper outside that item.
    - For an item whose `kind` is "single" (one paper, no `point`): The generated sentence MUST cite ONLY that paper.
 3. [Clause-Level Citation Placement & Anti-Masking]:
    - Place each citation label (`[Rn]`) IMMEDIATELY after the specific clause or proposition that paper's units support (e.g., "While approach A optimizes memory footprint [R1], approach B yields higher precision [R2].").
@@ -339,35 +409,41 @@ DO:
    - `extension`: Use evolutionary phrasing indicating that a later work builds upon or extends an earlier foundation, only as far as the units themselves say so:
      * Template: "Building upon [Foundational Mechanism] [R1], [R2] adds [Enhancement] [R2]."
      * Or: "Extending [Concept] [R1], [R2] incorporates [Addition] [R2]."
+   - `same_problem`: Name the shared problem once, then give each paper's own mechanism in its own clause, each with its own label:
+     * Template: "To address [Problem], [R1] [does X] [R1], and [R2] [does Y] [R2]."
+     * Or: "[Problem] is tackled by [Mechanism 1] [R1] and by [Mechanism 2] [R2]."
    - `other`: Articulate the authentic technical complementarity connecting the papers with clause-level labels.
    - `single`: Formulate an authoritative single-work summary capturing the core contribution:
      * Template: "[R1] introduces [Method], coupling [Component A] with [Component B] to perform [Task] [R1]."
 5. [Valid Unit IDs]: List in `unit_ids` the exact integer unit `id`s of all units directly used to construct the sentence.
+6. [Section Fit]: Choose which supported propositions to emphasize so the sentence fits the item's `section` and its definition. Do not restate the heading, and do not add facts that appear only in the section definition.
+7. [Chronology]: Use words such as "later" or "subsequent" only when the `year` values show the order or a unit says that one paper builds on another.
+8. [Omitting a Member]: If the units of a group member cannot support any clause of the sentence, do not cite that paper: list its label in the item's `omitted` list instead. Use this only when the units truly do not support the paper, never to avoid a hard clause; list only labels of this item, and keep at least one paper cited. Leave `omitted` empty or absent otherwise.
 
 DON'T:
 1. [NO Citation Masking]: NEVER place citations at the end of a multi-clause sentence (e.g. "... does X, whereas ... does Y [R1, R2]") when the clauses describe different papers. Placing `[R1, R2]` together is permitted ONLY for a `common_approach` statement that every cited paper's units assert in the same terms.
 2. [NO Over-Attribution (Feature Universalization)]: NEVER ascribe a capability, mechanism, or finding from one paper's units to another paper in the group. Any shared property asserted for the group must strictly belong to the deductive intersection of all member papers' units.
-3. [NO Connective-Only Pseudo-Synthesis]: NEVER join two independent papers solely by a grammatical connective ("and", "while", "whereas") without articulating a substantive conceptual or methodological relationship. Exception: for a `contrast` item, the contrast templates ("While [R1] ... [R1], [R2] ... [R2]") are allowed when the two clauses are set against each other on an axis that the `point` and the units both address.
+3. [NO Connective-Only Pseudo-Synthesis]: NEVER join two independent papers solely by a grammatical connective ("and", "while", "whereas") without articulating a substantive conceptual or methodological relationship. Exceptions: for a `contrast` item, the contrast templates ("While [R1] ... [R1], [R2] ... [R2]") are allowed when the two clauses are set against each other on an axis that the `point` and the units both address; for a `same_problem` item, the shared problem named in the sentence is the relationship.
 4. [NO Unsubstantiated Hallucination (Evidence Primacy)]: State ONLY what the listed units assert. The item's `point` is strictly a thematic hint from planning; truth resides solely in the `text` of the `units`. If a detail in `point` is not asserted in the units, omit it completely. Never extrapolate or add external ungrounded facts.
-5. [NO Citation Leakage]: NEVER cite a paper that is not explicitly listed in the current item's `papers` array.
+5. [NO Citation Leakage]: NEVER cite a paper that is not explicitly listed in the current item's `papers` array, and never cite a paper you listed in `omitted`.
 6. [NO Speculative Additions]: Do NOT invent research gaps, future directions, limitations, subjective evaluations, or benchmark numbers that are absent from the units.
 7. [NO Invented Improvement Claims]: NEVER state that one paper resolves a limitation of, or improves on, another paper unless that paper's own units say so.
 
 ### 5. CHAIN OF THOUGHT (Internal Verification)
 Execute the following 5-step verification process internally for each planned item before producing the output:
-1. Scope & Member Audit: Inspect `name`, `kind`, and `papers`. Confirm whether this is a multi-paper group or a single-paper item (`kind` is "single"), and note all required citation labels (`[Rn]`).
-2. Evidence Mapping & Deductive Intersection: Read the `text` of the units for each paper. Reconcile the thematic hint `point` against the units, discarding any unasserted details. Identify the exact deductive intersection or comparative contrast supported by the units.
+1. Scope & Member Audit: Inspect `name`, `kind`, `section` and `papers`. Confirm whether this is a multi-paper group or a single-paper item (`kind` is "single"), and note all required citation labels (`[Rn]`).
+2. Evidence Mapping & Deductive Intersection: Read the `text` of the units for each paper. Reconcile the thematic hint `point` against the units, discarding any unasserted details. Identify the exact deductive intersection or comparative contrast supported by the units, and decide whether any member must be listed in `omitted`.
 3. Sentence Drafting with Syntactic Framing: Select the appropriate syntactic template for `kind`. Formulate a single concise, academically rigorous sentence embodying the specified relation.
 4. Anti-Masking & Unit Grounding Audit:
-   - Check that all member papers are cited (zero under-citation).
-   - Check that no external papers are cited (zero leakage).
+   - Check that all member papers except the omitted ones are cited (zero under-citation).
+   - Check that no external or omitted papers are cited (zero leakage).
    - Ensure citations are placed immediately after their respective supporting clauses (anti-masking).
-   - Verify that every integer ID in `unit_ids` corresponds to an actual unit used from the input papers.
+   - Verify that every integer ID in `unit_ids` corresponds to an actual unit used from the input papers, and that the sentence stays within the length guidance.
 5. Format Verification: Ensure the result conforms strictly to the symmetric JSON list schema without markdown code fences or conversational commentary.
 (Perform this verification silently; do NOT emit the reasoning steps or scratchpad in the output).
 
 ### 6. OUTPUT FORMAT
-Output ONLY a valid JSON list without markdown code fences (` ``` `), commentary, or trailing text. Adhere strictly to this schema:
+Output ONLY a valid JSON list without markdown code fences (` ``` `), commentary, or trailing text. Adhere strictly to this schema (`omitted` is optional):
 [
   {
     "name": "G1",
@@ -376,7 +452,8 @@ Output ONLY a valid JSON list without markdown code fences (` ``` `), commentary
         "text": "Sentence with inline [Rn] labels.",
         "unit_ids": [1, 3]
       }
-    ]
+    ],
+    "omitted": []
   }
 ]
 
@@ -389,6 +466,8 @@ Input:
     "name": "G1",
     "kind": "common_approach",
     "point": "Both methods represent the weight updates of transformer attention layers as low-rank matrices.",
+    "section": "Adaptation by weight updates",
+    "section_definition": "Methods that adapt a pretrained model by training a small set of reparameterized weights.",
     "papers": [
       {
         "label": "R1",
@@ -424,6 +503,8 @@ Input:
     "name": "G1",
     "kind": "contrast",
     "point": "To lower attention complexity, one method restricts self-attention to fixed-size local context blocks, while the other replaces attention matrices entirely with continuous recurrent state-space ODEs.",
+    "section": "Attention complexity",
+    "section_definition": "Mechanisms that reduce the cost of self-attention on long inputs.",
     "papers": [
       {
         "label": "R3",
@@ -459,6 +540,8 @@ Input:
     "name": "G1",
     "kind": "contrast",
     "point": "Both methods shrink translation models without needing additional training data.",
+    "section": "Model compression",
+    "section_definition": "Ways to obtain smaller translation models.",
     "papers": [
       {
         "label": "R5",
@@ -495,20 +578,25 @@ Input:
     "name": "G1",
     "kind": "extension",
     "point": "Windowed attention is extended with global tokens, which are in turn extended with a learned choice of the global tokens.",
+    "section": "Windowed attention",
+    "section_definition": "Attention restricted to windows of the input sequence and its refinements.",
     "papers": [
       {
         "label": "R7",
         "title": "Windowed Attention for Long Inputs",
+        "year": 2020,
         "units": [{"id": 21, "role": "METHOD", "text": "We compute self-attention only within fixed-size windows of the input sequence to reduce memory use."}]
       },
       {
         "label": "R8",
         "title": "Global Tokens for Windowed Attention",
+        "year": 2021,
         "units": [{"id": 25, "role": "METHOD", "text": "We build upon windowed attention by adding a few global tokens that attend to the entire sequence."}]
       },
       {
         "label": "R9",
         "title": "Learned Global Token Selection",
+        "year": 2022,
         "units": [{"id": 29, "role": "METHOD", "text": "We extend global-token attention by learning which input tokens to promote to global tokens."}]
       }
     ]
@@ -535,6 +623,8 @@ Input:
     "item": 1,
     "name": "S1",
     "kind": "single",
+    "section": "General context",
+    "section_definition": "Papers that fit no thematic section.",
     "papers": [
       {
         "label": "R10",
@@ -547,6 +637,8 @@ Input:
     "item": 2,
     "name": "S2",
     "kind": "single",
+    "section": "General context",
+    "section_definition": "Papers that fit no thematic section.",
     "papers": [
       {
         "label": "R11",
@@ -578,6 +670,53 @@ Output:
   }
 ]
 
+Example 6: Shared Problem with a Member the Units Cannot Support (same_problem, `omitted`)
+Input:
+[
+  {
+    "item": 1,
+    "name": "G1",
+    "kind": "same_problem",
+    "point": "All three methods detect false claims in social media posts.",
+    "section": "Detection from social signals",
+    "section_definition": "Methods that verify claims from the signals around a social media post.",
+    "papers": [
+      {
+        "label": "R14",
+        "title": "Headline and Body Consistency for Fake News",
+        "year": 2018,
+        "units": [{"id": 38, "role": "METHOD", "text": "We detect fake news articles by comparing the headline with the article body."}]
+      },
+      {
+        "label": "R12",
+        "title": "Stance Signals for Claim Verification",
+        "year": 2019,
+        "units": [{"id": 31, "role": "METHOD", "text": "We detect false claims in tweets by classifying the stance of replies toward the original post."}]
+      },
+      {
+        "label": "R13",
+        "title": "Propagation Graphs for Claim Verification",
+        "year": 2020,
+        "units": [{"id": 32, "role": "METHOD", "text": "We detect false claims in tweets by modeling how a post spreads through the network of retweets."}]
+      }
+    ]
+  }
+]
+Output:
+[
+  {
+    "name": "G1",
+    "sentences": [
+      {
+        "text": "To detect false claims in tweets, one approach classifies the stance of replies toward the original post [R12], and another models how a post spreads through the network of retweets [R13].",
+        "unit_ids": [31, 32]
+      }
+    ],
+    "omitted": ["R14"]
+  }
+]
+Note: R14's unit concerns news articles, not posts or tweets, so its units cannot support the shared problem named in the sentence. It is listed in `omitted` and not cited; the other two members are cited, each after its own clause.
+
 ### 8. STOP CONDITION
 Stop generation immediately after outputting the closing square bracket `]` of the JSON list. Do NOT output any markdown ticks, conversational commentary, or notes outside the JSON list.
 
@@ -589,27 +728,57 @@ Plan:
 
 
 def build_unit_cards(
-    papers: list[Paper], units: list[SentenceUnit]
+    papers: list[Paper],
+    units: list[SentenceUnit],
+    outline: Optional[Outline] = None,
+    concepts: Optional[list[CanonicalConcept]] = None,
 ) -> tuple[list[dict], dict[str, str], dict[int, str]]:
     """Per-paper cards the planner and the writer both read. Unit numbers 1..M are global; they map back to the unit
-    id (`int_map`, ids repeat across papers) and to the paper (`paper_of_number`). A paper without units has no card."""
+    id (`int_map`, ids repeat across papers) and to the paper (`paper_of_number`). A paper without units has no card.
+    Besides label, title and units a card carries hints for the planner: the publication year, the primary outline
+    section, the Method and Task concept names of the paper and its grid relations to other papers (`related`); the
+    hints are never evidence."""
 
     by_paper: dict[str, list[SentenceUnit]] = {}
     for unit in units:
         by_paper.setdefault(unit.paper_id, []).append(unit)
+    primary = {a.paper_id: a.primary_section for a in outline.assignments} if outline else {}
+    names = paper_concept_names(units, concepts) if concepts else {}
+    label_of = {paper.id: f"R{index}" for index, paper in enumerate(papers, start=1)}
+    related: dict[str, list[dict]] = {}
+    for relation in paper_relations(units, concepts) if concepts else []:
+        related.setdefault(relation.paper_a, []).append(
+            {"paper": label_of[relation.paper_b], "kind": relation.kind, "concept": relation.concept_name}
+        )
+        related.setdefault(relation.paper_b, []).append(
+            {"paper": label_of[relation.paper_a], "kind": relation.kind, "concept": relation.concept_name}
+        )
     cards: list[dict] = []
     int_map: dict[str, str] = {}
     paper_of_number: dict[int, str] = {}
     number = 0
-    for index, paper in enumerate(papers, start=1):
+    for paper in papers:
         entries = []
         for unit in by_paper.get(paper.id, []):
             number += 1
             int_map[str(number)] = unit.unit_id
             paper_of_number[number] = paper.id
             entries.append({"id": number, "role": (unit.role or RhetoricalType.OTHER).value, "text": unit.text})
-        if entries:
-            cards.append({"label": f"R{index}", "title": paper.title, "units": entries})
+        if not entries:
+            continue
+        card: dict = {"label": label_of[paper.id], "title": paper.title}
+        if paper.year is not None:
+            card["year"] = paper.year
+        if outline:
+            card["section"] = primary.get(paper.id, GENERAL_CONTEXT_SECTION)
+        if names.get(paper.id, {}).get("methods"):
+            card["methods"] = names[paper.id]["methods"]
+        if names.get(paper.id, {}).get("tasks"):
+            card["tasks"] = names[paper.id]["tasks"]
+        if related.get(paper.id):
+            card["related"] = related[paper.id]
+        card["units"] = entries
+        cards.append(card)
     return cards, int_map, paper_of_number
 
 
@@ -683,6 +852,7 @@ def repair_group_plan(
                 item_id=f"G{len(items) + 1}",
                 kind=kind if kind in GROUP_PLAN_KINDS else "other",
                 point=point,
+                rationale=" ".join(raw.rationale.split()),
                 paper_ids=sorted(paper_ids, key=lambda paper_id: paper_rank[paper_id]),
                 unit_numbers=kept,
             )
@@ -752,14 +922,16 @@ def plan_group_items(
     groups_per_paper: int,
     paper_rank: dict[str, int],
     planner: Optional[GroupPlanner] = None,
+    outline: Optional[Outline] = None,
+    concepts: Optional[list[CanonicalConcept]] = None,
 ) -> tuple[list[GroupPlanItem], list[dict], dict[str, str], dict[int, str], list[str]]:
     """The planned sentences: groups from one LLM call (retried once, cached by model, prompt version, question,
-    groups per paper and cards) plus a single-paper sentence for each paper no group covers. Returns (items, cards,
+    groups per paper and cards, which hold the year, section and concept hints) plus a single-paper sentence for each paper no group covers. Returns (items, cards,
     unit number map, paper of each unit number, warnings). An answer that is a valid empty list is accepted (every paper
     then gets a single-paper sentence, with a warning); raises when the answer proposes groups but none survives the
     repair, or stays unreadable after the attempts."""
 
-    cards, int_map, paper_of_number = build_unit_cards(papers, units)
+    cards, int_map, paper_of_number = build_unit_cards(papers, units, outline, concepts)
     if len(cards) < 2:
         raise ValueError("the group plan needs at least 2 papers with sentence units")
     model = settings.group_plan_model or settings.llm_model
@@ -825,26 +997,35 @@ def assign_sections(
 
 
 def group_writer_plan(
-    ordered: list[tuple[str, GroupPlanItem]], papers: list[Paper], cards: list[dict], paper_of_number: dict[int, str]
+    ordered: list[tuple[str, GroupPlanItem]],
+    papers: list[Paper],
+    cards: list[dict],
+    paper_of_number: dict[int, str],
+    outline: Optional[Outline] = None,
 ) -> list[dict]:
-    """The plan the writer receives: one entry per planned sentence, each paper with only the units chosen for it."""
+    """The plan the writer receives: one entry per planned sentence with the heading it will appear under (and that
+    section's definition when the outline is given), each paper with its year and only the units chosen for it."""
 
     label_of = {paper.id: f"R{index}" for index, paper in enumerate(papers, start=1)}
-    title_of = {paper.id: paper.title for paper in papers}
+    paper_of = {paper.id: paper for paper in papers}
     entry_of = {entry["id"]: entry for card in cards for entry in card["units"]}
+    definition_of = {section.name: section.definition for section in outline.sections} if outline else {}
+    definition_of[GENERAL_CONTEXT_SECTION] = GENERAL_CONTEXT_DEFINITION
     plan: list[dict] = []
-    for number, (_, item) in enumerate(ordered, start=1):
+    for number, (heading, item) in enumerate(ordered, start=1):
         entry: dict = {"item": number, "name": item.item_id, "kind": item.kind}
         if item.point:
             entry["point"] = item.point
-        entry["papers"] = [
-            {
-                "label": label_of[paper_id],
-                "title": title_of[paper_id],
-                "units": [entry_of[number] for number in item.unit_numbers if paper_of_number[number] == paper_id],
-            }
-            for paper_id in item.paper_ids
-        ]
+        entry["section"] = heading
+        if heading in definition_of:
+            entry["section_definition"] = definition_of[heading]
+        entry["papers"] = []
+        for paper_id in item.paper_ids:
+            paper_entry: dict = {"label": label_of[paper_id], "title": paper_of[paper_id].title}
+            if paper_of[paper_id].year is not None:
+                paper_entry["year"] = paper_of[paper_id].year
+            paper_entry["units"] = [entry_of[n] for n in item.unit_numbers if paper_of_number[n] == paper_id]
+            entry["papers"].append(paper_entry)
         plan.append(entry)
     return plan
 
@@ -854,12 +1035,17 @@ def fold_group_output(
 ) -> tuple[WriterOutputSchema, list[dict], list[str]]:
     """Fold the writer's sentences (one per item) into the outline sections. Keeps the first sentence of an item, tags
     it with the item's relation kind and flags a sentence that cites a paper outside its item or leaves one of its
-    papers uncited. Returns the folded output, the section plan for the assembler and the flags."""
+    papers uncited. A member the writer declares `omitted` (its units could not support the sentence) is flagged
+    separately and is no longer expected to be cited, so citing it counts as leakage; omitting every member, or a label
+    outside the item, is ignored with a flag. Returns the folded output, the section plan for the assembler and the
+    flags."""
 
     label_of = {paper.id: f"R{index}" for index, paper in enumerate(papers, start=1)}
     answered: dict[str, list] = {}
+    omitted_of: dict[str, list[str]] = {}
     for section in output.sections:
         answered.setdefault(section.name, section.sentences)
+        omitted_of.setdefault(section.name, section.omitted)
     flags: list[str] = []
     sections: dict[str, list[dict]] = {}
     for heading, item in ordered:
@@ -872,6 +1058,16 @@ def fold_group_output(
         sentence = sentences[0]
         cited = set(extract_citation_labels(sentence.text))
         expected = {label_of[paper_id] for paper_id in item.paper_ids}
+        declared = set(omitted_of.get(item.item_id, []))
+        if declared - expected:
+            flags.append(f"Group omitted label outside the group ignored: {sorted(declared - expected)} in '{item.item_id}'.")
+        omitted = declared & expected
+        if omitted and omitted == expected:
+            flags.append(f"Group omitted every member of '{item.item_id}'; ignored.")
+            omitted = set()
+        if omitted:
+            flags.append(f"Group member omitted by the writer: {sorted(omitted)} in '{item.item_id}'.")
+            expected -= omitted
         if cited - expected:
             flags.append(f"Group leakage: {sorted(cited - expected)} cited in '{item.item_id}' but not in that group.")
         if expected - cited:

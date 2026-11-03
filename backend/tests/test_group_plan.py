@@ -241,7 +241,7 @@ def _example_blocks(prompt: str) -> list[tuple]:
 
 def test_planner_examples_obey_the_planner_rules():
     blocks = _example_blocks(GROUP_PLAN_PROMPT)
-    assert len(blocks) == 5
+    assert len(blocks) == 6
     cap = Settings(llm_api_key="k").writer_sentences_per_paper
     for data_in, groups in blocks:
         units = [(card["label"], unit) for card in data_in["papers"] for unit in card["units"]]
@@ -253,41 +253,60 @@ def test_planner_examples_obey_the_planner_rules():
         # nothing dropped, dissolved or capped: the example is already a valid plan
         assert warnings == [] and len(items) == len(groups)
         assert [item.kind for item in items] == [group["kind"] for group in groups]
+        assert [item.rationale for item in items] == [group["rationale"] for group in groups]
+        assert all(item.rationale for item in items)  # the rationale comes before kind and point
+        assert [list(group)[:3] for group in groups] == [["rationale", "kind", "point"]] * len(groups)
+    assert {group["kind"] for _, groups in blocks for group in groups} >= {"same_problem", "extension", "contrast"}
 
 
 def test_writer_examples_obey_the_writer_rules():
     blocks = _example_blocks(GROUP_WRITER_PROMPT)
-    assert len(blocks) == 5
+    assert len(blocks) == 6
+    omitted_seen = 0
     for plan, answer in blocks:
         assert [entry["name"] for entry in answer] == [entry["name"] for entry in plan]
         assert WriterOutputSchema.model_validate(answer).sections
         for entry, out in zip(plan, answer):
-            assert set(entry) <= {"item", "name", "kind", "point", "papers"}
+            assert set(entry) <= {"item", "name", "kind", "point", "section", "section_definition", "papers"}
+            assert entry["section"]
             assert entry["kind"] in GROUP_PLAN_KINDS + (GROUP_PLAN_SINGLE,)
             assert (entry["kind"] == GROUP_PLAN_SINGLE) == ("point" not in entry)
             assert len(out["sentences"]) == 1
             sentence = out["sentences"][0]
-            assert set(extract_citation_labels(sentence["text"])) == {paper["label"] for paper in entry["papers"]}
+            members = {paper["label"] for paper in entry["papers"]}
+            omitted = set(out.get("omitted", []))
+            omitted_seen += len(omitted)
+            assert omitted <= members and omitted != members
+            assert set(extract_citation_labels(sentence["text"])) == members - omitted
             unit_numbers = {unit["id"] for paper in entry["papers"] for unit in paper["units"]}
             assert sentence["unit_ids"] and set(sentence["unit_ids"]) <= unit_numbers
+            years = [paper["year"] for paper in entry["papers"] if "year" in paper]
+            assert years == sorted(years)  # papers are listed oldest first
             if re.search(r"\[R\d+(?:,\s*R\d+)+\]", sentence["text"]):  # a joint citation only for common_approach
                 assert entry["kind"] == "common_approach"
+    assert omitted_seen == 1  # exactly one example shows the escape hatch
 
 
 def test_sections_follow_the_outline_and_writer_plan_lists_only_chosen_units(report, tmp_path):
     rank = _rank(report)
     items, cards, int_map, paper_of_number, _ = plan_group_items(
-        report.question, report.papers, report.units, _settings(tmp_path), 2, rank, lambda q, c: _stub_draft(c)
+        report.question, report.papers, report.units, _settings(tmp_path), 2, rank, lambda q, c: _stub_draft(c),
+        report.outline, report.concepts,
     )
     ordered = assign_sections(items, report.outline, rank)
     section_names = [section.name for section in report.outline.sections] + ["General context"]
     positions = [section_names.index(name) for name, _ in ordered]
     assert positions == sorted(positions)
-    plan = group_writer_plan(ordered, report.papers, cards, paper_of_number)
+    plan = group_writer_plan(ordered, report.papers, cards, paper_of_number, report.outline)
     assert [entry["name"] for entry in plan] == [item.item_id for _, item in ordered]
     assert [entry["item"] for entry in plan] == list(range(1, len(plan) + 1))
-    for entry, (_, item) in zip(plan, ordered):
+    definitions = {section.name: section.definition for section in report.outline.sections}
+    years = {paper.id: paper.year for paper in report.papers}
+    for entry, (heading, item) in zip(plan, ordered):
         assert "max_sentences" not in entry and "id" not in entry
+        assert entry["section"] == heading
+        assert entry["section_definition"] == (definitions.get(heading) or "Papers that fit no thematic section.")
+        assert [paper.get("year") for paper in entry["papers"]] == [years[pid] for pid in item.paper_ids]
         assert len(entry["papers"]) == len(item.paper_ids)
         assert sum(len(p["units"]) for p in entry["papers"]) == len(item.unit_numbers)
         assert ("point" in entry) == (item.kind != GROUP_PLAN_SINGLE)
@@ -311,6 +330,97 @@ def test_fold_flags_leakage_and_missing_members(report, tmp_path):
     assert sum(len(s.sentences) for s in folded.sections) == 1
     assert sum(entry["max_sentences"] for entry in section_plan) == 1
     assert folded.sections[0].sentences[0].relation == group.kind
+
+
+def _first_group(report, tmp_path, groups_per_paper: int = 2):
+    rank = _rank(report)
+    items, *_ = plan_group_items(
+        report.question, report.papers, report.units, _settings(tmp_path), groups_per_paper, rank, lambda q, c: _stub_draft(c)
+    )
+    ordered = assign_sections(items, report.outline, rank)
+    group = next(item for _, item in ordered if item.kind != GROUP_PLAN_SINGLE)
+    label = {paper.id: f"R{i}" for i, paper in enumerate(report.papers, start=1)}
+    return ordered, group, [label[pid] for pid in group.paper_ids]
+
+
+def test_omitted_member_is_flagged_separately_and_may_not_be_cited(report, tmp_path):
+    ordered, group, labels = _first_group(report, tmp_path)
+    first, *rest = labels
+    if not rest:
+        pytest.skip("the first group has a single paper")
+    sentence = [{"text": " ".join(f"claim [{label}]" for label in rest), "unit_ids": [1]}]
+
+    def fold(**extra):
+        answer = WriterOutputSchema.model_validate([{"name": group.item_id, "sentences": sentence, **extra}])
+        return fold_group_output(answer, ordered, report.papers)[2]
+
+    flags = fold(omitted=[first])
+    assert any(f.startswith("Group member omitted by the writer") and first in f for f in flags)
+    assert not any(f.startswith(("Group member not cited", "Group leakage")) for f in flags)
+    # citing a paper that was declared omitted is leakage
+    cited_anyway = WriterOutputSchema.model_validate(
+        [{"name": group.item_id, "sentences": [{"text": " ".join(f"claim [{l}]" for l in labels), "unit_ids": [1]}], "omitted": [first]}]
+    )
+    assert any("Group leakage" in f for f in fold_group_output(cited_anyway, ordered, report.papers)[2])
+    # omitting every member, or a label outside the group, is ignored with a flag
+    assert any("omitted every member" in f for f in fold(omitted=labels))
+    assert any("outside the group" in f for f in fold(omitted=["R9999"]))
+    assert WriterOutputSchema.model_validate([{"name": "G1", "sentences": [], "omitted": None}]).sections[0].omitted == []
+
+
+def test_rationale_and_same_problem_survive_the_repair(report):
+    cards, _, paper_of_number = build_unit_cards(report.papers, report.units)
+    draft = GroupPlanDraft(
+        groups=[
+            GroupPlanItemDraft(
+                rationale="  Both units name\nthe same task. ",
+                kind="Same Problem",
+                point="A shared problem.",
+                unit_ids=[cards[0]["units"][0]["id"], cards[1]["units"][0]["id"]],
+            )
+        ]
+    )
+    items, warnings = repair_group_plan(draft, paper_of_number, _rank(report), groups_per_paper=2)
+    assert warnings == [] and items[0].kind == "same_problem" and "same_problem" in GROUP_PLAN_KINDS
+    assert items[0].rationale == "Both units name the same task."
+
+
+def test_cards_carry_year_section_and_concept_hints(report):
+    cards, _, _ = build_unit_cards(report.papers, report.units, report.outline, report.concepts)
+    paper_of = {f"R{i}": paper for i, paper in enumerate(report.papers, start=1)}
+    primary = {a.paper_id: a.primary_section for a in report.outline.assignments}
+    concept_names = {m.text for concept in report.concepts for m in concept.member_mentions}
+    assert any("methods" in card or "tasks" in card for card in cards)
+    labels = {card["label"] for card in cards}
+    for card in cards:
+        paper = paper_of[card["label"]]
+        assert card.get("year") == paper.year
+        assert card["section"] == primary.get(paper.id, "General context")
+        assert set(card.get("methods", []) + card.get("tasks", [])) <= concept_names
+        for relation in card.get("related", []):
+            assert relation["paper"] in labels and relation["kind"] in ("alternative", "same_method")
+            partner = next(c for c in cards if c["label"] == relation["paper"])
+            assert {"paper": card["label"], "kind": relation["kind"], "concept": relation["concept"]} in partner["related"]
+        assert list(card)[-1] == "units"
+    # without the outline and the concepts a card keeps only what it had before
+    plain, _, _ = build_unit_cards(report.papers, report.units)
+    assert all(not ({"section", "methods", "tasks", "related"} & set(card)) for card in plain)
+
+
+def test_planner_receives_the_hints_in_its_cards(report, tmp_path):
+    seen: list[list[dict]] = []
+
+    def planner(question, cards):
+        seen.append(cards)
+        return _stub_draft(cards)
+
+    plan_group_items(
+        report.question, report.papers, report.units, _settings(tmp_path), 2, _rank(report), planner,
+        report.outline, report.concepts,
+    )
+    assert seen and all("section" in card for card in seen[0])
+    prompt = _build_group_plan_prompt(report.question, seen[0], 2)
+    assert '"section"' in prompt.split("### INPUT", 1)[1]
 
 
 def test_end_to_end_draft_cites_groups_and_records_relations(report, tmp_path):
