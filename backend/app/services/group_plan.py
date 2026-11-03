@@ -28,8 +28,8 @@ from app.models import (
 )
 from app.utils.sentence_tokenizer import extract_citation_labels
 
-GROUP_PLAN_PROMPT_VERSION = "v7"
-GROUP_WRITER_PROMPT_VERSION = "v3"
+GROUP_PLAN_PROMPT_VERSION = "v8"
+GROUP_WRITER_PROMPT_VERSION = "v4"
 MAX_PAPERS_PER_GROUP = 5  # DEC-EVAL-21: 90th percentile of papers per multi-cited sentence in the human text (dev targets)
 GROUP_PLAN_ATTEMPTS = 2
 
@@ -103,31 +103,38 @@ Output exactly ONE valid JSON list conforming to this schema, without markdown c
 If no group meets the rules above, output exactly `[]`.
 
 ### 7. EXAMPLES
-Example 1: Methodological Convergence with Synonymous Formulations and Benchmark Omission (common_approach)
+Example 1: Three-Paper Convergence with a Same-Benchmark Near-Miss Omitted (common_approach)
 Input:
 {
-  "question": "How do parameter-efficient adaptation methods modify transformer representations?",
+  "question": "How do parameter-efficient adaptation methods modify transformer weights?",
   "papers": [
     {
       "label": "R1",
       "title": "Low-Rank Adaptation for Pretrained Language Models",
       "units": [
-        {"id": 1, "role": "METHOD", "text": "We parameterize weight updates by injecting low-rank decomposition matrices into transformer attention layers."},
-        {"id": 2, "role": "RESULT", "text": "LoRA matches full fine-tuning performance on GLUE benchmarks."}
+        {"id": 1, "role": "METHOD", "text": "We freeze the pre-trained weights and represent the weight updates of transformer attention layers as trainable low-rank matrices."},
+        {"id": 2, "role": "RESULT", "text": "The method matches full fine-tuning accuracy on language understanding tasks."}
       ]
     },
     {
       "label": "R2",
       "title": "Factorized Parameter Updates for Efficient Tuning",
       "units": [
-        {"id": 3, "role": "METHOD", "text": "Our approach decomposes transformer projection weight updates into factorized low-rank matrix products to reduce trainable parameters."}
+        {"id": 3, "role": "METHOD", "text": "We decompose the weight updates of transformer attention layers into products of low-rank matrices to reduce trainable parameters."}
       ]
     },
     {
       "label": "R3",
-      "title": "GLUE Benchmark Evaluation Suite",
+      "title": "Low-Rank Updates for Vision Transformers",
       "units": [
-        {"id": 4, "role": "OTHER", "text": "We release a multi-task natural language understanding benchmark suite for evaluating neural models."}
+        {"id": 4, "role": "METHOD", "text": "We express the weight updates of vision transformer attention layers as low-rank matrices and train only these matrices."}
+      ]
+    },
+    {
+      "label": "R4",
+      "title": "A Training Cost Study on Language Understanding Benchmarks",
+      "units": [
+        {"id": 5, "role": "RESULT", "text": "We report training time and memory use of several models on a language understanding benchmark."}
       ]
     }
   ]
@@ -136,13 +143,13 @@ Output:
 [
   {
     "kind": "common_approach",
-    "point": "Both methods adapt transformer representations by parameterizing weight updates through low-rank matrix factorization.",
-    "unit_ids": [1, 3]
+    "point": "All three methods represent the weight updates of transformer attention layers as low-rank matrices.",
+    "unit_ids": [1, 3, 4]
   }
 ]
-Note: R1 and R2 converge on the exact same underlying mechanism. Paper R3 is omitted because sharing an evaluation benchmark suite does not constitute a methodological synthesis point.
+Note: R1, R2 and R3 state the same mechanism in their own units, so one group holds three papers. R4 shares only the language understanding benchmark with R1, which is not a methodological synthesis point, so it is omitted.
 
-Example 2: Methodological Contrast and Competing Architectural Paradigms (contrast)
+Example 2: Methodological Contrast on a Shared Axis (contrast)
 Input:
 {
   "question": "How do neural sequence models mitigate quadratic complexity for long-document processing?",
@@ -151,14 +158,14 @@ Input:
       "label": "R1",
       "title": "Block-Sparse Local Multi-Head Self-Attention",
       "units": [
-        {"id": 5, "role": "METHOD", "text": "We restrict self-attention computation to fixed-size local context blocks to achieve sub-quadratic memory complexity while retaining attention patterns."}
+        {"id": 6, "role": "METHOD", "text": "We restrict self-attention computation to fixed-size local context blocks to achieve sub-quadratic memory complexity while retaining attention patterns."}
       ]
     },
     {
       "label": "R2",
       "title": "Linear Recurrent State-Space Models for Long Sequences",
       "units": [
-        {"id": 6, "role": "METHOD", "text": "Rather than modifying self-attention, we replace attention matrices entirely with continuous recurrent state-space ODEs to achieve linear scaling."}
+        {"id": 7, "role": "METHOD", "text": "Rather than modifying self-attention, we replace attention matrices entirely with continuous recurrent state-space ODEs to achieve linear scaling."}
       ]
     }
   ]
@@ -167,13 +174,13 @@ Output:
 [
   {
     "kind": "contrast",
-    "point": "While block-sparse architectures retain attention mechanisms by restricting computations to local context blocks, recurrent state-space models replace attention matrices entirely with linear state equations.",
-    "unit_ids": [5, 6]
+    "point": "To lower attention complexity, one method restricts self-attention to fixed-size local context blocks, while the other replaces attention matrices entirely with continuous recurrent state-space ODEs.",
+    "unit_ids": [6, 7]
   }
 ]
-Note: Contrast groups directly juxtapose two competing paradigms addressing the same fundamental challenge without requiring negative or artificial framing.
+Note: Contrast groups set two competing mechanisms against each other on an axis (here, attention complexity) that both units address.
 
-Example 3: Sequential Extension and Multi-Group Paper Participation (extension & contrast)
+Example 3: Sequential Extension and One Paper in Two Groups Through Different Units (contrast & extension)
 Input:
 {
   "question": "How do dense retrieval frameworks optimize representation learning and negative sampling?",
@@ -182,22 +189,23 @@ Input:
       "label": "R1",
       "title": "Dense Passage Retrieval for Open-Domain QA",
       "units": [
-        {"id": 7, "role": "METHOD", "text": "We train dual-encoders using in-batch negative passages mined randomly from the corpus batch."},
-        {"id": 8, "role": "RESULT", "text": "Random in-batch negatives cause false negative collisions in dense vector spaces."}
+        {"id": 8, "role": "METHOD", "text": "We train dual-encoders using in-batch negative passages mined randomly from the corpus batch."},
+        {"id": 9, "role": "RESULT", "text": "Random in-batch negatives cause false negative collisions in dense vector spaces."}
       ]
     },
     {
       "label": "R2",
       "title": "Iterative Hard Negative Mining for Dense Retrieval",
       "units": [
-        {"id": 9, "role": "METHOD", "text": "Rather than random in-batch negatives, we mine hard negative passages iteratively using the updated dual-encoder checkpoint."}
+        {"id": 10, "role": "METHOD", "text": "Rather than random in-batch negatives, we mine hard negative passages iteratively using the updated dual-encoder checkpoint."},
+        {"id": 11, "role": "METHOD", "text": "We store the mined hard negative passages as embeddings and refresh them as the encoder is updated."}
       ]
     },
     {
       "label": "R3",
       "title": "Dynamic Cross-Batch Memory Queues for Contrastive Retrieval",
       "units": [
-        {"id": 10, "role": "METHOD", "text": "We extend the hard negative sampling framework by maintaining a dynamic cross-batch memory queue of negative embeddings across training steps."}
+        {"id": 12, "role": "METHOD", "text": "We extend the hard negative sampling framework by maintaining a dynamic cross-batch memory queue of negative embeddings across training steps."}
       ]
     }
   ]
@@ -206,16 +214,16 @@ Output:
 [
   {
     "kind": "contrast",
-    "point": "While standard dual-encoders optimize representations using random in-batch negatives, subsequent work mines hard negative passages iteratively to sharpen discriminative boundaries.",
-    "unit_ids": [7, 9]
+    "point": "One method trains dual-encoders with randomly mined in-batch negative passages, while the other mines hard negative passages iteratively with the updated dual-encoder checkpoint.",
+    "unit_ids": [8, 10]
   },
   {
     "kind": "extension",
-    "point": "The cross-batch memory queue directly builds upon iterative hard negative mining by caching negative representations across training steps to scale negative sample capacity.",
-    "unit_ids": [9, 10]
+    "point": "One method stores mined hard negative passages as embeddings refreshed with the encoder, and the other extends hard negative sampling with a dynamic cross-batch memory queue of negative embeddings.",
+    "unit_ids": [11, 12]
   }
 ]
-Note: Paper R2 participates in both a contrast group (unit 9 with R1's unit 7) and an extension group (unit 9 with R3's unit 10). A paper may legitimately contribute to multiple groups across different comparative axes.
+Note: Paper R2 appears in two groups, each time through a different unit (10 and 11); no unit id appears twice. The extension relation is stated in R3's own unit ("We extend the hard negative sampling framework").
 
 Example 4: Conflicting Constraints and Anti-Over-Attribution Trap (common_approach)
 Input:
@@ -226,21 +234,21 @@ Input:
       "label": "R1",
       "title": "Offline Knowledge Distillation for Compact Translation",
       "units": [
-        {"id": 11, "role": "METHOD", "text": "We distill translation models into shallow student networks offline, requiring no additional memory or external storage during inference."}
+        {"id": 13, "role": "METHOD", "text": "We distill translation models into shallow student networks offline, requiring no additional memory or external storage during inference."}
       ]
     },
     {
       "label": "R2",
       "title": "Nearest Neighbor Translation with Dynamic Datastores",
       "units": [
-        {"id": 12, "role": "METHOD", "text": "We augment translation decoders by querying a massive external kNN vector datastore of bilingual tokens at inference time."}
+        {"id": 14, "role": "METHOD", "text": "We augment translation decoders by querying a massive external kNN vector datastore of bilingual tokens at inference time."}
       ]
     },
     {
       "label": "R3",
       "title": "Structured Weight Pruning for Low-Resource Translation",
       "units": [
-        {"id": 13, "role": "METHOD", "text": "We prune redundant attention heads offline to speed up inference without requiring external datastores or hardware caches."}
+        {"id": 15, "role": "METHOD", "text": "We prune redundant attention heads offline to speed up inference without requiring external datastores or hardware caches."}
       ]
     }
   ]
@@ -249,56 +257,38 @@ Output:
 [
   {
     "kind": "common_approach",
-    "point": "Both methods improve inference efficiency by compressing model representations offline without requiring external memory or datastore storage.",
-    "unit_ids": [11, 13]
+    "point": "Both methods change the translation model offline, by distillation into shallow student networks and by pruning attention heads, and neither requires external storage or datastores.",
+    "unit_ids": [13, 15]
   }
 ]
-Note: Paper R2 is explicitly excluded. Claiming that 'all three methods optimize inference efficiency' or joining R1 and R2 with 'while' would constitute an over-attribution error or a connective-only pseudo-synthesis, because R2 fundamentally requires external datastores whereas R1 and R3 specifically avoid them.
+Note: Paper R2 is excluded. Claiming that all three methods avoid external resources, or joining R1 and R2 with 'while', would be an over-attribution error, because R2 requires an external datastore whereas R1 and R3 avoid one.
 
-Example 5: Complementary Pipeline Components and Honest Omission of Surveys/Engineering Leaves (other)
+Example 5: Same Domain and Benchmark, Different Problems (no valid group)
 Input:
 {
-  "question": "How do speech-to-text models integrate visual cues for multimodal transcription?",
+  "question": "How do dialogue systems ground their responses in external knowledge?",
   "papers": [
     {
       "label": "R1",
-      "title": "Cross-Modal Attention Fusion for Audio-Visual Speech Recognition",
+      "title": "Distilling Dialogue Models",
       "units": [
-        {"id": 14, "role": "METHOD", "text": "We design cross-modal multi-head attention layers that dynamically fuse acoustic embeddings with synchronized visual lip-movement representations."}
+        {"id": 16, "role": "METHOD", "text": "We distill a large dialogue model into a smaller one using synthetic conversations."},
+        {"id": 17, "role": "RESULT", "text": "The distilled model is evaluated on a knowledge-grounded dialogue benchmark."}
       ]
     },
     {
       "label": "R2",
-      "title": "Temporal Convolutional Front-Ends for Lip Feature Alignment",
+      "title": "Retrieval for Grounded Responses",
       "units": [
-        {"id": 15, "role": "METHOD", "text": "We introduce 3D temporal convolutional front-ends to extract and align visual lip motion features prior to fusion."}
-      ]
-    },
-    {
-      "label": "R3",
-      "title": "Clinical Applications of Assistive Hearing Technology: A Review",
-      "units": [
-        {"id": 16, "role": "BACKGROUND", "text": "We survey clinical adoption hurdles and patient satisfaction metrics for hearing technologies in geriatric hospital care."}
-      ]
-    },
-    {
-      "label": "R4",
-      "title": "INT8 Matrix Multiplication Kernel Optimization for CUDA",
-      "units": [
-        {"id": 17, "role": "METHOD", "text": "We implement low-level assembly routines to optimize INT8 tensor-core matrix multiplication on GPU hardware."}
+        {"id": 18, "role": "METHOD", "text": "We retrieve Wikipedia passages and condition the response generator on them."},
+        {"id": 19, "role": "RESULT", "text": "The system is evaluated on a knowledge-grounded dialogue benchmark."}
       ]
     }
   ]
 }
 Output:
-[
-  {
-    "kind": "other",
-    "point": "The temporal convolutional front-end and cross-modal attention fusion act as complementary stages to align visual lip features and fuse them with acoustic speech representations.",
-    "unit_ids": [14, 15]
-  }
-]
-Note: R1 and R2 form an authentic 'other' complementary pipeline relation. Papers R3 (a clinical survey) and R4 (a low-level GPU kernel trick) lack matching methodological mechanisms and are honestly omitted from all groups.
+[]
+Note: R1 and R2 share only the dialogue domain and the evaluation benchmark, and their methods address different problems (model size versus grounding), so no valid group exists and the correct output is an empty list.
 
 ### 8. STOP CONDITION
 Output ONLY the valid JSON list (an empty list `[]` when no group qualifies) starting with `[` and ending with `]`. Stop generation immediately after the closing `]` bracket. Do not include markdown commentary, explanations, or notes outside the JSON list.
@@ -311,7 +301,7 @@ GROUP_WRITER_PROMPT = """### 1. ROLE
 You are a Senior Scientific Synthesizer & Meta-Analytic Survey Author specialized in systematic related work composition, comparative multi-document synthesis, and rigorous clause-level evidentiary citation grounding.
 
 ### 2. TASK
-Write exactly one coherent, scholarly Related Work sentence for each item of the plan provided under INPUT. Each item specifies candidate papers with verified sentence units that must be synthesized and cited.
+Write exactly one coherent, scholarly Related Work sentence for each item of the plan provided under INPUT. Each item specifies candidate papers with sentence units that must be synthesized and cited.
 
 ### 3. CONTEXT
 - Input structure under `### INPUT`:
@@ -337,7 +327,7 @@ DO:
    - For an item whose `kind` is "single" (one paper, no `point`): The generated sentence MUST cite ONLY that paper.
 3. [Clause-Level Citation Placement & Anti-Masking]:
    - Place each citation label (`[Rn]`) IMMEDIATELY after the specific clause or proposition that paper's units support (e.g., "While approach A optimizes memory footprint [R1], approach B yields higher precision [R2].").
-   - Grouping multiple citations together (e.g., "[R1, R2]") is permitted ONLY when both papers' units state the exact same unified proposition.
+   - Grouping multiple citations together (e.g., "[R1, R2]") is permitted ONLY for a `common_approach` item, and only when the sentence states nothing beyond what every cited paper's units assert in the same terms. In every other case, place each label right after its own clause.
 4. [Syntactic Framing Templates by Relation Kind]:
    Formulate sentences adhering to established academic synthesis conventions (CoRWA Multi_summ / Single_summ):
    - `common_approach`: Use unified convergent phrasing articulating shared technical formulations:
@@ -346,21 +336,22 @@ DO:
    - `contrast`: Use balanced comparative clauses juxtaposing distinct paradigms or empirical trade-offs, strictly keeping citation labels attached to their respective clauses:
      * Template: "While [R1] tackles [Problem] by [Mechanism 1] [R1], [R2] addresses the issue by [Mechanism 2] to optimize [Trade-off] [R2]."
      * Or: "In contrast to the [Paradigm of R1] [R1], [R2] introduces [Alternative Paradigm] to mitigate [Bottleneck] [R2]."
-   - `extension`: Use evolutionary phrasing indicating that a subsequent work builds upon, specializes, or resolves limitations of an earlier foundation:
-     * Template: "Building upon the [Foundational Mechanism] of [R1] [R1], [R2] resolves [Bottleneck] by introducing [Enhancement] [R2]."
-     * Or: "Extending [R1]'s formulation of [Concept] [R1], [R2] incorporates [Addition] to improve [Metric] [R2]."
+   - `extension`: Use evolutionary phrasing indicating that a later work builds upon or extends an earlier foundation, only as far as the units themselves say so:
+     * Template: "Building upon [Foundational Mechanism] [R1], [R2] adds [Enhancement] [R2]."
+     * Or: "Extending [Concept] [R1], [R2] incorporates [Addition] [R2]."
    - `other`: Articulate the authentic technical complementarity connecting the papers with clause-level labels.
    - `single`: Formulate an authoritative single-work summary capturing the core contribution:
      * Template: "[R1] introduces [Method], coupling [Component A] with [Component B] to perform [Task] [R1]."
 5. [Valid Unit IDs]: List in `unit_ids` the exact integer unit `id`s of all units directly used to construct the sentence.
 
 DON'T:
-1. [NO Citation Masking]: NEVER place citations at the end of a multi-clause sentence (e.g. "... does X, whereas ... does Y [R1, R2]") when the clauses describe different papers. Placing `[R1, R2]` together is permitted ONLY when the statement is a unified proposition jointly asserted by both papers.
+1. [NO Citation Masking]: NEVER place citations at the end of a multi-clause sentence (e.g. "... does X, whereas ... does Y [R1, R2]") when the clauses describe different papers. Placing `[R1, R2]` together is permitted ONLY for a `common_approach` statement that every cited paper's units assert in the same terms.
 2. [NO Over-Attribution (Feature Universalization)]: NEVER ascribe a capability, mechanism, or finding from one paper's units to another paper in the group. Any shared property asserted for the group must strictly belong to the deductive intersection of all member papers' units.
-3. [NO Connective-Only Pseudo-Synthesis]: NEVER join two independent papers solely by a grammatical connective ("and", "while", "whereas") without articulating a substantive conceptual or methodological relationship.
+3. [NO Connective-Only Pseudo-Synthesis]: NEVER join two independent papers solely by a grammatical connective ("and", "while", "whereas") without articulating a substantive conceptual or methodological relationship. Exception: for a `contrast` item, the contrast templates ("While [R1] ... [R1], [R2] ... [R2]") are allowed when the two clauses are set against each other on an axis that the `point` and the units both address.
 4. [NO Unsubstantiated Hallucination (Evidence Primacy)]: State ONLY what the listed units assert. The item's `point` is strictly a thematic hint from planning; truth resides solely in the `text` of the `units`. If a detail in `point` is not asserted in the units, omit it completely. Never extrapolate or add external ungrounded facts.
 5. [NO Citation Leakage]: NEVER cite a paper that is not explicitly listed in the current item's `papers` array.
 6. [NO Speculative Additions]: Do NOT invent research gaps, future directions, limitations, subjective evaluations, or benchmark numbers that are absent from the units.
+7. [NO Invented Improvement Claims]: NEVER state that one paper resolves a limitation of, or improves on, another paper unless that paper's own units say so.
 
 ### 5. CHAIN OF THOUGHT (Internal Verification)
 Execute the following 5-step verification process internally for each planned item before producing the output:
@@ -390,24 +381,24 @@ Output ONLY a valid JSON list without markdown code fences (` ``` `), commentary
 ]
 
 ### 7. EXAMPLES
-Example 1: Canonical Convergence (common_approach with unified proposition and joint citation)
+Example 1: Canonical Convergence (common_approach with a proposition both units state, joint citation)
 Input:
 [
   {
     "item": 1,
     "name": "G1",
     "kind": "common_approach",
-    "point": "Both methods parameterize transformer weight updates using low-rank matrix decomposition.",
+    "point": "Both methods represent the weight updates of transformer attention layers as low-rank matrices.",
     "papers": [
       {
         "label": "R1",
         "title": "Low-Rank Adaptation for Large Language Models",
-        "units": [{"id": 1, "role": "METHOD", "text": "We freeze pre-trained weights and inject trainable low-rank decomposition matrices into transformer attention layers."}]
+        "units": [{"id": 1, "role": "METHOD", "text": "We freeze the pre-trained weights and represent the weight updates of transformer attention layers as trainable low-rank matrices."}]
       },
       {
         "label": "R2",
         "title": "Factorized Parameter Updates for Efficient Tuning",
-        "units": [{"id": 4, "role": "METHOD", "text": "Our approach decomposes transformer projection weight updates into factorized low-rank matrix products."}]
+        "units": [{"id": 4, "role": "METHOD", "text": "We decompose the weight updates of transformer attention layers into products of low-rank matrices."}]
       }
     ]
   }
@@ -418,21 +409,21 @@ Output:
     "name": "G1",
     "sentences": [
       {
-        "text": "To achieve parameter-efficient adaptation, both approaches parameterize transformer projection updates through low-rank matrix decomposition [R1, R2].",
+        "text": "Both approaches represent the weight updates of transformer attention layers as low-rank matrices [R1, R2].",
         "unit_ids": [1, 4]
       }
     ]
   }
 ]
 
-Example 2: Comparative Contrast & Anti-Masking (contrast with separate clause-level citations)
+Example 2: Comparative Contrast on a Shared Axis (contrast with separate clause-level citations)
 Input:
 [
   {
-    "item": 2,
-    "name": "G2",
+    "item": 1,
+    "name": "G1",
     "kind": "contrast",
-    "point": "Local window attention contrasts with recurrent state-space models for long sequence modeling.",
+    "point": "To lower attention complexity, one method restricts self-attention to fixed-size local context blocks, while the other replaces attention matrices entirely with continuous recurrent state-space ODEs.",
     "papers": [
       {
         "label": "R3",
@@ -450,34 +441,34 @@ Input:
 Output:
 [
   {
-    "name": "G2",
+    "name": "G1",
     "sentences": [
       {
-        "text": "While block-sparse attention restricts computation to local context windows to achieve sub-quadratic complexity [R3], recurrent state-space models replace attention matrices entirely with continuous dynamical ODEs for linear scaling [R4].",
+        "text": "To lower attention complexity, one approach restricts self-attention to fixed-size local context blocks [R3], whereas another replaces attention matrices entirely with continuous recurrent state-space ODEs [R4].",
         "unit_ids": [7, 11]
       }
     ]
   }
 ]
 
-Example 3: Anti-Over-Attribution Trap & Evidence Primacy (contrast with divergent properties and flawed hint)
+Example 3: Evidence Primacy over a Flawed Hint (contrast whose `point` over-claims)
 Input:
 [
   {
-    "item": 3,
-    "name": "G3",
+    "item": 1,
+    "name": "G1",
     "kind": "contrast",
-    "point": "Both methods optimize language models without requiring additional parameters or external data.",
+    "point": "Both methods shrink translation models without needing additional training data.",
     "papers": [
       {
         "label": "R5",
-        "title": "Structured Magnitude Pruning for Efficient Transformers",
-        "units": [{"id": 14, "role": "METHOD", "text": "We introduce unstructured magnitude-based weight pruning, compressing model representations offline without requiring extra trainable parameters."}]
+        "title": "Structured Pruning for Compact Translation Models",
+        "units": [{"id": 14, "role": "METHOD", "text": "We prune redundant attention heads offline to obtain a smaller translation model, needing no extra trainable parameters or additional training data."}]
       },
       {
         "label": "R6",
-        "title": "Retrieval-Augmented Neural Translation",
-        "units": [{"id": 18, "role": "METHOD", "text": "Our framework performs real-time retrieval over external open-domain text corpora to augment generation accuracy."}]
+        "title": "Distilling Translation Models with Synthetic Data",
+        "units": [{"id": 18, "role": "METHOD", "text": "We distill a large translation model into a smaller one using synthetic parallel sentences generated by the large model."}]
       }
     ]
   }
@@ -485,40 +476,40 @@ Input:
 Output:
 [
   {
-    "name": "G3",
+    "name": "G1",
     "sentences": [
       {
-        "text": "While magnitude pruning compresses model representations offline without introducing additional parameters [R5], retrieval augmentation enhances generation accuracy by querying external document corpora at inference time [R6].",
+        "text": "To obtain smaller translation models, one approach prunes redundant attention heads offline without extra trainable parameters or additional training data [R5], whereas another distills a large model using synthetic parallel sentences generated by that model [R6].",
         "unit_ids": [14, 18]
       }
     ]
   }
 ]
-Note: Although the suggested point incorrectly claimed neither method uses external data, R6 explicitly utilizes external text corpora. The sentence adheres strictly to the factual units, refusing to universalize the 'no external data' property.
+Note: The hint claims neither method needs additional training data, but R6's unit says it uses synthetic parallel sentences. The sentence keeps the "no additional training data" property with R5 only and does not universalize it.
 
-Example 4: Sequential Evolution Across Three Papers (extension with 3 papers and complete citation)
+Example 4: Sequential Extension Across Three Papers (extension, relation stated in the units themselves)
 Input:
 [
   {
-    "item": 4,
-    "name": "G4",
+    "item": 1,
+    "name": "G1",
     "kind": "extension",
-    "point": "Evolutionary scaling of exact attention from quadratic self-attention to SRAM tiling and optimized thread partitioning.",
+    "point": "Windowed attention is extended with global tokens, which are in turn extended with a learned choice of the global tokens.",
     "papers": [
       {
         "label": "R7",
-        "title": "Attention Is All You Need",
-        "units": [{"id": 21, "role": "METHOD", "text": "We formulate multi-head self-attention, which exhibits quadratic memory and compute complexity with respect to sequence length."}]
+        "title": "Windowed Attention for Long Inputs",
+        "units": [{"id": 21, "role": "METHOD", "text": "We compute self-attention only within fixed-size windows of the input sequence to reduce memory use."}]
       },
       {
         "label": "R8",
-        "title": "FlashAttention: Fast and Memory-Efficient Exact Attention",
-        "units": [{"id": 25, "role": "METHOD", "text": "We propose FlashAttention, an exact attention algorithm that tiles computation across GPU SRAM to overcome memory bandwidth bottlenecks."}]
+        "title": "Global Tokens for Windowed Attention",
+        "units": [{"id": 25, "role": "METHOD", "text": "We build upon windowed attention by adding a few global tokens that attend to the entire sequence."}]
       },
       {
         "label": "R9",
-        "title": "FlashAttention-2: Faster Attention with Better Work Partitioning",
-        "units": [{"id": 29, "role": "METHOD", "text": "FlashAttention-2 builds upon FlashAttention by reordering thread-block work partitioning and reducing non-matmul floating-point operations."}]
+        "title": "Learned Global Token Selection",
+        "units": [{"id": 29, "role": "METHOD", "text": "We extend global-token attention by learning which input tokens to promote to global tokens."}]
       }
     ]
   }
@@ -526,16 +517,16 @@ Input:
 Output:
 [
   {
-    "name": "G4",
+    "name": "G1",
     "sentences": [
       {
-        "text": "Originating from the quadratic self-attention formulation of the standard Transformer [R7], FlashAttention eliminates GPU memory bandwidth bottlenecks via SRAM tiling [R8], which FlashAttention-2 further accelerates by reordering thread-block work partitioning [R9].",
+        "text": "Building upon self-attention computed only within fixed-size windows [R7], one method adds global tokens that attend to the entire sequence [R8], and another extends global-token attention by learning which input tokens to promote to global tokens [R9].",
         "unit_ids": [21, 25, 29]
       }
     ]
   }
 ]
-Note: Synthesizes all three papers across sequential evolutionary stages, citing all members [R7], [R8], and [R9] with complete coverage.
+Note: All three members are cited, each label right after its own clause. The builds-upon relations come from the units of R8 and R9; the sentence does not claim that any paper resolves a limitation or improves a metric of another paper.
 
 Example 5: Single-Paper Fallbacks with No Point Hint (two single items in one plan, answered in plan order)
 Input:
@@ -571,7 +562,7 @@ Output:
     "name": "S1",
     "sentences": [
       {
-        "text": "Retrieval-Augmented Generation couples pre-trained sequence-to-sequence generators with non-parametric dense vector retrieval over external knowledge corpora [R10].",
+        "text": "One approach combines pre-trained parametric sequence-to-sequence models with non-parametric dense vector retrieval over Wikipedia [R10].",
         "unit_ids": [32]
       }
     ]
@@ -580,7 +571,7 @@ Output:
     "name": "S2",
     "sentences": [
       {
-        "text": "Dense Passage Retrieval trains a dual-encoder that embeds questions and passages into a shared dense vector space for open-domain question answering [R11].",
+        "text": "Another trains a dual-encoder that embeds questions and passages into a shared dense vector space for open-domain question answering [R11].",
         "unit_ids": [35]
       }
     ]

@@ -5,6 +5,7 @@ stubs that read the real cards and plan they are given."""
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from pathlib import Path
 
@@ -38,6 +39,7 @@ from app.services.group_plan import (
     repair_group_plan,
 )
 from app.services.pipeline import ResearchPipeline, order_papers_in_section, write_group_plan_draft
+from app.utils.sentence_tokenizer import extract_citation_labels
 import run_benchmark_pipeline as runner
 
 REPORTS_DB = Path(__file__).resolve().parents[1] / "data" / "oarw" / "sample" / "vera-core.db"
@@ -221,6 +223,55 @@ def test_prompts_use_the_pipeline_role_labels_and_the_group_cap(report):
         assert all(f'"{role.value}"' in text for role in RhetoricalType)
     key_a = _cache_key(report.question, "m", cards, 2)
     assert key_a != _cache_key(report.question, "m", cards, 3)
+
+
+def _example_blocks(prompt: str) -> list[tuple]:
+    """(input, output) JSON pairs of the few-shot examples written inside a prompt."""
+
+    decoder = json.JSONDecoder()
+    section = prompt.split("### 7. EXAMPLES", 1)[1].split("### 8. STOP CONDITION", 1)[0]
+    pairs = []
+    for block in section.split("Example ")[1:]:
+        rest = block.split("Input:\n", 1)[1]
+        data_in, end = decoder.raw_decode(rest)
+        data_out, _ = decoder.raw_decode(rest[end:].split("Output:\n", 1)[1])
+        pairs.append((data_in, data_out))
+    return pairs
+
+
+def test_planner_examples_obey_the_planner_rules():
+    blocks = _example_blocks(GROUP_PLAN_PROMPT)
+    assert len(blocks) == 5
+    cap = Settings(llm_api_key="k").writer_sentences_per_paper
+    for data_in, groups in blocks:
+        units = [(card["label"], unit) for card in data_in["papers"] for unit in card["units"]]
+        paper_of_number = {unit["id"]: label for label, unit in units}
+        assert len(paper_of_number) == len(units)  # unit numbers are unique inside one example
+        assert {unit["role"] for _, unit in units} <= {role.value for role in RhetoricalType}
+        rank = {card["label"]: position for position, card in enumerate(data_in["papers"])}
+        items, warnings = repair_group_plan(GroupPlanDraft.model_validate(groups), paper_of_number, rank, cap)
+        # nothing dropped, dissolved or capped: the example is already a valid plan
+        assert warnings == [] and len(items) == len(groups)
+        assert [item.kind for item in items] == [group["kind"] for group in groups]
+
+
+def test_writer_examples_obey_the_writer_rules():
+    blocks = _example_blocks(GROUP_WRITER_PROMPT)
+    assert len(blocks) == 5
+    for plan, answer in blocks:
+        assert [entry["name"] for entry in answer] == [entry["name"] for entry in plan]
+        assert WriterOutputSchema.model_validate(answer).sections
+        for entry, out in zip(plan, answer):
+            assert set(entry) <= {"item", "name", "kind", "point", "papers"}
+            assert entry["kind"] in GROUP_PLAN_KINDS + (GROUP_PLAN_SINGLE,)
+            assert (entry["kind"] == GROUP_PLAN_SINGLE) == ("point" not in entry)
+            assert len(out["sentences"]) == 1
+            sentence = out["sentences"][0]
+            assert set(extract_citation_labels(sentence["text"])) == {paper["label"] for paper in entry["papers"]}
+            unit_numbers = {unit["id"] for paper in entry["papers"] for unit in paper["units"]}
+            assert sentence["unit_ids"] and set(sentence["unit_ids"]) <= unit_numbers
+            if re.search(r"\[R\d+(?:,\s*R\d+)+\]", sentence["text"]):  # a joint citation only for common_approach
+                assert entry["kind"] == "common_approach"
 
 
 def test_sections_follow_the_outline_and_writer_plan_lists_only_chosen_units(report, tmp_path):
