@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     writer_mode: Literal["sections", "groups"] = Field(default="sections", alias="WRITER_MODE")
     group_plan_model: str = Field(default="", alias="GROUP_PLAN_MODEL")
     group_plan_cache_path: Optional[str] = Field(default="data/group_plans.json", alias="GROUP_PLAN_CACHE_PATH")
+    # Rationale ablation (scripts/rationale_ablation.py): where the planner writes its one-to-two sentence `rationale`
+    # in each group: "before" kind/point (default, the shipped prompt), "after" unit_ids, or "none" (no rationale).
+    group_plan_rationale: Literal["before", "none", "after"] = Field(default="before", alias="GROUP_PLAN_RATIONALE")
     # DEC-ARCH-20: LLM rewrite of an abstract into sentence units. An empty UNITS_MODEL uses LLM_MODEL.
     units_model: str = Field(default="", alias="UNITS_MODEL")
     # DEC-ARCH-23: LLM roles over sentence units. An empty ROLES_MODEL uses LLM_MODEL.

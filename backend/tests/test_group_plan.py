@@ -4,6 +4,7 @@ stubs that read the real cards and plan they are given."""
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 import sqlite3
@@ -30,12 +31,14 @@ from app.services.group_plan import (
     MAX_PAPERS_PER_GROUP,
     _build_group_plan_prompt,
     _cache_key,
+    _llm_group_planner,
     add_single_items,
     assign_sections,
     build_unit_cards,
     fold_group_output,
     group_writer_plan,
     plan_group_items,
+    render_group_plan_prompt,
     repair_group_plan,
 )
 from app.services.pipeline import ResearchPipeline, order_papers_in_section, write_group_plan_draft
@@ -257,6 +260,58 @@ def test_planner_examples_obey_the_planner_rules():
         assert all(item.rationale for item in items)  # the rationale comes before kind and point
         assert [list(group)[:3] for group in groups] == [["rationale", "kind", "point"]] * len(groups)
     assert {group["kind"] for _, groups in blocks for group in groups} >= {"same_problem", "extension", "contrast"}
+
+
+def test_rationale_variants_differ_only_in_the_rationale():
+    before = render_group_plan_prompt("before")
+    assert before == GROUP_PLAN_PROMPT  # the shipped prompt is the "before" condition, byte for byte
+    assert "rationale" not in render_group_plan_prompt("none").lower()
+    assert render_group_plan_prompt("after").lower().count("rationale") == before.lower().count("rationale")
+    for mode in ("none", "after"):
+        text = render_group_plan_prompt(mode)
+        diff = difflib.unified_diff(before.splitlines(), text.splitlines(), lineterm="", n=0)
+        changed = [line[1:].strip() for line in diff if line[:1] in "+-" and not line.startswith(("+++", "---"))]
+        assert changed
+        for line in changed:  # only the rationale rule, key and heading, the comma moved to unit_ids, the plain checklist
+            assert "ationale" in line or line.startswith('"unit_ids"') or "CHECKLIST" in line or line.startswith("Write nothing outside the JSON"), line
+    with pytest.raises(ValueError):
+        render_group_plan_prompt("sideways")
+
+
+def test_rationale_variants_keep_the_examples_valid():
+    cap = Settings(llm_api_key="k").writer_sentences_per_paper
+    for mode, order in (
+        ("before", ["rationale", "kind", "point", "unit_ids"]),
+        ("none", ["kind", "point", "unit_ids"]),
+        ("after", ["kind", "point", "unit_ids", "rationale"]),
+    ):
+        blocks = _example_blocks(render_group_plan_prompt(mode))
+        assert len(blocks) == 6
+        for data_in, groups in blocks:
+            paper_of_number = {unit["id"]: card["label"] for card in data_in["papers"] for unit in card["units"]}
+            rank = {card["label"]: position for position, card in enumerate(data_in["papers"])}
+            items, warnings = repair_group_plan(GroupPlanDraft.model_validate(groups), paper_of_number, rank, cap)
+            assert warnings == [] and len(items) == len(groups)
+            assert all(list(group) == order for group in groups)
+            assert all(bool(item.rationale) == ("rationale" in order) for item in items)
+
+
+def test_rationale_mode_reaches_the_planner_prompt_and_the_cache_key(report, monkeypatch):
+    assert Settings(llm_api_key="k").group_plan_rationale == "before"
+    with pytest.raises(ValueError):
+        Settings(llm_api_key="k", group_plan_rationale="sideways")
+    cards, _, _ = build_unit_cards(report.papers, report.units, report.outline, report.concepts)
+    keys = {mode: _cache_key(report.question, "m", cards, 2, mode) for mode in ("before", "none", "after")}
+    assert len(set(keys.values())) == 3 and keys["before"] == _cache_key(report.question, "m", cards, 2)
+    seen: list[tuple[str, float]] = []
+    monkeypatch.setattr("app.services.group_plan.complete_text", lambda settings, prompt: "[]")
+    for mode in ("none", "after"):
+        planner = _llm_group_planner(
+            Settings(llm_api_key="k", group_plan_rationale=mode), lambda prompt, raw, seconds: seen.append((prompt, seconds))
+        )
+        assert planner(report.question, cards).groups == []
+    assert "rationale" not in seen[0][0].split("### INPUT", 1)[0].lower() and '"rationale"' in seen[1][0]
+    assert all(seconds >= 0 for _, seconds in seen)
 
 
 def test_writer_examples_obey_the_writer_rules():

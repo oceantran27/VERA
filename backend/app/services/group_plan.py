@@ -8,6 +8,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Callable, Optional
@@ -727,6 +729,54 @@ Plan:
 """
 
 
+RATIONALE_MODES = ("before", "none", "after")  # where the planner writes `rationale`; "before" is GROUP_PLAN_PROMPT as shipped
+_RATIONALE_RULE_BEFORE = (
+    "10. [Rationale]: Before `kind` and `point`, write `rationale`: one or two sentences naming, for each selected unit, "
+    "the proposition it contributes and why the units belong together."
+)
+_RATIONALE_RULE_AFTER = _RATIONALE_RULE_BEFORE.replace("Before `kind` and `point`", "After `unit_ids`")
+_SECTION5_BEFORE = (
+    "### 5. CHAIN OF THOUGHT (the `rationale` field)\n"
+    "The `rationale` of each group is the only reasoning you write; write nothing else outside the JSON. While writing it, check that:"
+)
+_SECTION5_NONE = "### 5. CHECKLIST\nWrite nothing outside the JSON. Before answering, check that:"
+_SECTION5_AFTER = _SECTION5_BEFORE.replace("While writing it, check that:", "Write it after `unit_ids`, and use it to check that:")
+# One group in the output schema or in an example: `rationale` first, then kind, point and unit_ids.
+_RATIONALE_GROUP = re.compile(r'(?m)^( +)"rationale": (".*"),\n( +"kind": .*\n +"point": .*\n +"unit_ids": \[[^\]]*\])$')
+
+
+def render_group_plan_prompt(rationale: str = "before") -> str:
+    """The planner prompt for one condition of the rationale ablation. "before" is `GROUP_PLAN_PROMPT` itself; "none"
+    drops the rationale rule, the key in the schema and in every example and turns the reasoning heading into a plain
+    checklist; "after" keeps the same words but asks for the rationale after `unit_ids`, in the schema and in every
+    example. The variants are derived from the one prompt so that nothing else differs; an edit of the prompt that
+    breaks a derivation raises instead of silently changing a condition."""
+
+    if rationale not in RATIONALE_MODES:
+        raise ValueError(f"unknown rationale mode {rationale!r}; use one of {RATIONALE_MODES}")
+    text = GROUP_PLAN_PROMPT
+    if rationale == "before":
+        return text
+
+    def swap(old: str, new: str) -> None:
+        nonlocal text
+        if text.count(old) != 1:
+            raise ValueError(f"the planner prompt no longer contains exactly one {old[:50]!r}")
+        text = text.replace(old, new)
+
+    if rationale == "none":
+        swap(_RATIONALE_RULE_BEFORE + "\n", "")
+        swap(_SECTION5_BEFORE, _SECTION5_NONE)
+        text, changed = _RATIONALE_GROUP.subn(r"\3", text)
+    else:
+        swap(_RATIONALE_RULE_BEFORE, _RATIONALE_RULE_AFTER)
+        swap(_SECTION5_BEFORE, _SECTION5_AFTER)
+        text, changed = _RATIONALE_GROUP.subn(r'\3,\n\1"rationale": \2', text)
+    if not changed:
+        raise ValueError("the planner prompt no longer has a group with a rationale key")
+    return text
+
+
 def build_unit_cards(
     papers: list[Paper],
     units: list[SentenceUnit],
@@ -782,13 +832,13 @@ def build_unit_cards(
     return cards, int_map, paper_of_number
 
 
-def _build_group_plan_prompt(question: str, cards: list[dict], groups_per_paper: int) -> str:
+def _build_group_plan_prompt(question: str, cards: list[dict], groups_per_paper: int, rationale: str = "before") -> str:
     input_payload = {
         "question": question,
         "papers": cards,
     }
     return (
-        GROUP_PLAN_PROMPT.replace("<<MAX_PAPERS>>", str(MAX_PAPERS_PER_GROUP))
+        render_group_plan_prompt(rationale).replace("<<MAX_PAPERS>>", str(MAX_PAPERS_PER_GROUP))
         .replace("<<MAX_GROUPS_PER_PAPER>>", str(groups_per_paper))
         .replace("<<INPUT>>", json.dumps(input_payload, ensure_ascii=False, indent=2))
     )
@@ -798,12 +848,18 @@ def _group_plan_settings(settings: Settings) -> Settings:
     return settings.model_copy(update={"llm_model": settings.group_plan_model or settings.llm_model, "llm_temperature": 0.0})
 
 
-def _llm_group_planner(settings: Settings) -> GroupPlanner:
+def _llm_group_planner(settings: Settings, on_call: Optional[Callable[[str, str, float], None]] = None) -> GroupPlanner:
+    """The LLM planner. `on_call(prompt, raw_answer, seconds)` lets the rationale ablation record every call."""
+
     plan_settings = _group_plan_settings(settings)
 
     def plan(question: str, cards: list[dict]) -> GroupPlanDraft:
-        prompt = _build_group_plan_prompt(question, cards, settings.writer_sentences_per_paper)
-        return parse_json_payload(complete_text(plan_settings, prompt), GroupPlanDraft)
+        prompt = _build_group_plan_prompt(question, cards, settings.writer_sentences_per_paper, settings.group_plan_rationale)
+        started = time.monotonic()
+        raw = complete_text(plan_settings, prompt)
+        if on_call is not None:
+            on_call(prompt, raw, time.monotonic() - started)
+        return parse_json_payload(raw, GroupPlanDraft)
 
     return plan
 
@@ -878,9 +934,11 @@ def add_single_items(
     return items + singles
 
 
-def _cache_key(question: str, model: str, cards: list[dict], groups_per_paper: int) -> str:
+def _cache_key(question: str, model: str, cards: list[dict], groups_per_paper: int, rationale: str = "before") -> str:
     digest = hashlib.sha1(json.dumps(cards, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
     raw = f"groupplan-{GROUP_PLAN_PROMPT_VERSION}|{model}|{question}|{groups_per_paper}|{digest}"
+    if rationale != "before":  # the shipped prompt keeps its old key
+        raw += f"|rationale-{rationale}"
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
@@ -936,7 +994,7 @@ def plan_group_items(
         raise ValueError("the group plan needs at least 2 papers with sentence units")
     model = settings.group_plan_model or settings.llm_model
     warnings: list[str] = []
-    key = _cache_key(question, model, cards, groups_per_paper)
+    key = _cache_key(question, model, cards, groups_per_paper, settings.group_plan_rationale)
     try:
         draft = _load_cached_draft(settings.group_plan_cache_path, key)
     except (OSError, ValueError) as exc:  # unreadable or corrupt cache: treat as a miss

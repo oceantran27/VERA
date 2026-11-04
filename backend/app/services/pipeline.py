@@ -1055,6 +1055,7 @@ def write_group_plan_draft(
             {
                 "writer_mode": "groups",
                 "group_plan_prompt_version": GROUP_PLAN_PROMPT_VERSION,
+                "group_plan_rationale": settings.group_plan_rationale,
                 "group_writer_prompt_version": GROUP_WRITER_PROMPT_VERSION,
                 "group_plan": [
                     {
