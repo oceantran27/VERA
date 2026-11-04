@@ -122,10 +122,13 @@ Concepts already built from other mentions of these abstracts are listed below. 
 
 # Two-step P3 (DEC-ARCH-30): step 1 only clusters mentions of one meaning, step 2 links the clusters' names to parents.
 # Bump the version when either prompt or the step logic changes: it invalidates cached two-step graphs.
-CONCEPTS_TWO_STEP_VERSION = "ts2"
+CONCEPTS_TWO_STEP_VERSION = "ts3"
 # Mentions per clustering call when CONCEPTS_BLOCK_SIZE is 0. Unsourced heuristic: the two re-ask calls of the Q04
 # rerun (7-9 ids) were coherent, the calls over 66 and 119 ids were not (evidence.md section 3.10).
 TWO_STEP_BLOCK_SIZE = 25
+# Existing concepts shown per marked id to a later clustering block. Heuristic borrowed from RAILS (top-K = 5 labels per
+# item, support tickets, arXiv 2609.24464); not validated for scientific concepts.
+CLUSTER_CANDIDATES_PER_ID = 5
 
 CLUSTER_PROMPT = """### 1. ROLE
 You are a Senior Scholarly Knowledge Graph Specialist expert in cross-document concept coreference resolution.
@@ -140,15 +143,19 @@ Given academic text propositions with code-marked <<TYPE>> mentions, group the m
   - "paper": the document identifier (e.g., "Paper 1"),
   - "text": the proposition text with pre-located <<TYPE>> mentions tagged as <m id="K">surface text</m>.
 - Pre-marked Mentions: Every <<TYPE>> mention has been pre-located by code, where K is a unique integer ID. Mentions of other types are not marked and serve solely as background context.
+- Two kinds of numbers: the "id" of a proposition only numbers the proposition. Only the K inside <m id="K"> is a mention id, and only mention ids go into "mentions".
 <<IDS>>
 <<EXISTING>>
 
 ### 4. INSTRUCTION
 1. ID Completeness & Uniqueness: Every marked ID in the target list MUST appear in EXACTLY ONE concept. Never omit an ID, never list an ID in two concepts, and never introduce unmentioned IDs.
-2. Same Concept: Two mentions belong to the same concept when they name the same <<TYPE>> in the scientific discourse, whatever the wording: casing or hyphenation, singular or plural, a synonym, or an abbreviation and its expansion, even when they come from different papers and the abbreviation is not defined where it is used.
-3. Different Concepts: A broader term and a narrower one are different concepts (e.g. "neural language model" and "BERT"), and parallel peers are different concepts (e.g. "BERT" and "RoBERTa"). Never create a concept whose purpose is to hold other concepts, and never put an ID into a concept only because that concept is its general topic.
-4. Canonical Name Invariant: The "name" of each concept MUST be copied character-for-character from the surface text of one of its member mentions.
-5. Singletons: A mention that matches no other becomes its own concept.
+2. Same-Concept Test: Two mentions belong to the same concept when a reader looking for papers on one would accept papers that use the other, and the reverse. This holds whatever the wording: casing or hyphenation, singular or plural, a synonym, or an abbreviation and its expansion, even when they come from different papers.
+3. Different-Concept Test: When searching for one mention would be flooded by papers on variants that the other mention does not cover, they are different concepts. Keep apart: a broader term and a narrower one (e.g. "neural language model" and "BERT"); parallel peers (e.g. "BERT" and "RoBERTa"); a model and its version, size or training variant (e.g. "ResNet-50" and "ResNet-152"); a system and an extension of it that adds a component; a method and the task it is applied to.
+4. Abbreviations: Join an abbreviation to an expansion only when the expansion is also among the marked mentions or is written next to the abbreviation in the text. Do not guess what an abbreviation stands for.
+5. One Wording, One Sense: Identical wording is one concept unless the propositions clearly show different senses (e.g. "information extraction" as a language-processing task and as pulling values out of spatial data); then each sense is its own concept. An ID that is tagged in several places is placed once.
+6. No Topic Buckets: Never create a concept whose purpose is to hold other concepts, and never put an ID into a concept only because that concept names the general topic the papers share. A broad topic term keeps only the IDs that are that term.
+7. Canonical Name Invariant: The "name" of each concept MUST be copied character-for-character from the surface text of one of its member mentions.
+8. Singletons: A mention that matches no other becomes its own concept.
 
 ### 5. INTERNAL VERIFICATION
 Before generating output, internally verify that every target ID appears exactly once, that each concept holds one meaning only, and that every name is a verbatim member text. Do NOT output your verification steps, planning, or reasoning.
@@ -168,29 +175,48 @@ Output strictly ONE JSON array of concept objects matching the schema:
 Example 1 (Method):
 INPUT:
 [
-  {"id": 1, "paper": "Paper 1", "text": "We tag entities with a <m id=\\"1\\">CRF model</m> over <m id=\\"2\\">BERT</m> features."},
-  {"id": 2, "paper": "Paper 2", "text": "A <m id=\\"3\\">CRF tagger</m> is compared with a <m id=\\"4\\">neural language model</m> baseline."},
-  {"id": 3, "paper": "Paper 2", "text": "<m id=\\"5\\">RoBERTa</m> reaches the best score."}
+  {"id": 1, "paper": "Paper 1", "text": "We fine-tune <m id=\\"1\\">T5-small</m> and <m id=\\"2\\">T5-large</m> on the summarization data."},
+  {"id": 2, "paper": "Paper 2", "text": "<m id=\\"3\\">Support vector machines (SVM)</m> are compared with a <m id=\\"4\\">linear SVM</m>."},
+  {"id": 3, "paper": "Paper 3", "text": "An <m id=\\"5\\">SVM</m> classifier is trained on tf-idf features."}
 ]
 Output:
 [
-  {"id": "c1", "name": "CRF model", "mentions": [1, 3]},
-  {"id": "c2", "name": "BERT", "mentions": [2]},
-  {"id": "c3", "name": "neural language model", "mentions": [4]},
-  {"id": "c4", "name": "RoBERTa", "mentions": [5]}
+  {"id": "c1", "name": "T5-small", "mentions": [1]},
+  {"id": "c2", "name": "T5-large", "mentions": [2]},
+  {"id": "c3", "name": "Support vector machines (SVM)", "mentions": [3, 5]},
+  {"id": "c4", "name": "linear SVM", "mentions": [4]}
 ]
 
 Example 2 (Task):
 INPUT:
 [
-  {"id": 1, "paper": "Paper 1", "text": "<m id=\\"1\\">Named entity recognition</m> is a core step of <m id=\\"2\\">information extraction</m>."},
-  {"id": 2, "paper": "Paper 2", "text": "We study <m id=\\"3\\">NER</m> on clinical notes and <m id=\\"4\\">machine translation</m> of abstracts."}
+  {"id": 1, "paper": "Paper 1", "text": "<m id=\\"1\\">Sentiment analysis</m> of reviews needs <m id=\\"2\\">aspect extraction</m>."},
+  {"id": 2, "paper": "Paper 1", "text": "We test <m id=\\"1\\">Sentiment analysis</m> on two corpora and on <m id=\\"3\\">fake review detection</m>."},
+  {"id": 3, "paper": "Paper 2", "text": "We report <m id=\\"4\\">named entity recognition</m> results, and <m id=\\"5\\">NER</m> scores are higher on clinical notes."}
 ]
 Output:
 [
-  {"id": "c1", "name": "Named entity recognition", "mentions": [1, 3]},
-  {"id": "c2", "name": "information extraction", "mentions": [2]},
-  {"id": "c3", "name": "machine translation", "mentions": [4]}
+  {"id": "c1", "name": "Sentiment analysis", "mentions": [1]},
+  {"id": "c2", "name": "aspect extraction", "mentions": [2]},
+  {"id": "c3", "name": "fake review detection", "mentions": [3]},
+  {"id": "c4", "name": "named entity recognition", "mentions": [4, 5]}
+]
+
+Example 3 (Method, a later block; the concepts of earlier blocks are listed as `id: name | sentence`):
+Listed concepts:
+- b1-c3: Support vector machines (SVM) | "Support vector machines (SVM) are compared with a linear SVM."
+- b1-c4: linear SVM | "Support vector machines (SVM) are compared with a linear SVM."
+INPUT:
+[
+  {"id": 1, "paper": "Paper 4", "text": "A <m id=\\"6\\">support vector machine</m> reaches 91% accuracy on the test set."},
+  {"id": 2, "paper": "Paper 4", "text": "We also try a <m id=\\"7\\">kernel SVM</m> and a <m id=\\"8\\">linear SVM</m>."}
+]
+Ids in this block: 6, 7, 8.
+Output:
+[
+  {"id": "b1-c3", "name": "Support vector machines (SVM)", "mentions": [6]},
+  {"id": "c1", "name": "kernel SVM", "mentions": [7]},
+  {"id": "b1-c4", "name": "linear SVM", "mentions": [8]}
 ]
 
 ### 8. STOP CONDITION
@@ -201,7 +227,7 @@ Terminate generation immediately upon closing the JSON array with "]". Do NOT ap
 
 _EXISTING_BLOCK_CLUSTER = """
 ### INPUT: EXISTING CONCEPTS
-Concepts already built from other mentions of these abstracts are listed below. The text units under INPUT are only the propositions that contain the ids to place now. Place each id to place: either add it to an existing concept by repeating that concept's id exactly as listed (for example b1-c4), or create a new concept with a short new id such as c1, c2 (numbering restarts in every block).
+Concepts already built from other mentions of these abstracts are listed below, each as `id: name` and, when available, one sentence that uses it. The text units under INPUT are only the propositions that contain the ids to place now. Prefer joining: when a mention names the same concept as a listed one (Same-Concept Test above), put its id into that concept by repeating the concept's id exactly as listed (for example b1-c4) with the listed name. Create a new concept, with a short new id such as c1, c2 (numbering restarts in every block), only when no listed concept matches. Put only ids of this block in "mentions".
 <<LIST>>
 """
 
@@ -212,13 +238,15 @@ You are a Senior Computational Ontologist expert in scientific taxonomy inductio
 Given a list of <<TYPE>> concepts (an id and a name each), link every concept to its broader parent concepts taken from the same list.
 
 ### 3. CONTEXT
-- Input: a JSON array of objects {"id": "...", "name": "..."} under the INPUT section. The concepts come from several papers about one research question; only names are given, no sentences.
+- Input: a JSON array of objects {"id": "...", "name": "..."} under the INPUT section. The concepts come from several papers about one research question; only names are given, no sentences. Read each name in its usual computer-science sense and link only when that sense makes the relation certain.
 
 ### 4. INSTRUCTION
-1. Parent Criterion (entailment): Concept A is a parent of Concept B IF AND ONLY IF every B is a kind of A, so a reference to B entails a reference to A (e.g. "BERT" entails "neural language model"; "named entity recognition" entails "information extraction"). Parallel peers ("BERT" and "RoBERTa") are not parent and child.
-2. Use only ids from the list. A concept may have no parent, one parent or several. A concept is never its own parent and the links never form a cycle.
-3. No Catch-All Parents: do not make a concept the parent of terms that are not a kind of it, even when it names the general subject of the papers. When unsure, give no parent.
-4. List only the concepts that have at least one parent.
+1. Kind-of Test: Concept A is a parent of Concept B IF AND ONLY IF the sentence "every B is a kind of A" is true, so a reference to B entails a reference to A (e.g. "ResNet-50" entails "convolutional neural network"; "machine reading comprehension" entails "question answering"). Two kinds of the same thing are peers, not parent and child.
+2. Direct Parents Only: link a concept to its closest broader concept in the list. If B is a kind of C and C is a kind of A, list C for B and A for C, never A for B.
+3. Not Parent and Child: a part and the whole that contains it, a technique and the task it serves, a method and the data or tool it uses, a concept and the general topic of the papers.
+4. No Catch-All Parents: do not make a concept the parent of terms that are not a kind of it, even when it names the general subject of the papers. When unsure, give no parent.
+5. Use only ids from the list. A concept may have no parent, one parent or several; give several only when each one passes the Kind-of Test on its own. A concept is never its own parent and the links never form a cycle.
+6. List only the concepts that have at least one parent.
 
 ### 5. INTERNAL VERIFICATION
 Before generating output, internally verify each link with the sentence "every <child> is a kind of <parent>" and drop the links that fail. Do NOT output your verification steps, planning, or reasoning.
@@ -230,17 +258,40 @@ Output strictly ONE JSON array of objects:
 ]
 
 ### 7. EXAMPLE
+
+Example 1 (Method):
 INPUT:
 [
-  {"id": "c1", "name": "CRF model"},
+  {"id": "c1", "name": "language model"},
   {"id": "c2", "name": "neural language model"},
   {"id": "c3", "name": "BERT"},
-  {"id": "c4", "name": "RoBERTa"}
+  {"id": "c4", "name": "RoBERTa"},
+  {"id": "c5", "name": "Transformer"},
+  {"id": "c6", "name": "attention mechanism"},
+  {"id": "c7", "name": "CRF model"}
 ]
 Output:
 [
-  {"id": "c3", "parents": ["c2"]},
-  {"id": "c4", "parents": ["c2"]}
+  {"id": "c2", "parents": ["c1"]},
+  {"id": "c3", "parents": ["c2", "c5"]},
+  {"id": "c4", "parents": ["c2", "c5"]}
+]
+
+Example 2 (Task):
+INPUT:
+[
+  {"id": "c1", "name": "information extraction"},
+  {"id": "c2", "name": "named entity recognition"},
+  {"id": "c3", "name": "relation extraction"},
+  {"id": "c4", "name": "sentiment analysis"},
+  {"id": "c5", "name": "machine translation"},
+  {"id": "c6", "name": "low-resource machine translation"}
+]
+Output:
+[
+  {"id": "c2", "parents": ["c1"]},
+  {"id": "c3", "parents": ["c1"]},
+  {"id": "c6", "parents": ["c5"]}
 ]
 
 ### 8. STOP CONDITION
@@ -636,6 +687,45 @@ def _listing(state: dict[str, _Concept], marked: _Marked) -> str:
     return "\n".join(f"- {c.key}: {c.name}" for c in existing)
 
 
+def _concept_tokens(text: str) -> set[str]:
+    return {token for token in _key(text).split() if token not in _INITIALS_STOPWORDS and len(token) > 1}
+
+
+def _cluster_listing(state: dict[str, _Concept], marked: _Marked, block: list[int]) -> str:
+    """Existing concepts shown to a later clustering block of the two-step graph (design 3.3b): `id: name | sentence`,
+    the sentence being the unit of the concept's first mention, verbatim. A concept is a candidate for a marked id of the
+    block when one of its member texts shares a word with the id's texts, or one is the abbreviation of the other. Each
+    id keeps its `CLUSTER_CANDIDATES_PER_ID` best candidates; when the concepts built so far are no more than that many
+    per id of the block, all are shown. Best matches come first, ties keep the answer order. Empty when nothing is
+    listed."""
+    existing = _finalize({k: _copy(c) for k, c in state.items()}, marked, _new_counters(), [])
+    texts = {c.key: {occ[2].text for i in c.mentions for occ in marked.occurrences[i]} for c in existing}
+    best: dict[str, int] = {}
+    chosen: set[str] = set()
+    for mention_id in block:
+        own = {occ[2].text for occ in marked.occurrences[mention_id]}
+        own_tokens = set().union(*(_concept_tokens(t) for t in own))
+        own_keys = {_key(t) for t in own}
+        ranked: list[tuple[int, int, str]] = []
+        for index, concept in enumerate(existing):
+            score = 0
+            for text in texts[concept.key]:
+                key = _key(text)
+                abbreviation = any(_is_abbreviation(a, key) or _is_abbreviation(key, a) for a in own_keys)
+                score = max(score, len(own_tokens & _concept_tokens(text)) + (2 if abbreviation else 0))
+            if score:
+                ranked.append((-score, index, concept.key))
+        ranked.sort()
+        for negative, _, key in ranked[:CLUSTER_CANDIDATES_PER_ID]:
+            chosen.add(key)
+            best[key] = max(best.get(key, 0), -negative)
+    shown = existing if len(existing) <= CLUSTER_CANDIDATES_PER_ID * len(block) else [c for c in existing if c.key in chosen]
+    shown = sorted(shown, key=lambda c: -best.get(c.key, 0))
+    return "\n".join(
+        f"- {c.key}: {c.name} | {json.dumps(marked.occurrences[c.mentions[0]][0][3], ensure_ascii=False)}" for c in shown
+    )
+
+
 def _run_block(
     entity_type: str,
     marked: _Marked,
@@ -657,7 +747,11 @@ def _run_block(
     template = CLUSTER_PROMPT if cluster else CONCEPTS_PROMPT
     existing_block = _EXISTING_BLOCK_CLUSTER if cluster else _EXISTING_BLOCK
     note = (_OTHER_BLOCKS_NOTE if partial else "") + (_SHARED_IDS_NOTE if marked.merged else "")
-    existing = existing_block.replace("<<LIST>>", _listing(state, marked)) if state else ""
+    if cluster:
+        listing = _cluster_listing(state, marked, block)
+        existing = existing_block.replace("<<LIST>>", listing) if listing else ""
+    else:
+        existing = existing_block.replace("<<LIST>>", _listing(state, marked)) if state else ""
     lines = [line for line in marked.lines if line.ids & block_ids]
     prompt = _build_prompt(entity_type, lines, _ids_note(block) + note, existing, template)
 

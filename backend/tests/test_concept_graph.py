@@ -11,7 +11,7 @@ from app.services.concept_graph import _cache_key, _mark, build_concept_graph
 
 def _settings(tmp_path=None) -> Settings:
     cache = str(tmp_path / "concepts.json") if tmp_path is not None else None
-    return Settings(llm_api_key="test-key", concepts_cache_path=cache)
+    return Settings(llm_api_key="test-key", concepts_cache_path=cache, concepts_two_step=False, concepts_pregroup=False)
 
 
 def _unit(paper_id: str, text: str, mentions: list[tuple[str, str]], unit_id: str = "s1.1") -> SentenceUnit:
@@ -278,7 +278,9 @@ def _many(count: int) -> dict[str, list[SentenceUnit]]:
 
 def _block_settings(size: int, tmp_path=None) -> Settings:
     cache = str(tmp_path / "concepts.json") if tmp_path is not None else None
-    return Settings(llm_api_key="test-key", concepts_cache_path=cache, concepts_block_size=size)
+    return Settings(
+        llm_api_key="test-key", concepts_cache_path=cache, concepts_block_size=size, concepts_two_step=False, concepts_pregroup=False
+    )
 
 
 class BlockLLM:
@@ -466,7 +468,7 @@ def test_pregroup_graph_puts_all_absa_mentions_in_one_concept_and_tells_the_mode
         ids = [int(i) for i in re.search(r"ids to place are: ([0-9, ]+)\.", prompt).group(1).split(",")]
         return json.dumps([{"id": f"c{i}", "name": "x", "mentions": [i], "parents": []} for i in ids])
 
-    settings = Settings(llm_api_key="test-key", concepts_cache_path=None, concepts_pregroup=True)
+    settings = Settings(llm_api_key="test-key", concepts_cache_path=None, concepts_pregroup=True, concepts_two_step=False)
     result = build_concept_graph(units, settings, llm=one_concept_per_id)
 
     assert not result.graph_dropped
@@ -519,7 +521,7 @@ class TwoStepLLM:
 
 
 def _two_step_settings(**extra) -> Settings:
-    return Settings(llm_api_key="test-key", concepts_cache_path=None, concepts_two_step=True, **extra)
+    return Settings(llm_api_key="test-key", concepts_cache_path=None, concepts_two_step=True, concepts_pregroup=False, **extra)
 
 
 def test_two_step_clusters_in_small_blocks_without_parents_then_links_names_only():
@@ -563,9 +565,9 @@ def test_two_step_has_its_own_cache_entry(tmp_path):
     build_concept_graph(units, settings, llm=second)
     assert first.cluster and not second.cluster and not second.tree  # cache hit: no call
 
-    one_step = Settings(llm_api_key="test-key", concepts_cache_path=settings.concepts_cache_path)
+    one_step = Settings(llm_api_key="test-key", concepts_cache_path=settings.concepts_cache_path, concepts_two_step=False)
     marked = _mark(units, "Task")
-    assert _cache_key("m", "Task", marked, 0) != _cache_key("m", "Task", marked, 0, "two-step-ts2")
+    assert _cache_key("m", "Task", marked, 0) != _cache_key("m", "Task", marked, 0, f"two-step-{graph_module.CONCEPTS_TWO_STEP_VERSION}")
     assert one_step.concepts_two_step is False
 
 
@@ -592,3 +594,139 @@ def test_two_step_block_that_restarts_its_numbering_does_not_join_unrelated_earl
     assert len(methods) == len(method_ids)  # all-different answers must stay all-different, not merge by id
     assert all(len(c.member_mentions) >= 1 for c in methods)
     assert second_block  # the real data has a second block
+
+
+# --- Two-step prompts ts3: few-shot examples obey their own rules; shortlist of earlier concepts (real Q04 units) ---
+
+
+def _examples(prompt: str) -> list[tuple[str, str, list, list]]:
+    """(header, text, input items, output items) of every few-shot example in a prompt template."""
+    found = []
+    for text in prompt.split("Example ")[1:]:
+        match = re.search(r"INPUT:\n(\[.*?\n\])\n(?:Ids in this block:[^\n]*\n)?Output:\n(\[.*?\n\])", text, re.S)
+        found.append((text.split("\n", 1)[0], text, json.loads(match.group(1)), json.loads(match.group(2))))
+    return found
+
+
+def test_cluster_prompt_examples_place_every_id_once_with_verbatim_names_and_no_parents():
+    examples = _examples(graph_module.CLUSTER_PROMPT)
+    assert len(examples) == 3
+    for header, text, items, output in examples:
+        tagged = {}
+        for item in items:
+            for mention_id, surface in re.findall(r'<m id="(\d+)">(.*?)</m>', item["text"]):
+                tagged[int(mention_id)] = surface
+        assert sorted(i for concept in output for i in concept["mentions"]) == sorted(tagged), header
+        assert all(set(concept) == {"id", "name", "mentions"} for concept in output), header
+        listed = set(re.findall(r"^- (b\d+-c\d+):", text, re.M))
+        for concept in output:
+            if concept["id"].startswith("b"):  # joins a listed concept: the listed name is repeated
+                assert concept["id"] in listed, header
+            else:
+                assert concept["name"] in {tagged[i] for i in concept["mentions"]}, header
+
+
+def test_tree_prompt_examples_use_listed_ids_only_direct_parents_and_no_cycle():
+    examples = _examples(graph_module.TREE_PROMPT)
+    assert len(examples) == 2
+    for header, _, items, output in examples:
+        ids = {item["id"] for item in items}
+        parents = {link["id"]: link["parents"] for link in output}
+        assert set(parents) <= ids and all(parents.values()), header
+
+        def ancestors(node: str) -> set[str]:
+            seen: set[str] = set()
+            stack = list(parents.get(node, []))
+            while stack:
+                current = stack.pop()
+                if current not in seen:
+                    seen.add(current)
+                    stack.extend(parents.get(current, []))
+            return seen
+
+        for child, direct in parents.items():
+            assert set(direct) <= ids and child not in direct and child not in ancestors(child), header
+            for p in direct:  # direct parents only: no listed parent is an ancestor of another listed parent
+                assert all(p == q or p not in ancestors(q) for q in direct), header
+
+
+def _first_block_state(marked, ids: list[int]) -> dict:
+    """What a first clustering block leaves behind: one concept per marked id, named after its first text."""
+    return {
+        f"b1-c{i}": graph_module._Concept(key=f"b1-c{i}", name=marked.occurrences[i][0][2].text, mentions=[i]) for i in ids
+    }
+
+
+def test_cluster_listing_shortlists_by_shared_words_with_one_verbatim_sentence_each():
+    import pytest
+
+    marked = _mark(_q04_units_by_paper(), "Method")
+    ids = sorted(marked.occurrences)
+    size = graph_module.TWO_STEP_BLOCK_SIZE
+    first, later = ids[:size], ids[size : 2 * size]
+    state = _first_block_state(marked, first)
+
+    def words(mention_id: int) -> set[str]:
+        return set().union(*(graph_module._concept_tokens(occ[2].text) for occ in marked.occurrences[mention_id]))
+
+    pair = next(((l, f) for l in later for f in first if words(l) & words(f)), None)
+    if pair is None:
+        pytest.skip("no later mention shares a word with an earlier concept in the saved run")
+    one, match = pair
+
+    listing = graph_module._cluster_listing(state, marked, [one])
+    lines = listing.split("\n")
+    assert len(state) > graph_module.CLUSTER_CANDIDATES_PER_ID  # so the list is a real shortlist
+    assert 1 <= len(lines) <= graph_module.CLUSTER_CANDIDATES_PER_ID
+    assert any(line.startswith(f"- b1-c{match}:") for line in lines) or len(lines) == graph_module.CLUSTER_CANDIDATES_PER_ID
+    for line in lines:
+        key, rest = line[2:].split(": ", 1)
+        mention_id = int(key.split("-c")[1])
+        assert words(one) & words(mention_id)  # every listed concept shares a word with the id
+        sentence = json.loads(rest.split(" | ", 1)[1])
+        assert sentence == marked.occurrences[mention_id][0][3]  # the unit text, verbatim
+
+
+def test_cluster_listing_shows_every_concept_when_few_and_nothing_when_none():
+    marked = _mark(_q04_units_by_paper(), "Method")
+    ids = sorted(marked.occurrences)
+    block = ids[: graph_module.TWO_STEP_BLOCK_SIZE]
+    assert graph_module._cluster_listing({}, marked, block) == ""
+    few = _first_block_state(marked, ids[-3:])
+    assert len(graph_module._cluster_listing(few, marked, block).split("\n")) == 3
+
+
+def test_two_step_later_block_prompt_lists_earlier_concepts_with_a_sentence():
+    seen: list[str] = []
+
+    class Spy(TwoStepLLM):
+        def __call__(self, prompt: str) -> str:
+            if "Every Method mention" in prompt and "link every concept" not in prompt:
+                seen.append(prompt)
+            return super().__call__(prompt)
+
+    build_concept_graph(_q04_units_by_paper(), _two_step_settings(), llm=Spy())
+
+    assert "### INPUT: EXISTING CONCEPTS" not in seen[0]
+    listed = seen[1].split("### INPUT: EXISTING CONCEPTS", 1)[1].split("### 4. INSTRUCTION", 1)[0]
+    lines = [line for line in listed.split("\n") if line.startswith("- b1-")]
+    assert lines and all(' | "' in line for line in lines)
+
+
+# --- Default configuration (option A, plan.md DEC-ARCH-29/30/31): all three switches are on ---
+
+
+def test_defaults_turn_on_admission_pregroup_and_the_two_step_graph():
+    settings = Settings(llm_api_key="test-key")
+    assert settings.mentions_admission and settings.concepts_pregroup and settings.concepts_two_step
+
+
+def test_default_settings_cluster_the_pregrouped_ids_in_blocks_and_tell_the_model_about_shared_ids():
+    units = _q04_units_by_paper()
+    llm = TwoStepLLM()
+    result = build_concept_graph(units, Settings(llm_api_key="test-key", concepts_cache_path=None), llm=llm)
+
+    assert not result.graph_dropped and llm.tree  # two-step ran
+    assert result.diagnostics["task"]["pregroup_merged"] > 0
+    assert all("share one id" in prompt for prompt in llm.cluster)
+    assert len(_mark(units, "Task", True).occurrences) < len(_mark(units, "Task").occurrences)
