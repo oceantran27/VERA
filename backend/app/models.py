@@ -264,6 +264,8 @@ class AssignmentDraft(BaseModel):
         if isinstance(data, list):
             if data and isinstance(data[0], dict):
                 return data[0]
+            if data:  # a list of strings is not an assignment: fail so that the caller retries
+                raise ValueError("the assignment must be an object or a list that starts with an object")
             return {"primary_section": GENERAL_CONTEXT_SECTION, "secondary_sections": []}
         return data
 

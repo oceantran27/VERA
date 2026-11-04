@@ -333,23 +333,27 @@ def _outline_settings(settings: Settings) -> Settings:
     )
 
 
-def _llm_planner(settings: Settings) -> Planner:
+def _llm_planner(settings: Settings, raw_log: Optional[list[dict]] = None) -> Planner:
     outline_settings = _outline_settings(settings)
 
     def plan(question: str, papers: list[Paper], max_sections: int) -> OutlinePlan:
         prompt = _build_planner_prompt(question, papers, max_sections)
         raw = complete_text(outline_settings, prompt)
+        if raw_log is not None:
+            raw_log.append({"step": "planner", "raw": raw})
         return parse_json_payload(raw, OutlinePlan)
 
     return plan
 
 
-def _llm_assigner(settings: Settings) -> Assigner:
+def _llm_assigner(settings: Settings, raw_log: Optional[list[dict]] = None) -> Assigner:
     outline_settings = _outline_settings(settings)
 
     def assign(question: str, sections: list[OutlineSection], paper: Paper) -> AssignmentDraft:
         prompt = _build_assigner_prompt(question, sections, paper)
         raw = complete_text(outline_settings, prompt)
+        if raw_log is not None:  # list.append is thread-safe: papers are assigned in parallel threads
+            raw_log.append({"step": "assign", "paper_id": paper.id, "raw": raw})
         return parse_json_payload(raw, AssignmentDraft)
 
     return assign
@@ -587,8 +591,9 @@ async def build_outline(
     if cached is not None:
         return cached
 
-    planner = planner or _llm_planner(settings)
-    assigner = assigner or _llm_assigner(settings)
+    raw_log: list[dict] = []  # the raw answers of the default LLM calls (kept in diagnostics to audit the parsing)
+    planner = planner or _llm_planner(settings, raw_log)
+    assigner = assigner or _llm_assigner(settings, raw_log)
 
     sections = await asyncio.to_thread(_plan_sections, question, papers, max_sections, planner)
     forward, forward_errors = await _assign_pass(question, sections, papers, assigner)
@@ -670,6 +675,7 @@ async def build_outline(
             ),
             "low_confidence_count": sum(a.low_confidence for a in assignments),
             "assignment_failed_count": len(failed),
+            **({"raw_answers": raw_log} if raw_log else {}),
         },
         warnings=warnings,
         prompt_version=OUTLINE_PROMPT_VERSION,

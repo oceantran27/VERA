@@ -564,3 +564,40 @@ def test_outline_mode_selects_the_builder_and_the_partition_arm_sets_it() -> Non
     assert arm.outline_mode == "partition"
     assert ResearchPipeline(settings=arm).outline_builder is build_partition_outline
     assert ResearchPipeline(settings=Settings(llm_api_key="k")).outline_builder is build_outline
+
+
+def _assigner_prompt_examples() -> list[tuple[str, dict]]:
+    """The worked examples of the assigner prompt: an analysis (which may hold brackets) followed by a JSON list."""
+    body = outline_module.PAPER_ASSIGNMENT_PROMPT.split("### 7. EXAMPLES", 1)[1].split("### 8.", 1)[0]
+    examples = []
+    for chunk in body.split("Example ")[1:]:
+        answer = chunk.split("\n", 1)[1].strip()
+        examples.append((answer, json.loads(answer.split("JSON:", 1)[1])[0]))
+    return examples
+
+
+def test_an_analysis_with_brackets_before_the_json_is_parsed_from_the_json() -> None:
+    from app.llm import parse_json_payload
+
+    examples = _assigner_prompt_examples()
+    assert len(examples) == 3 and any("[" in answer.split("JSON:", 1)[0] for answer, _ in examples)
+    for answer, expected in examples:
+        draft = parse_json_payload(answer, AssignmentDraft)
+        assert draft.model_dump() == expected
+
+
+def test_a_list_of_strings_is_not_an_assignment() -> None:
+    with pytest.raises(ValidationError):
+        AssignmentDraft.model_validate(["Prompt and Prefix Tuning"])
+    assert AssignmentDraft.model_validate([]).primary_section == GENERAL_CONTEXT_SECTION
+
+
+def test_default_llm_calls_keep_their_raw_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    answer = _assigner_prompt_examples()[1][0]
+    monkeypatch.setattr(outline_module, "complete_text", lambda settings, prompt: answer)
+    papers = _real_papers()
+    sections = [OutlineSection(name="Additive Adapter Modules", definition="d", criteria="c")]
+    log: list[dict] = []
+    draft = outline_module._llm_assigner(Settings(llm_api_key="k"), log)("Q?", sections, papers[0])
+    assert draft.primary_section == "Additive Adapter Modules" and draft.secondary_sections == ["Prompt and Prefix Tuning"]
+    assert log == [{"step": "assign", "paper_id": papers[0].id, "raw": answer}]

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 from contextlib import AbstractContextManager
-from typing import Any
+from typing import Any, Optional
 
 try:
     import numpy  # Must be imported before dspy to prevent lazy_import circular dependency
@@ -88,6 +88,26 @@ def complete_text(settings: Settings, prompt: str) -> str:
     return outputs[0] if isinstance(outputs, list) else str(outputs)
 
 
+def _last_valid_block(text: str, schema: type[BaseModel]) -> Optional[BaseModel]:
+    """Answers that write an analysis before the JSON may hold brackets in the analysis ("[1, 3]"), so the span from the
+    first bracket to the last is not JSON. Decode strictly from every opening bracket, keep the blocks that validate
+    against the schema, drop those nested in another valid block and return the last one (the answer follows the analysis).
+    Returns None when no block validates, so the repair path below still handles malformed single blocks."""
+    decoder = json.JSONDecoder(strict=False)
+    blocks: list[tuple[int, int, BaseModel]] = []
+    for index, char in enumerate(text):
+        if char not in "[{":
+            continue
+        try:
+            value, stop = decoder.raw_decode(text, index)
+            blocks.append((index, stop, schema.model_validate(value)))
+        except (ValueError, ValidationError):
+            continue
+    last_close = max(text.rfind("]"), text.rfind("}")) + 1
+    outer = [b for b in blocks if b[1] == last_close and not any(o[0] < b[0] and b[1] <= o[1] for o in blocks)]
+    return outer[0][2] if outer else None  # only a block that ends the answer: a valid inner object of a broken outer block is not it
+
+
 def parse_json_payload(raw_text: str, schema: type[BaseModel]) -> BaseModel:
     import re
 
@@ -123,6 +143,9 @@ def parse_json_payload(raw_text: str, schema: type[BaseModel]) -> BaseModel:
     try:
         payload = json.loads(json_str, strict=False)
     except Exception:
+        recovered = _last_valid_block(text, schema)
+        if recovered is not None:
+            return recovered
         if json_repair is not None:
             try:
                 payload = json_repair.loads(json_str)
