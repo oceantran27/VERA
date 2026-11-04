@@ -88,6 +88,30 @@ Output only the JSON array, then stop. No notes, no markdown fences.
 """
 
 
+_REASON_KEY = re.compile(r'"reason": "[^"]*", ')
+
+
+def render_admission_prompt(reason: bool = True) -> str:
+    """The shipped prompt (`reason` before the verdict) or the variant without the `reason` key (ablation, DEC-EVAL-23).
+
+    The variant removes only the key from the schema, from every worked answer and from the verification line."""
+    if reason:
+        return ADMISSION_PROMPT
+    text = ADMISSION_PROMPT
+    for old, new in (
+        ("that each reason is at most eight words, and that the verdict follows the reason", "and that every verdict is one of the four values"),
+        ("one object per id, the reason before the verdict:", "one object per id:"),
+        ('{"id": <int>, "reason": "<at most 8 words>", "verdict"', '{"id": <int>, "verdict"'),
+    ):
+        if old not in text:
+            raise ValueError(f"admission prompt changed: {old!r} not found")
+        text = text.replace(old, new)
+    text, changed = _REASON_KEY.subn("", text)
+    if changed != 6:
+        raise ValueError("admission prompt changed: the reason key was not removed from the six answers")
+    return text
+
+
 class _Judgement(BaseModel):
     id: Union[int, str]
     reason: str = ""
@@ -145,19 +169,19 @@ def _collect(units: list[SentenceUnit]) -> list[_Candidate]:
     return list(found.values())
 
 
-def _prompt(question: str, batch: list[_Candidate]) -> str:
+def _prompt(question: str, batch: list[_Candidate], reason: bool = True) -> str:
     payload = [
         {"id": number, "term": c.term, "extracted_as": c.extracted_as, "examples": c.examples}
         for number, c in enumerate(batch, start=1)
     ]
-    return ADMISSION_PROMPT.replace("<<QUESTION>>", question.strip() or "(not given)").replace(
+    return render_admission_prompt(reason).replace("<<QUESTION>>", question.strip() or "(not given)").replace(
         "<<INPUT>>", json.dumps(payload, ensure_ascii=False, indent=2)
     )
 
 
-def _judge(question: str, batch: list[_Candidate], llm: LLMCall) -> dict[int, str]:
+def _judge(question: str, batch: list[_Candidate], llm: LLMCall, reason: bool = True) -> dict[int, str]:
     """Verdict per candidate number (1..len(batch)); raises when no attempt gives a usable answer."""
-    prompt = _prompt(question, batch)
+    prompt = _prompt(question, batch, reason)
     last_error: Optional[Exception] = None
     for _ in range(ADMISSION_ATTEMPTS):
         try:
@@ -208,7 +232,7 @@ def admit_mentions(
     for start in range(0, len(candidates), ADMISSION_BATCH_SIZE):
         batch = candidates[start : start + ADMISSION_BATCH_SIZE]
         try:
-            verdicts = _judge(question, batch, llm)
+            verdicts = _judge(question, batch, llm, settings.mentions_admission_reason)
         except ValueError as exc:
             failed_batches += 1
             unjudged += len(batch)

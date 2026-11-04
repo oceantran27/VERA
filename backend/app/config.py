@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     # rejects non-concepts, marks broad families, fixes the type. Off by default until measured on the gold sheet.
     mentions_admission: bool = Field(default=False, alias="MENTIONS_ADMISSION")
     mentions_admission_model: str = Field(default="", alias="MENTIONS_ADMISSION_MODEL")  # empty = MENTIONS_MODEL
+    mentions_admission_reason: bool = Field(default=True, alias="MENTIONS_ADMISSION_REASON")  # false = judge answers without the `reason` key (DEC-EVAL-23)
     # P7 coverage grid: at most this many grounded gaps go to the writer, ranked by support (heuristic, no source).
     coverage_gap_limit: int = Field(default=5, alias="COVERAGE_GAP_LIMIT")
     # DEC-ARCH-18: sectioned writer. At most this many sentences per paper in a section (heuristic, no source, tuned
