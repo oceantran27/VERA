@@ -1111,7 +1111,9 @@ class ResearchPipeline:
         status: StatusCallback,
         console_log: bool = True,
         pipeline_mode: Literal["full", "flat"] = "full",
+        saved_extraction: Optional[tuple[list[SentenceUnit], list[CanonicalConcept]]] = None,
     ) -> ResearchReport:
+        """`saved_extraction` = (units, concepts) of an earlier run on the same papers (OQ-24): P0c-P3 are skipped."""
         logger = PipelineExecutionLogger(
             report_id=report_id,
             question=question,
@@ -1208,7 +1210,13 @@ class ResearchPipeline:
                     )
                 )
                 units: list[SentenceUnit] = []
-                for index, paper in enumerate(papers, start=1):
+                if saved_extraction is not None:
+                    units = list(saved_extraction[0])
+                    unknown = {u.paper_id for u in units} - {p.id for p in papers}
+                    if unknown:  # a different paper set would silently mix runs
+                        raise ValueError(f"Saved extraction holds papers that are not in this run: {sorted(unknown)}")
+                    warnings.append("Extraction reused from a saved run; P0c-P3 were not recomputed.")
+                for index, paper in enumerate([] if saved_extraction is not None else papers, start=1):
                     paper_start = time.time()
                     await status(
                         StatusEvent(
@@ -1284,7 +1292,7 @@ class ResearchPipeline:
                         )
                     )
                     admission_diagnostics: dict = {}
-                    if units and self.settings.mentions_admission:  # DEC-ARCH-31: judge the Method/Task strings of all papers once
+                    if units and self.settings.mentions_admission and saved_extraction is None:  # DEC-ARCH-31: judge the Method/Task strings of all papers once
                         admission = await asyncio.to_thread(admit_mentions, units, question, self.settings)
                         units, admission_diagnostics = admission.units, admission.diagnostics
                         for admission_warning in admission.warnings:
@@ -1293,7 +1301,9 @@ class ResearchPipeline:
                     units_by_paper: dict[str, list[SentenceUnit]] = {}
                     for unit in units:
                         units_by_paper.setdefault(unit.paper_id, []).append(unit)
-                    if units:
+                    if saved_extraction is not None:
+                        concepts = list(saved_extraction[1])
+                    elif units:
                         graph = await asyncio.to_thread(build_concept_graph, units_by_paper, self.settings)
                         units, concepts = graph.units, graph.concepts
                         for graph_warning in graph.warnings:

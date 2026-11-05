@@ -108,3 +108,23 @@ def test_search_check_saves_after_each_question_and_rerun_only_retries_failed_on
     assert calls == ["question 2?"]
     assert [(r["id"], r["enough"]) for r in rows] == [("Q01", True), ("Q02", True), ("Q03", True), ("Q04", True)]
     assert not any("error" in r for r in rows)
+
+
+def test_load_saved_extraction_reads_units_and_concepts_of_a_real_run() -> None:
+    import pytest
+    from pathlib import Path
+
+    from app.store import SQLiteReportStore
+
+    db = Path("data/bench_vera-core_q04_new_prompts.db")
+    if not db.exists():
+        pytest.skip("real Q04 run not available")
+    store = SQLiteReportStore(str(db))
+    summary = store.list_reports(limit=10)[0]
+
+    saved = runner.load_saved_extraction(store, summary.question.upper())  # question match ignores case
+
+    assert saved is not None
+    units, concepts = saved
+    assert units and any(u.mentions for u in units)
+    assert runner.load_saved_extraction(store, "a question that was never run") is None

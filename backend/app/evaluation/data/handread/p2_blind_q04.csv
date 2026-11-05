@@ -1,0 +1,186 @@
+row,paper_no,unit_id,unit_role,string,context,auditor_verdict,auditor_reason
+1,1,s1.1,BACKGROUND,sentiment analysis,The increasing volume of user-generated content on the web has made [[sentiment analysis]] an important tool for the extraction of information about the human emotional state.,KEEP_TASK,well-defined scientific task
+2,1,s2.2,OBJECTIVE,aspect extraction,The improvement of granularity at aspect level represents two distinct aims: [[aspect extraction]] and sentiment classification of product reviews.,KEEP_TASK,well-defined scientific task
+3,1,s2.2,OBJECTIVE,sentiment classification,The improvement of granularity at aspect level represents two distinct aims: aspect extraction and [[sentiment classification]] of product reviews.,KEEP_TASK,well-defined scientific task
+4,1,s3.1,BACKGROUND,Deep learning approaches,[[Deep learning approaches]] have emerged as a prospect for achieving these aims.,FAMILY,broad umbrella category
+5,1,s4.1,OBJECTIVE,aspect-based sentiment analysis,We aim to provide a comparative review of deep learning for [[aspect-based sentiment analysis]].,KEEP_TASK,well-defined scientific task
+6,1,s4.2,OBJECTIVE,comparative review,The [[comparative review]] aims to place different approaches in context.,REJECT,generic descriptive noise
+7,2,s3.1,BACKGROUND,Sentiment analysis,[[Sentiment analysis]] plays an important role in classifying the polarity of product reviews.,KEEP_TASK,well-defined scientific task
+8,2,s6.1,OBJECTIVE,Aspect-based sentiment analysis,[[Aspect-based sentiment analysis]] is able to provide specific polarity for each aspect contained in a sentence.,KEEP_TASK,well-defined scientific task
+9,2,s7.1,METHOD,development methods,Various kinds of [[development methods]] have been carried out to provide accurate results in aspect-based sentiment analysis.,REJECT,generic descriptive noise
+10,2,s8.1,OBJECTIVE,deep learning methods,This paper will discuss the various [[deep learning methods]] that have been carried out.,FAMILY,broad umbrella category
+11,2,s8.2,OBJECTIVE,Aspect-Based Sentiment Analysis,This paper will provide the possibility of research that can be carried out from [[Aspect-Based Sentiment Analysis]].,KEEP_TASK,well-defined scientific task
+12,3,s1.1,BACKGROUND,sentiment analysis methods,The increasing volume of consumer reviews on e-commerce platforms has highlighted the need for [[sentiment analysis methods]].,FAMILY,broad umbrella category
+13,3,s2.1,BACKGROUND,Aspect-Based Sentiment Analysis (ABSA),[[Aspect-Based Sentiment Analysis (ABSA)]] addresses the need for sentiment analysis methods.,KEEP_TASK,well-defined scientific task
+14,3,s2.2,METHOD,ABSA,[[ABSA]] identifies the aspects discussed in a review.,KEEP_TASK,well-defined scientific task
+15,3,s3.1,OBJECTIVE,deep learning models,This study aims to explore the effectiveness of two [[deep learning models]] in performing ABSA.,FAMILY,broad umbrella category
+16,3,s3.3,METHOD,Convolutional Neural Network (CNN),The two deep learning models are [[Convolutional Neural Network (CNN)]] and Long Short-Term Memory (LSTM).,KEEP_METHOD,concrete model or technique
+17,3,s3.3,METHOD,Long Short-Term Memory (LSTM),The two deep learning models are Convolutional Neural Network (CNN) and [[Long Short-Term Memory (LSTM)]].,KEEP_METHOD,concrete model or technique
+18,3,s9.1,RESULT,ABSA tasks,"Based on these findings, LSTM proves to be more effective in understanding the contextual and linguistic structure of the Indonesian language in [[ABSA tasks]].",KEEP_TASK,well-defined scientific task
+19,3,s10.1,OTHER,automatic sentiment analysis systems,This study provides a valuable contribution to the development of [[automatic sentiment analysis systems]] in the e-commerce sector.,FAMILY,broad umbrella category
+20,3,s11.1,OTHER,transformer-based models,Future research can expand this approach by incorporating [[transformer-based models]] such as IndoBERT.,FAMILY,broad umbrella category
+21,3,s11.1,OTHER,IndoBERT,Future research can expand this approach by incorporating transformer-based models such as [[IndoBERT]].,KEEP_METHOD,concrete model or technique
+22,3,s11.2,OTHER,attention mechanisms,Future research can expand this approach by integrating [[attention mechanisms]] to further improve predictive accuracy.,KEEP_METHOD,concrete model or technique
+23,4,s1.1,BACKGROUND,machine learning (ML) classification methods,This research explores the effectiveness of [[machine learning (ML) classification methods]] in Aspect-Based Sentiment Analysis (ABSA) on product reviews.,FAMILY,broad umbrella category
+24,4,s1.1,BACKGROUND,Aspect-Based Sentiment Analysis (ABSA),This research explores the effectiveness of machine learning (ML) classification methods in [[Aspect-Based Sentiment Analysis (ABSA)]] on product reviews.,KEEP_TASK,well-defined scientific task
+25,4,s1.2,BACKGROUND,deep learning (DL) classification methods,This research explores the effectiveness of [[deep learning (DL) classification methods]] in Aspect-Based Sentiment Analysis (ABSA) on product reviews.,FAMILY,broad umbrella category
+26,4,s1.3,METHOD,Latent Dirichlet Allocation (LDA),This research incorporates [[Latent Dirichlet Allocation (LDA)]] for topic modeling.,KEEP_METHOD,concrete model or technique
+27,4,s1.3,METHOD,topic modeling,This research incorporates Latent Dirichlet Allocation (LDA) for [[topic modeling]].,KEEP_TASK,well-defined scientific task
+28,4,s2.1,METHOD,Naive Bayes (NB),This research tests models such as [[Naive Bayes (NB)]] using the Amazon reviews dataset.,KEEP_METHOD,concrete model or technique
+29,4,s2.2,METHOD,Support Vector Machines (SVM),This research tests models such as [[Support Vector Machines (SVM)]] using the Amazon reviews dataset.,KEEP_METHOD,concrete model or technique
+30,4,s2.3,METHOD,Random Forest (RF),This research tests models such as [[Random Forest (RF)]] using the Amazon reviews dataset.,KEEP_METHOD,concrete model or technique
+31,4,s2.4,METHOD,Long Short-Term Memory (LSTM),This research tests models such as [[Long Short-Term Memory (LSTM)]] using the Amazon reviews dataset.,KEEP_METHOD,concrete model or technique
+32,4,s2.5,METHOD,Gated Recurrent Units (GRU),This research tests models such as [[Gated Recurrent Units (GRU)]] using the Amazon reviews dataset.,KEEP_METHOD,concrete model or technique
+33,4,s4.1,RESULT,RF model,The results show that the [[RF model]] provides competitive performance.,KEEP_METHOD,concrete model or technique
+34,4,s4.2,RESULT,DL model,The results show that the [[DL model]] provides competitive performance.,FAMILY,broad umbrella category
+35,4,s5.1,OTHER,ABSA,The study's conclusions emphasize the importance of selecting an appropriate model based on specifications for [[ABSA]].,KEEP_TASK,well-defined scientific task
+36,5,s1.1,BACKGROUND,deep learning-based approach,This paper describes our [[deep learning-based approach]] to multilingual aspect-based sentiment analysis.,FAMILY,broad umbrella category
+37,5,s1.1,BACKGROUND,multilingual aspect-based sentiment analysis,This paper describes our deep learning-based approach to [[multilingual aspect-based sentiment analysis]].,KEEP_TASK,well-defined scientific task
+38,5,s1.2,BACKGROUND,SemEval 2016 Task 5,This approach is part of [[SemEval 2016 Task 5]].,KEEP_METHOD,concrete model or technique
+39,5,s2.1,METHOD,convolutional neural network (CNN),We use a [[convolutional neural network (CNN)]] for aspect extraction.,KEEP_METHOD,concrete model or technique
+40,5,s2.1,METHOD,aspect extraction,We use a convolutional neural network (CNN) for [[aspect extraction]].,KEEP_TASK,well-defined scientific task
+41,5,s2.2,METHOD,aspect-based sentiment analysis,We use a convolutional neural network (CNN) for [[aspect-based sentiment analysis]].,KEEP_TASK,well-defined scientific task
+42,5,s4.2,METHOD,convolution,We apply a [[convolution]] over the concatenated aspect vector and word embeddings.,KEEP_METHOD,concrete model or technique
+43,6,s1.1,BACKGROUND,Aspect based sentiment analysis,[[Aspect based sentiment analysis]] (ABSA) can provide more detailed information than general sentiment analysis.,KEEP_TASK,well-defined scientific task
+44,6,s2.1,BACKGROUND,subtasks,We summarize previous approaches into two [[subtasks]].,REJECT,generic descriptive noise
+45,6,s2.2,BACKGROUND,aspect-category sentiment analysis,The two subtasks are [[aspect-category sentiment analysis]] (ACSA) and aspect-term sentiment analysis (ATSA).,KEEP_TASK,well-defined scientific task
+46,6,s2.2,BACKGROUND,aspect-term sentiment analysis,The two subtasks are aspect-category sentiment analysis (ACSA) and [[aspect-term sentiment analysis]] (ATSA).,KEEP_TASK,well-defined scientific task
+47,6,s3.1,BACKGROUND,long short-term memory,Most previous approaches employ [[long short-term memory]] and attention mechanisms to predict the sentiment polarity of the concerned targets.,KEEP_METHOD,concrete model or technique
+48,6,s3.1,BACKGROUND,attention mechanisms,Most previous approaches employ long short-term memory and [[attention mechanisms]] to predict the sentiment polarity of the concerned targets.,KEEP_METHOD,concrete model or technique
+49,6,s4.1,OBJECTIVE,convolutional neural networks,We propose a model based on [[convolutional neural networks]] and gating mechanisms.,KEEP_METHOD,concrete model or technique
+50,6,s4.1,OBJECTIVE,gating mechanisms,We propose a model based on convolutional neural networks and [[gating mechanisms]].,KEEP_METHOD,concrete model or technique
+51,6,s7.2,METHOD,Convolutional layers,[[Convolutional layers]] do not have time dependency as in LSTM layers.,KEEP_METHOD,concrete model or technique
+52,6,s7.2,METHOD,LSTM layers,Convolutional layers do not have time dependency as in [[LSTM layers]].,KEEP_METHOD,concrete model or technique
+53,7,s1.1,BACKGROUND,Aspect-Based Sentiment Analysis (ABSA),[[Aspect-Based Sentiment Analysis (ABSA)]] studies the consumer opinion on the market products.,KEEP_TASK,well-defined scientific task
+54,7,s3.1,BACKGROUND,Analyzing the language used in a review,[[Analyzing the language used in a review]] is a difficult task.,REJECT,generic descriptive noise
+55,7,s4.1,BACKGROUND,BERT,"Deep language models, such as [[BERT]], have shown great progress in this regard.",KEEP_METHOD,concrete model or technique
+56,7,s5.1,OBJECTIVE,Parallel Aggregation,We propose two simple modules called [[Parallel Aggregation]] and Hierarchical Aggregation.,KEEP_METHOD,concrete model or technique
+57,7,s5.1,OBJECTIVE,Hierarchical Aggregation,We propose two simple modules called Parallel Aggregation and [[Hierarchical Aggregation]].,KEEP_METHOD,concrete model or technique
+58,7,s5.2,METHOD,Aspect Extraction (AE),The proposed modules are to be utilized on top of BERT for [[Aspect Extraction (AE)]].,KEEP_TASK,well-defined scientific task
+59,7,s5.3,METHOD,Aspect Sentiment Classification (ASC),The proposed modules are to be utilized on top of BERT for [[Aspect Sentiment Classification (ASC)]].,KEEP_TASK,well-defined scientific task
+60,7,s6.1,RESULT,proposed models,We show that applying the [[proposed models]] eliminates the need for further training of the BERT model.,REJECT,generic descriptive noise
+61,7,s6.1,RESULT,BERT model,We show that applying the proposed models eliminates the need for further training of the [[BERT model]].,KEEP_METHOD,concrete model or technique
+62,8,s1.1,BACKGROUND,Aspect-Based Sentiment Classification,[[Aspect-Based Sentiment Classification]] (ABSC) is the core technology for e-commerce websites.,KEEP_TASK,well-defined scientific task
+63,8,s1.2,BACKGROUND,sentiment extraction,ABSC offers business entities in-depth customer preference information through online review [[sentiment extraction]].,KEEP_TASK,well-defined scientific task
+64,8,s2.1,OBJECTIVE,Hybrid Bi-LSTM Framework,A [[Hybrid Bi-LSTM Framework]] is proposed in this paper.,KEEP_METHOD,concrete model or technique
+65,8,s2.2,METHOD,deep learning models,The Hybrid Bi-LSTM Framework integrates weak supervision with [[deep learning models]] to increase the accuracy of sentiment classification.,FAMILY,broad umbrella category
+66,8,s3.1,METHOD,aspect term extraction,The approach is based on [[aspect term extraction]].,KEEP_TASK,well-defined scientific task
+67,8,s3.2,METHOD,Snorkel-based methods,The approach uses weak labeling with [[Snorkel-based methods]].,KEEP_METHOD,concrete model or technique
+68,8,s3.3,METHOD,multi-model sentiment analysis method,The approach employs a [[multi-model sentiment analysis method]] known as HABSC (Hybrid Aspect-Based Sentiment Classification).,KEEP_METHOD,concrete model or technique
+69,8,s3.3,METHOD,HABSC,The approach employs a multi-model sentiment analysis method known as [[HABSC]] (Hybrid Aspect-Based Sentiment Classification).,KEEP_METHOD,concrete model or technique
+70,8,s4.1,METHOD,Hybrid Bi-LSTM model,"The study uses Amazon product review datasets to evaluate the performance difference between a [[Hybrid Bi-LSTM model]], the HABSC algorithm, and an ABSC DeBERT model in sentiment classification.",KEEP_METHOD,concrete model or technique
+71,8,s4.1,METHOD,HABSC algorithm,"The study uses Amazon product review datasets to evaluate the performance difference between a Hybrid Bi-LSTM model, the [[HABSC algorithm]], and an ABSC DeBERT model in sentiment classification.",KEEP_METHOD,concrete model or technique
+72,8,s4.1,METHOD,ABSC DeBERT model,"The study uses Amazon product review datasets to evaluate the performance difference between a Hybrid Bi-LSTM model, the HABSC algorithm, and an [[ABSC DeBERT model]] in sentiment classification.",KEEP_METHOD,concrete model or technique
+73,8,s5.1,RESULT,Hybrid Bi-LSTM,Experimental results indicate that [[Hybrid Bi-LSTM]] performs better than ABSC DeBERT.,KEEP_METHOD,concrete model or technique
+74,8,s5.1,RESULT,ABSC DeBERT,Experimental results indicate that Hybrid Bi-LSTM performs better than [[ABSC DeBERT]].,KEEP_METHOD,concrete model or technique
+75,8,s6.2,METHOD,ensemble-based sentiment analysis approach,"The [[ensemble-based sentiment analysis approach]] employs VADER, SentiWordNet, and BERT scoring.",KEEP_METHOD,concrete model or technique
+76,8,s6.2,METHOD,VADER,"The ensemble-based sentiment analysis approach employs [[VADER]], SentiWordNet, and BERT scoring.",KEEP_METHOD,concrete model or technique
+77,8,s6.2,METHOD,SentiWordNet,"The ensemble-based sentiment analysis approach employs VADER, [[SentiWordNet]], and BERT scoring.",KEEP_METHOD,concrete model or technique
+78,8,s6.2,METHOD,BERT scoring,"The ensemble-based sentiment analysis approach employs VADER, SentiWordNet, and [[BERT scoring]].",KEEP_METHOD,concrete model or technique
+79,9,s1.1,BACKGROUND,challenge of an exponential growth in the number of user comments,Major e-commerce platforms are facing the [[challenge of an exponential growth in the number of user comments]] in the era of big data.,REJECT,generic descriptive noise
+80,9,s2.1,BACKGROUND,urgent issue,Effectively utilizing user comments has become an [[urgent issue]].,REJECT,generic descriptive noise
+81,9,s3.1,BACKGROUND,Traditional manual statistical methods,[[Traditional manual statistical methods]] are no longer able to meet the demands for accuracy.,FAMILY,broad umbrella category
+82,9,s4.1,OBJECTIVE,artificial intelligence-based text mining techniques,The rise of [[artificial intelligence-based text mining techniques]] provides a new approach to address the problem of utilizing user comments.,FAMILY,broad umbrella category
+83,9,s4.1,OBJECTIVE,problem of utilizing user comments,The rise of artificial intelligence-based text mining techniques provides a new approach to address the [[problem of utilizing user comments]].,REJECT,generic descriptive noise
+84,9,s5.1,RESULT,deep learning analysis models,Building [[deep learning analysis models]] can uncover user preferences.,FAMILY,broad umbrella category
+85,9,s6.1,BACKGROUND,Text sentiment analysis,[[Text sentiment analysis]] is one of the important research directions in the field of text mining.,KEEP_TASK,well-defined scientific task
+86,9,s7.2,BACKGROUND,"machine learning, deep learning, and other artificial intelligence technologies","The basic idea of text sentiment analysis is to use [[machine learning, deep learning, and other artificial intelligence technologies]] to extract emotional features.",FAMILY,broad umbrella category
+87,9,s8.1,OBJECTIVE,deep learning-based sentiment analysis model,This article proposes a [[deep learning-based sentiment analysis model]].,KEEP_METHOD,concrete model or technique
+88,9,s8.2,METHOD,shared sentiment prediction layer,The proposed model includes a [[shared sentiment prediction layer]] used to transfer emotional knowledge between different aspect categories.,KEEP_METHOD,concrete model or technique
+89,9,s9.1,METHOD,Aspect Category Detection (ACD) classifier,The model consists of two parts: the [[Aspect Category Detection (ACD) classifier]] based on attention mechanism and the Aspect Category Sentiment Analysis (ACSA) classifier.,KEEP_METHOD,concrete model or technique
+90,9,s9.1,METHOD,Aspect Category Sentiment Analysis (ACSA) classifier,The model consists of two parts: the Aspect Category Detection (ACD) classifier based on attention mechanism and the [[Aspect Category Sentiment Analysis (ACSA) classifier]].,KEEP_METHOD,concrete model or technique
+91,9,s10.1,METHOD,attention mechanism,The ACD part generates word weights using [[attention mechanism]].,KEEP_METHOD,concrete model or technique
+92,10,s2.1,BACKGROUND,sentiment analysis,Traditional [[sentiment analysis]] gives reviews polarities.,KEEP_TASK,well-defined scientific task
+93,10,s3.1,OBJECTIVE,aspect-based sentiment analysis,Finding the relevant features is the goal of [[aspect-based sentiment analysis]].,KEEP_TASK,well-defined scientific task
+94,10,s4.1,METHOD,Lexicon-based methods,[[Lexicon-based methods]] are one of the methodologies for aspect-based sentiment analysis.,FAMILY,broad umbrella category
+95,10,s4.2,METHOD,Machine learning approaches,[[Machine learning approaches]] are one of the methodologies for aspect-based sentiment analysis.,FAMILY,broad umbrella category
+96,10,s4.3,METHOD,Deep learning tactics,[[Deep learning tactics]] are one of the methodologies for aspect-based sentiment analysis.,FAMILY,broad umbrella category
+97,10,s4.4,OBJECTIVE,lexicon-based methods,"This study will examine [[lexicon-based methods]], machine learning approaches, and deep learning tactics.",FAMILY,broad umbrella category
+98,10,s4.4,OBJECTIVE,machine learning approaches,"This study will examine lexicon-based methods, [[machine learning approaches]], and deep learning tactics.",FAMILY,broad umbrella category
+99,10,s4.4,OBJECTIVE,deep learning tactics,"This study will examine lexicon-based methods, machine learning approaches, and [[deep learning tactics]].",FAMILY,broad umbrella category
+100,10,s5.1,METHOD,Natural Language Processing (NLP),We use techniques from [[Natural Language Processing (NLP)]] to extract characteristics.,FAMILY,broad umbrella category
+101,10,s5.3,METHOD,Named Entity Recognition (NER),Techniques from Natural Language Processing (NLP) include [[Named Entity Recognition (NER)]] and dependency parsing.,KEEP_TASK,well-defined scientific task
+102,10,s5.3,METHOD,dependency parsing,Techniques from Natural Language Processing (NLP) include Named Entity Recognition (NER) and [[dependency parsing]].,KEEP_TASK,well-defined scientific task
+103,10,s5.4,METHOD,BERT,We use trained models like [[BERT]].,KEEP_METHOD,concrete model or technique
+104,10,s7.1,RESULT,recommendation systems,The findings of this study can be used to improve [[recommendation systems]].,KEEP_TASK,well-defined scientific task
+105,10,s7.2,RESULT,product reviews,The findings of this study can be used to examine [[product reviews]].,REJECT,generic descriptive noise
+106,10,s7.3,RESULT,understanding the preferences of their clients,The findings of this study can assist companies in precisely [[understanding the preferences of their clients]].,REJECT,generic descriptive noise
+107,11,s1.1,BACKGROUND,Aspect-based sentiment analysis,[[Aspect-based sentiment analysis]] (ABSA) aims to predict the sentiment polarities of the designated features or entities in text.,KEEP_TASK,well-defined scientific task
+108,11,s3.1,BACKGROUND,sentiment analysis subtask,Another type of text analysis is known as [[sentiment analysis subtask]].,REJECT,generic descriptive noise
+109,11,s3.2,BACKGROUND,ABSA,Another type of text analysis is known as [[ABSA]].,KEEP_TASK,well-defined scientific task
+110,11,s4.1,BACKGROUND,Deep learning methods,[[Deep learning methods]] have demonstrated efficacy in managing the intricacy of natural language.,FAMILY,broad umbrella category
+111,11,s5.1,BACKGROUND,Deep learning,[[Deep learning]] has become increasingly popular in many applications.,FAMILY,broad umbrella category
+112,11,s7.1,OBJECTIVE,Deep learning-based methods,[[Deep learning-based methods]] are probably going to have a big impact on how sentiment analysis apps develop in the future.,FAMILY,broad umbrella category
+113,11,s9.1,METHOD,ABSA models,Many state-of-the-art [[ABSA models]] pretrain on huge corpora to attain optimal performance.,FAMILY,broad umbrella category
+114,12,s2.1,OBJECTIVE,sentiment analysis methods,This survey provides a comprehensive review of [[sentiment analysis methods]].,FAMILY,broad umbrella category
+115,12,s2.2,BACKGROUND,lexicon-based approaches,The review covers the origins of sentiment analysis methods in [[lexicon-based approaches]].,FAMILY,broad umbrella category
+116,12,s2.3,BACKGROUND,classical machine learning methods,The review covers [[classical machine learning methods]].,FAMILY,broad umbrella category
+117,12,s2.4,BACKGROUND,deep learning architectures,The review covers [[deep learning architectures]].,FAMILY,broad umbrella category
+118,12,s2.5,BACKGROUND,pre-trained transformers,The review covers [[pre-trained transformers]].,FAMILY,broad umbrella category
+119,12,s3.1,OBJECTIVE,SA problem,We formalize the [[SA problem]] across multiple granularity levels.,KEEP_TASK,well-defined scientific task
+120,12,s3.3,METHOD,classification tasks,We present a taxonomy that encompasses [[classification tasks]].,REJECT,generic descriptive noise
+121,12,s3.4,METHOD,regression tasks,We present a taxonomy that encompasses [[regression tasks]].,REJECT,generic descriptive noise
+122,12,s3.5,METHOD,aspect-based sentiment analysis,We present a taxonomy that encompasses [[aspect-based sentiment analysis]] (ABSA) tasks.,KEEP_TASK,well-defined scientific task
+123,12,s3.6,METHOD,emotion detection tasks,We present a taxonomy that encompasses [[emotion detection tasks]].,KEEP_TASK,well-defined scientific task
+124,12,s3.7,METHOD,stance detection tasks,We present a taxonomy that encompasses [[stance detection tasks]].,KEEP_TASK,well-defined scientific task
+125,13,s1.1,BACKGROUND,aspect-based sentiment analysis,Existing works for [[aspect-based sentiment analysis]] (ABSA) have adopted a unified approach.,KEEP_TASK,well-defined scientific task
+126,13,s1.2,BACKGROUND,unified approach,The [[unified approach]] allows the interactive relations among subtasks.,REJECT,generic descriptive noise
+127,13,s2.1,BACKGROUND,methods,We observe that these [[methods]] tend to predict polarities based on the literal meaning of aspect and opinion terms.,REJECT,generic descriptive noise
+128,13,s5.1,OBJECTIVE,Deep Contextualized Relation-Aware Network,We propose [[Deep Contextualized Relation-Aware Network]] (DCRAN).,KEEP_METHOD,concrete model or technique
+129,13,s5.2,METHOD,DCRAN,[[DCRAN]] allows interactive relations among subtasks with deep contextual information.,KEEP_METHOD,concrete model or technique
+130,13,s6.1,METHOD,self-supervised strategies,We design novel [[self-supervised strategies]] for ABSA.,FAMILY,broad umbrella category
+131,14,s2.1,BACKGROUND,Graph convolutional networks (GCNs),[[Graph convolutional networks (GCNs)]] are widely utilized for sentimental feature extraction.,KEEP_METHOD,concrete model or technique
+132,14,s2.1,BACKGROUND,sentimental feature extraction,Graph convolutional networks (GCNs) are widely utilized for [[sentimental feature extraction]].,KEEP_TASK,well-defined scientific task
+133,14,s2.2,BACKGROUND,GCNs,The naive application of [[GCNs]] for syntactic feature extraction can compromise information preservation.,KEEP_METHOD,concrete model or technique
+134,14,s3.1,OBJECTIVE,edge-enhanced GCN,"This study introduces an innovative [[edge-enhanced GCN]], named SentiSys, to navigate the syntactic graph while preserving intact feature information.",KEEP_METHOD,concrete model or technique
+135,14,s3.1,OBJECTIVE,SentiSys,"This study introduces an innovative edge-enhanced GCN, named [[SentiSys]], to navigate the syntactic graph while preserving intact feature information.",KEEP_METHOD,concrete model or technique
+136,14,s4.1,METHOD,bidirectional long short-term memory (Bi-LSTM) network,We first integrate a [[bidirectional long short-term memory (Bi-LSTM) network]].,KEEP_METHOD,concrete model or technique
+137,14,s4.2,METHOD,self-attention-based transformer,We integrate a [[self-attention-based transformer]].,KEEP_METHOD,concrete model or technique
+138,14,s6.1,METHOD,bidirectional GCN (Bi-GCN),A [[bidirectional GCN (Bi-GCN)]] with message passing is employed to encode relationships between entities.,KEEP_METHOD,concrete model or technique
+139,14,s7.1,METHOD,aspect-specific masking technique,Unnecessary information is filtered out using an [[aspect-specific masking technique]].,KEEP_METHOD,concrete model or technique
+140,14,s9.1,RESULT,aspect-based sentiment analysis,The experimental results demonstrate enhanced performance in [[aspect-based sentiment analysis]] with the use of SentiSys.,KEEP_TASK,well-defined scientific task
+141,15,s1.1,BACKGROUND,Aspect-based sentiment analysis,[[Aspect-based sentiment analysis]] seeks to determine sentiment with a high level of detail.,KEEP_TASK,well-defined scientific task
+142,15,s2.1,BACKGROUND,Graph convolutional networks (GCNs),[[Graph convolutional networks (GCNs)]] are commonly used for extracting sentiment features.,KEEP_METHOD,concrete model or technique
+143,15,s2.2,BACKGROUND,GCNs,The straightforward use of [[GCNs]] in syntactic feature extraction can lead to a loss of crucial information.,KEEP_METHOD,concrete model or technique
+144,15,s3.1,OBJECTIVE,edge-enhanced GCN,"This paper presents a novel [[edge-enhanced GCN]], called EEGCN.",KEEP_METHOD,concrete model or technique
+145,15,s3.1,OBJECTIVE,EEGCN,"This paper presents a novel edge-enhanced GCN, called [[EEGCN]].",KEEP_METHOD,concrete model or technique
+146,15,s4.1,METHOD,bidirectional long short-term memory (Bi-LSTM) network,We incorporate a [[bidirectional long short-term memory (Bi-LSTM) network]] alongside a self-attention-based transformer for effective text encoding.,KEEP_METHOD,concrete model or technique
+147,15,s4.1,METHOD,self-attention-based transformer,We incorporate a bidirectional long short-term memory (Bi-LSTM) network alongside a [[self-attention-based transformer]] for effective text encoding.,KEEP_METHOD,concrete model or technique
+148,15,s4.2,METHOD,Bi-LSTM,The incorporation of [[Bi-LSTM]] ensures the retention of long-range dependencies.,KEEP_METHOD,concrete model or technique
+149,15,s5.1,METHOD,bidirectional GCN (Bi-GCN),A [[bidirectional GCN (Bi-GCN)]] with message passing captures the relationships between entities.,KEEP_METHOD,concrete model or technique
+150,15,s6.1,RESULT,aspect-based sentiment analysis,Extensive evaluations and ablation studies on four benchmark datasets show that EEGCN significantly enhances [[aspect-based sentiment analysis]].,KEEP_TASK,well-defined scientific task
+151,16,s7.1,METHOD,LSTM with GCN,We assumed a model using [[LSTM with GCN]] to distinguish engagers' review opinions under various aspects.,KEEP_METHOD,concrete model or technique
+152,16,s8.1,RESULT,LSTM+GCN,The proposed model [[LSTM+GCN]] shows better performance than other models in terms of 4% with precision.,KEEP_METHOD,concrete model or technique
+153,17,s1.1,BACKGROUND,Aspect-based sentiment analysis,[[Aspect-based sentiment analysis]] (ABSA) is to predict the sentiment polarity towards a particular aspect in a sentence.,KEEP_TASK,well-defined scientific task
+154,17,s2.1,BACKGROUND,this task,"Recently, [[this task]] has been widely addressed by the neural attention mechanism.",REJECT,generic descriptive noise
+155,17,s2.1,BACKGROUND,neural attention mechanism,"Recently, this task has been widely addressed by the [[neural attention mechanism]].",KEEP_METHOD,concrete model or technique
+156,17,s5.1,OBJECTIVE,hard-selection approach,"In this paper, we propose an alternative [[hard-selection approach]].",KEEP_METHOD,concrete model or technique
+157,17,s6.2,METHOD,pre-trained BERT model,We learn the long-term dependencies within the sentence by leveraging the [[pre-trained BERT model]].,KEEP_METHOD,concrete model or technique
+158,17,s7.1,METHOD,self-critical reinforcement learning,We further detect the opinion snippet by [[self-critical reinforcement learning]].,KEEP_METHOD,concrete model or technique
+159,17,s8.2,RESULT,soft-selection approaches,Experimental results prove that our hard-selection approach outperforms [[soft-selection approaches]] when handling multi-aspect sentences.,KEEP_METHOD,concrete model or technique
+160,18,s2.1,BACKGROUND,Aspect-based sentiment analysis,[[Aspect-based sentiment analysis]] (ABSA) can be used to find in-depth information from a review.,KEEP_TASK,well-defined scientific task
+161,18,s4.1,BACKGROUND,ABSA,Previous research has developed [[ABSA]].,KEEP_TASK,well-defined scientific task
+162,18,s5.1,METHOD,graph-based and semi-supervised approach,This research used a [[graph-based and semi-supervised approach]] to improve ABSA.,FAMILY,broad umbrella category
+163,18,s6.1,METHOD,GCN and GRN methods,[[GCN and GRN methods]] are used to detect aspect and opinion relationships.,KEEP_METHOD,concrete model or technique
+164,18,s7.1,METHOD,CNN and RNN methods,[[CNN and RNN methods]] are used to improve sentiment classification.,KEEP_METHOD,concrete model or technique
+165,18,s8.1,METHOD,semi-supervised model,A [[semi-supervised model]] was used to overcome the limitations of labeled data.,FAMILY,broad umbrella category
+166,19,s1.1,BACKGROUND,Aspect-based sentiment analysis (ABSA),[[Aspect-based sentiment analysis (ABSA)]] typically requires in-domain annotated data for supervised training/fine-tuning.,KEEP_TASK,well-defined scientific task
+167,19,s1.1,BACKGROUND,supervised training/fine-tuning,Aspect-based sentiment analysis (ABSA) typically requires in-domain annotated data for [[supervised training/fine-tuning]].,FAMILY,broad umbrella category
+168,19,s2.1,BACKGROUND,ABSA,It is a big challenge to scale [[ABSA]] to a large number of new domains.,KEEP_TASK,well-defined scientific task
+169,19,s3.1,OBJECTIVE,zero-shot ABSA,This paper aims to train a unified model that can perform [[zero-shot ABSA]] without using any annotated data for a new domain.,KEEP_TASK,well-defined scientific task
+170,19,s4.1,METHOD,contrastive post-training,We propose a method called [[contrastive post-training]] on review Natural Language Inference (CORN).,KEEP_METHOD,concrete model or technique
+171,19,s5.1,METHOD,ABSA tasks,Later [[ABSA tasks]] can be cast into NLI for zero-shot transfer.,KEEP_TASK,well-defined scientific task
+172,19,s5.1,METHOD,NLI,Later ABSA tasks can be cast into [[NLI]] for zero-shot transfer.,KEEP_TASK,well-defined scientific task
+173,19,s6.1,METHOD,CORN,We evaluate [[CORN]] on ABSA tasks.,KEEP_METHOD,concrete model or technique
+174,19,s6.2,METHOD,aspect extraction (AE),The ABSA tasks range from [[aspect extraction (AE)]] to aspect sentiment classification (ASC) to end-to-end aspect-based sentiment analysis (E2E ABSA).,KEEP_TASK,well-defined scientific task
+175,19,s6.2,METHOD,aspect sentiment classification (ASC),The ABSA tasks range from aspect extraction (AE) to [[aspect sentiment classification (ASC)]] to end-to-end aspect-based sentiment analysis (E2E ABSA).,KEEP_TASK,well-defined scientific task
+176,19,s6.2,METHOD,end-to-end aspect-based sentiment analysis (E2E ABSA),The ABSA tasks range from aspect extraction (AE) to aspect sentiment classification (ASC) to [[end-to-end aspect-based sentiment analysis (E2E ABSA)]].,KEEP_TASK,well-defined scientific task
+177,20,s1.1,BACKGROUND,Aspect-Based Sentiment Analysis (ABSA),[[Aspect-Based Sentiment Analysis (ABSA)]] aims to identify terms or multiword expressions (MWEs) on which sentiments are expressed.,KEEP_TASK,well-defined scientific task
+178,20,s2.1,BACKGROUND,supervised models,The development of [[supervised models]] has been at the forefront of research in this area.,FAMILY,broad umbrella category
+179,20,s6.1,OBJECTIVE,hybrid approach,We propose a [[hybrid approach]] for Aspect Based Sentiment Analysis using transfer learning.,REJECT,generic descriptive noise
+180,20,s6.1,OBJECTIVE,Aspect Based Sentiment Analysis,We propose a hybrid approach for [[Aspect Based Sentiment Analysis]] using transfer learning.,KEEP_TASK,well-defined scientific task
+181,20,s6.1,OBJECTIVE,transfer learning,We propose a hybrid approach for Aspect Based Sentiment Analysis using [[transfer learning]].,FAMILY,broad umbrella category
+182,20,s8.1,METHOD,syntactic dependency structures,We utilise [[syntactic dependency structures]] of sentences to complement the annotations generated by LLMs.,KEEP_METHOD,concrete model or technique
+183,20,s9.2,RESULT,aspect term extraction,The experimentation demonstrates the efficacy of our hybrid method for the tasks of [[aspect term extraction]].,KEEP_TASK,well-defined scientific task
+184,20,s9.3,RESULT,aspect sentiment classification,The experimentation demonstrates the efficacy of our hybrid method for the task of [[aspect sentiment classification]].,KEEP_TASK,well-defined scientific task
+185,20,s10.2,OTHER,Syntactic Parsing,Keywords include [[Syntactic Parsing]].,KEEP_TASK,well-defined scientific task

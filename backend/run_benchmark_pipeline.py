@@ -140,6 +140,18 @@ class BenchmarkProgressLogger:
         pass
 
 
+def load_saved_extraction(store: SQLiteReportStore, question: str):
+    """(units, concepts) of the newest report for this question in `store`, or None (OQ-24)."""
+    wanted = question.strip().lower()
+    matches = [s for s in store.list_reports(limit=10_000) if s.question.strip().lower() == wanted]
+    if not matches:
+        return None
+    report = store.get(max(matches, key=lambda s: s.created_at).id)
+    if report is None or not report.units:
+        return None
+    return report.units, report.concepts
+
+
 async def process_single_question(
     pipeline: ResearchPipeline,
     store: SQLiteReportStore,
@@ -148,6 +160,7 @@ async def process_single_question(
     total_count: int,
     max_retries: int = 1,
     pipeline_mode: Literal["full", "flat"] = "full",
+    extraction_store: Optional[SQLiteReportStore] = None,
 ) -> Optional[ResearchReport]:
     """Execute a single benchmark question with automatic retry capability."""
     q_id = question_item.get("id", f"Q{current_idx:02d}")
@@ -159,6 +172,13 @@ async def process_single_question(
     print(f"  Question: \"{question_text}\"")
 
     total_attempts = 1 + max_retries
+
+    saved_extraction = None
+    if extraction_store is not None:
+        saved_extraction = load_saved_extraction(extraction_store, question_text)
+        if saved_extraction is None:
+            print(f"  ❌ {q_id}: no saved extraction for this question in the extraction database.")
+            return None
 
     for attempt in range(1, total_attempts + 1):
         if attempt > 1:
@@ -173,6 +193,7 @@ async def process_single_question(
                 question=question_text,
                 status=logger.on_status,
                 pipeline_mode=pipeline_mode,
+                saved_extraction=saved_extraction,
             )
 
             # Persist to SQLite database
@@ -202,6 +223,7 @@ async def run_benchmark_batch(
     skip_existing: bool = False,
     arm: str = "vera-core",
     papers_file: Optional[str] = None,
+    extraction_db: Optional[str] = None,
 ) -> None:
     """Run sequential benchmark questions through the research pipeline in the given arm."""
     questions = load_questions(questions_file, start_id, limit)
@@ -222,6 +244,9 @@ async def run_benchmark_batch(
     pipeline = ResearchPipeline(settings, search_agent=GivenPapersSearch(papers_file) if papers_file else None)
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     store = SQLiteReportStore(db_path)
+    extraction_store = SQLiteReportStore(extraction_db) if extraction_db else None
+    if extraction_store is not None:
+        print(f"Extraction reused from {extraction_db} (P0c-P3 are not run).")
 
     # Collect existing questions if skip_existing is enabled
     existing_questions: set[str] = set()
@@ -254,6 +279,7 @@ async def run_benchmark_batch(
             total_count=total,
             max_retries=max_retries,
             pipeline_mode="flat" if arm == "writer-flat" else "full",
+            extraction_store=extraction_store,
         )
 
         if result is not None:
@@ -314,6 +340,11 @@ def main() -> None:
         help="JSON {question: [Paper]} (scripts/oarw_prepare.py): use these papers instead of the search.",
     )
     parser.add_argument(
+        "--extraction-db",
+        default=None,
+        help="SQLite database of an earlier vera-core run: reuse its units, roles, mentions and concepts per question (OQ-24) instead of recomputing P0c-P3. Needs the same papers (--papers-file).",
+    )
+    parser.add_argument(
         "--search-only",
         action="store_true",
         help="Chỉ chạy bước tìm kiếm cho từng câu hỏi (N=20) và ghi số bài có abstract; không chạy phần còn lại.",
@@ -365,6 +396,7 @@ def main() -> None:
             skip_existing=args.skip_existing,
             arm=args.arm,
             papers_file=args.papers_file,
+            extraction_db=args.extraction_db,
         )
     )
 
