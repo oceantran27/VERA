@@ -97,6 +97,7 @@ def main() -> None:
     parser.add_argument("--n", type=int, required=True, help="papers to draw from the eligible ones")
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--out-dir", default="data/oarw/sample")
+    parser.add_argument("--exclude-questions", help="questions.json whose oarw_id targets are removed before drawing (keeps a test sample disjoint from dev)")
     args = parser.parse_args()
 
     columns = ["id", "title", "abstract", "related_work", "referenced", "bibliography", "fields_of_study", "year"]
@@ -105,6 +106,11 @@ def main() -> None:
         (r for r in rows if MIN_REFERENCED <= len(r["referenced"]) <= MAX_REFERENCED and r["title"] and abstract_text({"hierarchy": r["abstract"]})),
         key=lambda r: r["id"],
     )
+    if args.exclude_questions:
+        excluded = {str(item["oarw_id"]) for item in json.loads(Path(args.exclude_questions).read_text(encoding="utf-8"))}
+        before = len(eligible)
+        eligible = [r for r in eligible if str(r["id"]) not in excluded]
+        print(f"Excluded {before - len(eligible)} targets listed in {args.exclude_questions}")
     sample = random.Random(args.seed).sample(eligible, args.n)
     print(f"Eligible: {len(eligible)} of {len(rows)} (cited papers {MIN_REFERENCED}-{MAX_REFERENCED}); drew {len(sample)} with seed {args.seed}")
 

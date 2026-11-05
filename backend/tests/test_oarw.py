@@ -62,3 +62,17 @@ def test_given_papers_search_returns_the_papers_of_the_question_and_respects_the
     results = asyncio.run(search.run("the question", limit=5))
 
     assert [p.id for p in results.papers] == [p.id for p in papers[:5]]
+
+
+def test_exclude_questions_keeps_the_test_sample_disjoint_from_dev(tmp_path) -> None:
+    import subprocess
+
+    dev_dir, test_dir = tmp_path / "dev", tmp_path / "test"
+    run = lambda *args: subprocess.run([sys.executable, str(BACKEND / "scripts" / "oarw_prepare.py"), *args], cwd=BACKEND, check=True, capture_output=True, text=True)  # noqa: E731
+    run("--n", "10", "--seed", "1", "--out-dir", str(dev_dir))
+    run("--n", "20", "--seed", "1", "--exclude-questions", str(dev_dir / "questions.json"), "--out-dir", str(test_dir))
+    dev = {q["oarw_id"] for q in json.loads((dev_dir / "questions.json").read_text(encoding="utf-8"))}
+    test = {q["oarw_id"] for q in json.loads((test_dir / "questions.json").read_text(encoding="utf-8"))}
+
+    assert len(dev) == 10 and len(test) == 20
+    assert not dev & test
