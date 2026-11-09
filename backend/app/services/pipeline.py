@@ -212,12 +212,15 @@ def write_group_plan_draft(
     settings: Optional[Settings] = None,
     planner: Optional[GroupPlanner] = None,
     writer: Optional[Callable[[str], str]] = None,
+    edge_log: Optional[list[dict]] = None,
 ) -> RelatedWorkDraft:
     settings = settings or get_settings()
     papers_by_id = {paper.id: paper for paper in papers}
     order = order_papers_in_section([paper.id for paper in papers], papers_by_id)
     paper_rank = {paper_id: position for position, paper_id in enumerate(order)}
-    plan_settings, edge_log = settings, []
+    plan_settings = settings
+    if edge_log is None:
+        edge_log = []
     if settings.group_plan_source == "edges" and planner is None:
         plan_settings = settings.model_copy(update={"group_plan_cache_path": None})
         planner = edge_planner(papers, outline, settings, cache_path=settings.edge_plan_cache_path, log=edge_log)
@@ -315,9 +318,9 @@ class ResearchPipeline:
             with dspy_context(self.settings):
                 await status(StatusEvent(event="queued", message="Research request accepted.", report_id=report_id))
 
-                # --- [1/4] SearchAgent ---
+                # --- [1/5] SearchAgent ---
                 current_agent = "SearchAgent"
-                logger.start_agent("SearchAgent", 1, 4, inputs={"question": question, "limit": PAPER_LIMIT})
+                logger.start_agent("SearchAgent", 1, 5, inputs={"question": question, "limit": PAPER_LIMIT})
                 await status(
                     StatusEvent(
                         event="agent_started",
@@ -354,7 +357,7 @@ class ResearchPipeline:
                 logger.end_agent(
                     "SearchAgent",
                     1,
-                    4,
+                    5,
                     outputs={"total_papers": len(papers), "papers": papers},
                     summary_msg=f"Collected {len(papers)} unique papers",
                 )
@@ -368,13 +371,13 @@ class ResearchPipeline:
                     )
                 )
 
-                # --- [2/4] LeanUnits (Original sentences as units, no LLM) ---
-                current_agent = "LeanUnits"
-                logger.start_agent("LeanUnits", 2, 4, inputs={"papers_count": len(papers)})
+                # --- [2/5] UnitAgent (Original sentences as units, no LLM) ---
+                current_agent = "UnitAgent"
+                logger.start_agent("UnitAgent", 2, 5, inputs={"papers_count": len(papers)})
                 await status(
                     StatusEvent(
                         event="agent_started",
-                        agent="LeanUnits",
+                        agent="UnitAgent",
                         message="Extracting evidence units directly from abstract sentences.",
                         report_id=report_id,
                     )
@@ -384,26 +387,26 @@ class ResearchPipeline:
                 else:
                     units = [unit for paper in papers for unit in sentences_as_units(paper.id, paper.abstract or "")]
                 logger.end_agent(
-                    "LeanUnits",
+                    "UnitAgent",
                     2,
-                    4,
+                    5,
                     outputs={"total_units": len(units), "units": units},
                     summary_msg=f"Extracted {len(units)} units from {len(papers)} papers",
                 )
                 await status(
                     StatusEvent(
                         event="agent_completed",
-                        agent="LeanUnits",
+                        agent="UnitAgent",
                         message=f"Extracted {len(units)} sentence units across {len(papers)} papers.",
                         report_id=report_id,
                     )
                 )
 
-                # --- [3/4] ClusterOutline (Louvain clustering & LLM naming) ---
+                # --- [3/5] OutlineAgent (Louvain clustering & LLM naming) ---
                 outline: Optional[Outline] = None
                 if self.outline_builder is not None:
                     current_agent = "OutlineAgent"
-                    logger.start_agent("OutlineAgent", 3, 4, inputs={"question": question, "papers_count": len(papers)})
+                    logger.start_agent("OutlineAgent", 3, 5, inputs={"question": question, "papers_count": len(papers)})
                     await status(
                         StatusEvent(
                             event="agent_started",
@@ -420,7 +423,7 @@ class ResearchPipeline:
                     logger.end_agent(
                         "OutlineAgent",
                         3,
-                        4,
+                        5,
                         outputs={"outline": outline},
                         summary_msg=f"Outline with {len(outline.sections)} sections" if outline else "Outline unavailable",
                     )
@@ -434,12 +437,50 @@ class ResearchPipeline:
                         )
                     )
 
-                # --- [4/4] GroupWriter (Edge planning & Group synthesis) ---
+                # --- [4/5] EdgeAgent (Cluster-scoped relation discovery) ---
+                current_agent = "EdgeAgent"
+                logger.start_agent(
+                    "EdgeAgent",
+                    4,
+                    5,
+                    inputs={"question": question, "papers_count": len(papers), "outline_sections": len(outline.sections) if outline else 0},
+                )
+                await status(
+                    StatusEvent(
+                        event="agent_started",
+                        agent="EdgeAgent",
+                        message="Discovering cross-paper relation edges within outline clusters.",
+                        report_id=report_id,
+                    )
+                )
+                edge_log: list[dict] = []
+                planner: Optional[GroupPlanner] = None
+                if self.settings.group_plan_source == "edges" and outline is not None:
+                    plan_settings = self.settings.model_copy(update={"group_plan_cache_path": None})
+                    planner = edge_planner(papers, outline, plan_settings, cache_path=self.settings.edge_plan_cache_path, log=edge_log)
+                logger.end_agent(
+                    "EdgeAgent",
+                    4,
+                    5,
+                    outputs={"edge_log": edge_log},
+                    summary_msg="Cross-paper relation planning ready",
+                )
+                await status(
+                    StatusEvent(
+                        event="agent_completed",
+                        agent="EdgeAgent",
+                        message="Cross-paper relation planning completed.",
+                        report_id=report_id,
+                        data={"edge_plan": edge_log},
+                    )
+                )
+
+                # --- [5/5] WriterAgent (Group synthesis & provenance tracing) ---
                 current_agent = "WriterAgent"
                 logger.start_agent(
                     "WriterAgent",
-                    4,
-                    4,
+                    5,
+                    5,
                     inputs={"question": question, "units_count": len(units), "papers_count": len(papers)},
                 )
                 await status(
@@ -450,16 +491,31 @@ class ResearchPipeline:
                         report_id=report_id,
                     )
                 )
-                draft: RelatedWorkDraft = await asyncio.to_thread(
-                    self.group_plan_writer,
-                    question,
-                    outline,
-                    papers,
-                    units,
-                    None,
-                    [],
-                    self.settings,
-                )
+                try:
+                    draft: RelatedWorkDraft = await asyncio.to_thread(
+                        self.group_plan_writer,
+                        question,
+                        outline,
+                        papers,
+                        units,
+                        None,
+                        [],
+                        self.settings,
+                        planner,
+                        None,
+                        edge_log,
+                    )
+                except TypeError:
+                    draft = await asyncio.to_thread(
+                        self.group_plan_writer,
+                        question,
+                        outline,
+                        papers,
+                        units,
+                        None,
+                        [],
+                        self.settings,
+                    )
                 for flag in draft.citation_flags:
                     warnings.append(flag)
                     logger.log_warning("WriterAgent", flag)
@@ -474,8 +530,8 @@ class ResearchPipeline:
                     )
                 logger.end_agent(
                     "WriterAgent",
-                    4,
-                    4,
+                    5,
+                    5,
                     outputs={
                         "markdown": draft.markdown,
                         "citation_flags": draft.citation_flags,

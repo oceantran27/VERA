@@ -1,4 +1,4 @@
-"""Group-plan writer steps (DEC-EVAL-21, arm A3-g): one LLM call proposes groups of sentence units from at least two
+"""P4 WriterAgent steps (DEC-EVAL-21): one LLM call proposes groups of sentence units from at least two
 papers that share one point; code repairs the answer, adds a single-paper sentence for every paper left out, orders
 the planned sentences under the outline sections and folds the writer's answer back into sections. The writer call and
 the assembly of the markdown live in `pipeline.py` (`write_group_plan_draft`)."""
@@ -1171,3 +1171,36 @@ def fold_group_output(
     )
     section_plan = [{"name": name} for name in sections]
     return folded, section_plan, flags
+
+
+class WriterAgent:
+    """P4 WriterAgent: Synthesizes multi-paper related work section and assemblies citation provenance."""
+
+    def __init__(self, settings: Optional[Settings] = None, writer: Optional[Callable[[str], str]] = None) -> None:
+        self.settings = settings
+        self.writer = writer
+
+    def run(
+        self,
+        question: str,
+        outline: Outline,
+        papers: list[Paper],
+        units: list[SentenceUnit],
+        planner: Optional[GroupPlanner] = None,
+        concepts: Optional[Any] = None,
+        open_gaps: Optional[list[Any]] = None,
+    ) -> Any:
+        from app.services.pipeline import write_group_plan_draft
+
+        return write_group_plan_draft(
+            question=question,
+            outline=outline,
+            papers=papers,
+            units=units,
+            concepts=concepts,
+            open_gaps=open_gaps,
+            settings=self.settings,
+            planner=planner,
+            writer=self.writer,
+        )
+

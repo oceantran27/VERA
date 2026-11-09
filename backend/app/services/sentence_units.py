@@ -16,6 +16,16 @@ def _unit(paper_id: str, sentence: SplitSentence, index: int, text: str) -> Sent
 
 
 def sentences_as_units(paper_id: str, abstract: str) -> list[SentenceUnit]:
-    """One unit per original sentence, no LLM (DEC-ARCH-35): the unit text is the sentence itself, so
-    the trace to the parent sentence is exact."""
+    """P1: One unit per original sentence, preserving 1:1 parent character offsets (DEC-ARCH-35)."""
     return [_unit(paper_id, sentence, 1, sentence.text) for sentence in split_abstract_into_sentences(abstract)]
+
+
+class UnitAgent:
+    """P1 UnitAgent: Extracts evidence sentence units directly from abstract text with exact provenance."""
+
+    def extract_units(self, paper_id: str, abstract: str) -> list[SentenceUnit]:
+        return sentences_as_units(paper_id, abstract)
+
+    def run(self, paper_id: str, abstract: str) -> list[SentenceUnit]:
+        return sentences_as_units(paper_id, abstract)
+

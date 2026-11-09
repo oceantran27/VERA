@@ -11,7 +11,7 @@ from app.llm import complete_text, parse_json_payload
 from app.models import EdgesDraft, GroupPlanDraft, GroupPlanItemDraft, Outline, Paper, PlanEdge
 from app.services.group_plan import GENERAL_CONTEXT_HEADING, MAX_PAPERS_PER_GROUP, _group_plan_settings
 
-# Cluster-scoped relation edges for the group writer (refactor plan Step 4b, arm `lean-edge`). One LLM call per outline
+# Cluster-scoped relation edges for P3 EdgeAgent. One LLM call per outline
 # section (a cluster of the paper-similarity graph) returns edges between its papers; code validates them and turns the
 # connected papers into the groups of the group-plan writer. The model returns paper labels, unit numbers and a relation
 # name only, so no model text is ever cited. DRAFT prompt: the author tunes it before any paid run; bump the version
@@ -382,3 +382,25 @@ def edge_planner(
         return draft
 
     return plan
+
+
+class EdgeAgent:
+    """P3 EdgeAgent: Discovers pairwise relations between papers inside each outline section."""
+
+    def __init__(self, settings: Optional[Settings] = None) -> None:
+        self.settings = settings
+
+    def plan_edges(
+        self,
+        papers: list[Paper],
+        outline: Outline,
+        settings: Optional[Settings] = None,
+        cache_path: Optional[str] = None,
+        log: Optional[list[dict]] = None,
+    ) -> GroupPlanner:
+        from app.config import get_settings
+
+        cfg = settings or self.settings or get_settings()
+        path = cache_path if cache_path is not None else cfg.edge_plan_cache_path
+        return edge_planner(papers, outline, cfg, cache_path=path, log=log)
+

@@ -399,3 +399,19 @@ async def build_cluster_outline(
 
 
 build_outline = build_cluster_outline
+
+
+class OutlineAgent:
+    """P2 OutlineAgent: Thematic community clustering and outline section naming."""
+
+    def __init__(self, settings: Optional[Settings] = None) -> None:
+        self.settings = settings
+
+    async def run(
+        self, question: str, papers: list[Paper], units: list[SentenceUnit], settings: Optional[Settings] = None
+    ) -> Outline:
+        from app.config import get_settings
+
+        cfg = settings or self.settings or get_settings()
+        return await build_cluster_outline(question, papers, units, cfg)
+
