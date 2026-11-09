@@ -32,7 +32,7 @@ from app.services.hierarchy_resolution import paper_concept_names, paper_relatio
 from app.utils.sentence_tokenizer import extract_citation_labels
 
 GROUP_PLAN_PROMPT_VERSION = "v9"
-GROUP_WRITER_PROMPT_VERSION = "v5"
+GROUP_WRITER_PROMPT_VERSION = "v6"
 GENERAL_CONTEXT_HEADING = "General context"  # heading of a planned sentence whose papers belong to no outline section
 GENERAL_CONTEXT_DEFINITION = "Papers that fit no thematic section."
 MAX_PAPERS_PER_GROUP = 5  # DEC-EVAL-21: 90th percentile of papers per multi-cited sentence in the human text (dev targets)
@@ -393,7 +393,7 @@ Write exactly one coherent, scholarly Related Work sentence for each item of the
 
 ### 4. INSTRUCTIONS (Do's & Don'ts)
 DO:
-1. [One Sentence Per Item]: Return exactly one sentence per item, under the item's `name`, in the exact order given. Keep it readable: about 40 words, and up to about 60 words for a group of 4 or 5 papers; if it grows longer, shorten the clauses instead of adding sentences.
+1. [One Sentence Per Item, Unless Split]: Return one sentence per item, under the item's `name`, in the exact order given, except when rule 9 tells you to split the item. Keep it readable: about 40 words, and up to about 60 words for a group of 4 or 5 papers; if it grows longer, shorten the clauses instead of adding sentences.
 2. [Mandatory & Complete In-Group Citation]:
    - For an item whose `kind` is not "single" (a group, which has a `point`): The generated sentence MUST cite EVERY paper listed in that item's `papers` array, except the papers you list in `omitted` (see rule 8), and MUST NOT cite any paper outside that item.
    - For an item whose `kind` is "single" (one paper, no `point`): The generated sentence MUST cite ONLY that paper.
@@ -421,11 +421,12 @@ DO:
 6. [Section Fit]: Choose which supported propositions to emphasize so the sentence fits the item's `section` and its definition. Do not restate the heading, and do not add facts that appear only in the section definition.
 7. [Chronology]: Use words such as "later" or "subsequent" only when the `year` values show the order or a unit says that one paper builds on another.
 8. [Omitting a Member]: If the units of a group member cannot support any clause of the sentence, do not cite that paper: list its label in the item's `omitted` list instead. Use this only when the units truly do not support the paper, never to avoid a hard clause; list only labels of this item, and keep at least one paper cited. Leave `omitted` empty or absent otherwise.
+9. [Split When the Units State No Relation]: A group is a suggestion from planning. Before you write it as one sentence, check the unit `text` of its papers: does at least one pair of cited papers assert the relationship that `kind` names, in the units themselves (the same method, the same problem or finding, one building on the other, or two different answers to one question that both units state)? If not, do NOT join the papers. Return one separate sentence per paper in `sentences`, in the order of the `papers` list, each citing ONLY its own paper, as for a `single` item. If only some papers are related, write one joint sentence for those and one separate sentence for each of the others. A split is a correct answer, not a failure: never write a connective ("while", "whereas", "although", "both", "similarly", "also") between papers whose units do not state a relationship. Every paper that is not in `omitted` must still be cited exactly once across the sentences of the item.
 
 DON'T:
 1. [NO Citation Masking]: NEVER place citations at the end of a multi-clause sentence (e.g. "... does X, whereas ... does Y [R1, R2]") when the clauses describe different papers. Placing `[R1, R2]` together is permitted ONLY for a `common_approach` statement that every cited paper's units assert in the same terms.
 2. [NO Over-Attribution (Feature Universalization)]: NEVER ascribe a capability, mechanism, or finding from one paper's units to another paper in the group. Any shared property asserted for the group must strictly belong to the deductive intersection of all member papers' units.
-3. [NO Connective-Only Pseudo-Synthesis]: NEVER join two independent papers solely by a grammatical connective ("and", "while", "whereas") without articulating a substantive conceptual or methodological relationship. Exceptions: for a `contrast` item, the contrast templates ("While [R1] ... [R1], [R2] ... [R2]") are allowed when the two clauses are set against each other on an axis that the `point` and the units both address; for a `same_problem` item, the shared problem named in the sentence is the relationship.
+3. [NO Connective-Only Pseudo-Synthesis]: NEVER join two independent papers solely by a grammatical connective ("and", "while", "whereas") without articulating a substantive conceptual or methodological relationship that the unit texts state. When the units do not state one, split the item (rule 9). Exceptions: for a `contrast` item, the contrast templates ("While [R1] ... [R1], [R2] ... [R2]") are allowed only when both units address the same axis and give different answers on it; for a `same_problem` item, the shared problem named in the sentence must itself appear in the units of every cited paper.
 4. [NO Unsubstantiated Hallucination (Evidence Primacy)]: State ONLY what the listed units assert. The item's `point` is strictly a thematic hint from planning; truth resides solely in the `text` of the `units`. If a detail in `point` is not asserted in the units, omit it completely. Never extrapolate or add external ungrounded facts.
 5. [NO Citation Leakage]: NEVER cite a paper that is not explicitly listed in the current item's `papers` array, and never cite a paper you listed in `omitted`.
 6. [NO Speculative Additions]: Do NOT invent research gaps, future directions, limitations, subjective evaluations, or benchmark numbers that are absent from the units.
@@ -434,7 +435,7 @@ DON'T:
 ### 5. CHAIN OF THOUGHT (Internal Verification)
 Execute the following 5-step verification process internally for each planned item before producing the output:
 1. Scope & Member Audit: Inspect `name`, `kind`, `section` and `papers`. Confirm whether this is a multi-paper group or a single-paper item (`kind` is "single"), and note all required citation labels (`[Rn]`).
-2. Evidence Mapping & Deductive Intersection: Read the `text` of the units for each paper. Reconcile the thematic hint `point` against the units, discarding any unasserted details. Identify the exact deductive intersection or comparative contrast supported by the units, and decide whether any member must be listed in `omitted`.
+2. Evidence Mapping & Deductive Intersection: Read the `text` of the units for each paper. Reconcile the thematic hint `point` against the units, discarding any unasserted details. Identify the exact deductive intersection or comparative contrast supported by the units, decide whether any member must be listed in `omitted`, and decide whether the units state the relationship of `kind`; if they do not, plan a split (rule 9) instead of a joint sentence.
 3. Sentence Drafting with Syntactic Framing: Select the appropriate syntactic template for `kind`. Formulate a single concise, academically rigorous sentence embodying the specified relation.
 4. Anti-Masking & Unit Grounding Audit:
    - Check that all member papers except the omitted ones are cited (zero under-citation).
@@ -445,7 +446,7 @@ Execute the following 5-step verification process internally for each planned it
 (Perform this verification silently; do NOT emit the reasoning steps or scratchpad in the output).
 
 ### 6. OUTPUT FORMAT
-Output ONLY a valid JSON list without markdown code fences (` ``` `), commentary, or trailing text. Adhere strictly to this schema (`omitted` is optional):
+Output ONLY a valid JSON list without markdown code fences (` ``` `), commentary, or trailing text. Adhere strictly to this schema (`omitted` is optional). `sentences` holds one entry for a joint sentence, or one entry per paper (or per related subset) for a split item:
 [
   {
     "name": "G1",
@@ -718,6 +719,50 @@ Output:
   }
 ]
 Note: R14's unit concerns news articles, not posts or tweets, so its units cannot support the shared problem named in the sentence. It is listed in `omitted` and not cited; the other two members are cited, each after its own clause.
+
+Example 7: Split When the Units State No Relation (contrast item whose units address different things)
+Input:
+[
+  {
+    "item": 1,
+    "name": "G1",
+    "kind": "contrast",
+    "point": "The papers differ in approach or findings.",
+    "section": "Retrieval and ranking",
+    "section_definition": "Methods that retrieve and rank documents.",
+    "papers": [
+      {
+        "label": "R15",
+        "title": "Cross-Encoder Re-ranking at Scale",
+        "year": 2021,
+        "units": [{"id": 40, "role": "BACKGROUND", "text": "Ranking models based on large language models greatly increase computational cost."}]
+      },
+      {
+        "label": "R16",
+        "title": "Contrastive Pre-training for Dense Retrieval",
+        "year": 2022,
+        "units": [{"id": 41, "role": "RESULT", "text": "Contrastive learning trains unsupervised dense retrievers that perform strongly in many retrieval settings."}]
+      }
+    ]
+  }
+]
+Output:
+[
+  {
+    "name": "G1",
+    "sentences": [
+      {
+        "text": "Ranking with large language models is reported to raise computational cost considerably [R15].",
+        "unit_ids": [40]
+      },
+      {
+        "text": "Contrastive learning is used to train unsupervised dense retrievers that perform strongly across retrieval settings [R16].",
+        "unit_ids": [41]
+      }
+    ]
+  }
+]
+Note: The two units address different things (the cost of ranking, the quality of dense retrieval); neither states how the papers differ on one axis, so the item is split instead of joined with "while".
 
 ### 8. STOP CONDITION
 Stop generation immediately after outputting the closing square bracket `]` of the JSON list. Do NOT output any markdown ticks, conversational commentary, or notes outside the JSON list.
@@ -1098,9 +1143,9 @@ def group_writer_plan(
 def fold_group_output(
     output: WriterOutputSchema, ordered: list[tuple[str, GroupPlanItem]], papers: list[Paper]
 ) -> tuple[WriterOutputSchema, list[dict], list[str]]:
-    """Fold the writer's sentences (one per item) into the outline sections. Keeps the first sentence of an item, tags
-    it with the item's relation kind and flags a sentence that cites a paper outside its item or leaves one of its
-    papers uncited. A member the writer declares `omitted` (its units could not support the sentence) is flagged
+    """Fold the writer's sentences into the outline sections. Keeps every sentence of an item (more than one only when
+    the writer split an item whose units state no relation, prompt rule 9), tags each with the item's relation kind and
+    flags a sentence set that cites a paper outside its item or leaves one of its papers uncited. A member the writer declares `omitted` (its units could not support the sentence) is flagged
     separately and is no longer expected to be cited, so citing it counts as leakage; omitting every member, or a label
     outside the item, is ignored with a flag. Returns the folded output, the section plan for the assembler and the
     flags."""
@@ -1119,9 +1164,8 @@ def fold_group_output(
             flags.append(f"Writer returned no sentence for planned sentence '{item.item_id}'.")
             continue
         if len(sentences) > 1:
-            flags.append(f"Writer returned {len(sentences)} sentences for '{item.item_id}'; kept the first.")
-        sentence = sentences[0]
-        cited = set(extract_citation_labels(sentence.text))
+            flags.append(f"Group split by the writer: {len(sentences)} sentences for '{item.item_id}'.")
+        cited = {label for sentence in sentences for label in extract_citation_labels(sentence.text)}
         expected = {label_of[paper_id] for paper_id in item.paper_ids}
         declared = set(omitted_of.get(item.item_id, []))
         if declared - expected:
@@ -1137,9 +1181,10 @@ def fold_group_output(
             flags.append(f"Group leakage: {sorted(cited - expected)} cited in '{item.item_id}' but not in that group.")
         if expected - cited:
             flags.append(f"Group member not cited: {sorted(expected - cited)} missing in '{item.item_id}'.")
-        sections.setdefault(heading, []).append(
-            {"text": sentence.text, "unit_ids": sentence.unit_ids, "relation": item.kind}
-        )
+        for sentence in sentences:
+            sections.setdefault(heading, []).append(
+                {"text": sentence.text, "unit_ids": sentence.unit_ids, "relation": item.kind}
+            )
     folded = WriterOutputSchema.model_validate(
         {"sections": [{"name": name, "sentences": sentences} for name, sentences in sections.items()]}
     )

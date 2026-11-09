@@ -961,6 +961,7 @@ def write_group_plan_draft(
                 "single_sentences": sum(item.kind == GROUP_PLAN_SINGLE for _, item in ordered),
                 "group_flags": len(group_flags),
                 "group_members_omitted": sum(flag.startswith("Group member omitted") for flag in group_flags),
+                "group_splits": sum(flag.startswith("Group split") for flag in group_flags),
             }
         )
         return draft

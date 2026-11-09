@@ -316,8 +316,9 @@ def test_rationale_mode_reaches_the_planner_prompt_and_the_cache_key(report, mon
 
 def test_writer_examples_obey_the_writer_rules():
     blocks = _example_blocks(GROUP_WRITER_PROMPT)
-    assert len(blocks) == 6
+    assert len(blocks) == 7
     omitted_seen = 0
+    splits_seen = 0
     for plan, answer in blocks:
         assert [entry["name"] for entry in answer] == [entry["name"] for entry in plan]
         assert WriterOutputSchema.model_validate(answer).sections
@@ -326,20 +327,26 @@ def test_writer_examples_obey_the_writer_rules():
             assert entry["section"]
             assert entry["kind"] in GROUP_PLAN_KINDS + (GROUP_PLAN_SINGLE,)
             assert (entry["kind"] == GROUP_PLAN_SINGLE) == ("point" not in entry)
-            assert len(out["sentences"]) == 1
-            sentence = out["sentences"][0]
+            sentences = out["sentences"]
+            assert sentences
             members = {paper["label"] for paper in entry["papers"]}
             omitted = set(out.get("omitted", []))
             omitted_seen += len(omitted)
             assert omitted <= members and omitted != members
-            assert set(extract_citation_labels(sentence["text"])) == members - omitted
+            cited = [label for sentence in sentences for label in extract_citation_labels(sentence["text"])]
+            assert set(cited) == members - omitted and len(cited) == len(set(cited))  # each paper once across the item
             unit_numbers = {unit["id"] for paper in entry["papers"] for unit in paper["units"]}
-            assert sentence["unit_ids"] and set(sentence["unit_ids"]) <= unit_numbers
             years = [paper["year"] for paper in entry["papers"] if "year" in paper]
             assert years == sorted(years)  # papers are listed oldest first
-            if re.search(r"\[R\d+(?:,\s*R\d+)+\]", sentence["text"]):  # a joint citation only for common_approach
-                assert entry["kind"] == "common_approach"
+            if len(sentences) > 1:  # a split item: no sentence joins papers, no connective between them
+                splits_seen += 1
+                assert all(len(set(extract_citation_labels(s["text"]))) == 1 for s in sentences)
+            for sentence in sentences:
+                assert sentence["unit_ids"] and set(sentence["unit_ids"]) <= unit_numbers
+                if re.search(r"\[R\d+(?:,\s*R\d+)+\]", sentence["text"]):  # a joint citation only for common_approach
+                    assert entry["kind"] == "common_approach"
     assert omitted_seen == 1  # exactly one example shows the escape hatch
+    assert splits_seen == 1  # exactly one example shows the split
 
 
 def test_sections_follow_the_outline_and_writer_plan_lists_only_chosen_units(report, tmp_path):
@@ -421,6 +428,22 @@ def test_omitted_member_is_flagged_separately_and_may_not_be_cited(report, tmp_p
     assert any("omitted every member" in f for f in fold(omitted=labels))
     assert any("outside the group" in f for f in fold(omitted=["R9999"]))
     assert WriterOutputSchema.model_validate([{"name": "G1", "sentences": [], "omitted": None}]).sections[0].omitted == []
+
+
+def test_split_item_keeps_every_sentence_and_is_flagged(report, tmp_path):
+    ordered, group, labels = _first_group(report, tmp_path)
+    if len(labels) < 2:
+        pytest.skip("the first group has a single paper")
+    sentences = [{"text": f"claim [{label}]", "unit_ids": [1]} for label in labels]
+    answer = WriterOutputSchema.model_validate([{"name": group.item_id, "sentences": sentences}])
+    folded, _, flags = fold_group_output(answer, ordered, report.papers)
+    assert any(f.startswith("Group split by the writer") and group.item_id in f for f in flags)
+    assert not any(f.startswith(("Group member not cited", "Group leakage")) for f in flags)
+    kept = [s for section in folded.sections for s in section.sentences]
+    assert [s.text for s in kept] == [s["text"] for s in sentences] and {s.relation for s in kept} == {group.kind}
+    # a split that drops one member is still flagged as missing
+    partial = WriterOutputSchema.model_validate([{"name": group.item_id, "sentences": sentences[:1]}])
+    assert any("Group member not cited" in f for f in fold_group_output(partial, ordered, report.papers)[2])
 
 
 def test_rationale_and_same_problem_survive_the_repair(report):
