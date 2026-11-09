@@ -3,7 +3,9 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-from app.models import GENERAL_CONTEXT_SECTION, Outline, OutlineSection, PaperAssignment
+import pytest
+
+from app.models import Outline, OutlineSection
 
 _SPEC = importlib.util.spec_from_file_location(
     "p10_leakage_baseline", Path(__file__).resolve().parents[1] / "scripts" / "p10_leakage_baseline.py"
@@ -13,17 +15,11 @@ _SPEC.loader.exec_module(_MODULE)
 paragraph_purity = _MODULE.paragraph_purity
 
 
-def _outline() -> Outline:
-    section = lambda name: OutlineSection(name=name, definition="d", criteria="c")
+def _outline(shared: tuple[str, ...] = ()) -> Outline:
+    """Sections A (p1, p2) and B (p3, p4); p5 is in no section. Papers in `shared` are also members of B."""
+    section = lambda name, ids: OutlineSection(name=name, definition="d", paper_ids=ids)
     return Outline(
-        sections=[section("A"), section("B")],
-        assignments=[
-            PaperAssignment(paper_id="p1", primary_section="A"),
-            PaperAssignment(paper_id="p2", primary_section="A"),
-            PaperAssignment(paper_id="p3", primary_section="B"),
-            PaperAssignment(paper_id="p4", primary_section="B"),
-            PaperAssignment(paper_id="p5", primary_section=GENERAL_CONTEXT_SECTION),
-        ],
+        sections=[section("A", ["p1", "p2"]), section("B", [*shared, "p3", "p4"])],
     )
 
 
@@ -41,8 +37,15 @@ def test_mixed_paragraph_counts_the_minority_as_deviating() -> None:
     markdown = "A text [R1] [R2] and one from B [R3].\n\nOnly background [R5]."
     result = paragraph_purity(markdown, _outline(), LABELS)
 
-    assert result["paragraphs"] == 2 and result["citations"] == 4
-    assert result["deviating_citations"] == 1 and result["purity"] == 0.75
+    # [R5] is in no section: its paragraph has no citation to judge and is skipped
+    assert result["paragraphs"] == 1 and result["citations"] == 3
+    assert result["deviating_citations"] == 1 and result["purity"] == pytest.approx(2 / 3)
+
+
+def test_a_paper_in_two_sections_deviates_from_neither() -> None:
+    result = paragraph_purity("Shared [R1] with [R3] and [R4].", _outline(shared=("p1",)), LABELS)
+
+    assert result == {"paragraphs": 1, "citations": 3, "deviating_citations": 0, "purity": 1.0}
 
 
 def test_paragraph_without_known_citations_is_skipped() -> None:

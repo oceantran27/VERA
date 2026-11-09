@@ -17,7 +17,6 @@ from typing import Callable, Optional
 from app.config import Settings
 from app.llm import complete_text, parse_json_payload
 from app.models import (
-    GENERAL_CONTEXT_SECTION,
     GROUP_PLAN_KINDS,
     GROUP_PLAN_SINGLE,
     CanonicalConcept,
@@ -34,6 +33,7 @@ from app.utils.sentence_tokenizer import extract_citation_labels
 
 GROUP_PLAN_PROMPT_VERSION = "v9"
 GROUP_WRITER_PROMPT_VERSION = "v5"
+GENERAL_CONTEXT_HEADING = "General context"  # heading of a planned sentence whose papers belong to no outline section
 GENERAL_CONTEXT_DEFINITION = "Papers that fit no thematic section."
 MAX_PAPERS_PER_GROUP = 5  # DEC-EVAL-21: 90th percentile of papers per multi-cited sentence in the human text (dev targets)
 GROUP_PLAN_ATTEMPTS = 2
@@ -785,14 +785,17 @@ def build_unit_cards(
 ) -> tuple[list[dict], dict[str, str], dict[int, str]]:
     """Per-paper cards the planner and the writer both read. Unit numbers 1..M are global; they map back to the unit
     id (`int_map`, ids repeat across papers) and to the paper (`paper_of_number`). A paper without units has no card.
-    Besides label, title and units a card carries hints for the planner: the publication year, the primary outline
-    section, the Method and Task concept names of the paper and its grid relations to other papers (`related`); the
+    Besides label, title and units a card carries hints for the planner: the publication year, the first outline
+    section that holds the paper, the Method and Task concept names of the paper and its grid relations to other papers (`related`); the
     hints are never evidence."""
 
     by_paper: dict[str, list[SentenceUnit]] = {}
     for unit in units:
         by_paper.setdefault(unit.paper_id, []).append(unit)
-    primary = {a.paper_id: a.primary_section for a in outline.assignments} if outline else {}
+    first_section: dict[str, str] = {}  # the first outline section that holds the paper (a paper may be in several)
+    for section in outline.sections if outline else []:
+        for paper_id in section.paper_ids:
+            first_section.setdefault(paper_id, section.name)
     names = paper_concept_names(units, concepts) if concepts else {}
     label_of = {paper.id: f"R{index}" for index, paper in enumerate(papers, start=1)}
     related: dict[str, list[dict]] = {}
@@ -820,7 +823,7 @@ def build_unit_cards(
         if paper.year is not None:
             card["year"] = paper.year
         if outline:
-            card["section"] = primary.get(paper.id, GENERAL_CONTEXT_SECTION)
+            card["section"] = first_section.get(paper.id, GENERAL_CONTEXT_HEADING)
         if names.get(paper.id, {}).get("methods"):
             card["methods"] = names[paper.id]["methods"]
         if names.get(paper.id, {}).get("tasks"):
@@ -1036,15 +1039,19 @@ def plan_group_items(
 def assign_sections(
     items: list[GroupPlanItem], outline: Outline, paper_rank: dict[str, int]
 ) -> list[tuple[str, GroupPlanItem]]:
-    """Heading of each planned sentence: the outline section that holds most of its papers (ties go to the earlier
-    section, "General context" last). Items follow the section order, then the reading order of their first paper."""
+    """Heading of each planned sentence: the outline section that holds most of its papers (a paper counts for every
+    section it belongs to; ties go to the earlier section; papers in no section count for "General context", which
+    comes last). Items follow the section order, then the reading order of their first paper."""
 
     section_index = {section.name: index for index, section in enumerate(outline.sections)}
-    section_index[GENERAL_CONTEXT_SECTION] = len(outline.sections)
-    primary = {a.paper_id: a.primary_section for a in outline.assignments}
+    section_index[GENERAL_CONTEXT_HEADING] = len(outline.sections)
+    homes: dict[str, list[str]] = {}
+    for section in outline.sections:
+        for paper_id in section.paper_ids:
+            homes.setdefault(paper_id, []).append(section.name)
 
     def heading(item: GroupPlanItem) -> str:
-        counts = Counter(primary.get(paper_id, GENERAL_CONTEXT_SECTION) for paper_id in item.paper_ids)
+        counts = Counter(name for paper_id in item.paper_ids for name in homes.get(paper_id, [GENERAL_CONTEXT_HEADING]))
         return min(counts, key=lambda name: (-counts[name], section_index.get(name, len(section_index))))
 
     placed = [(heading(item), item) for item in items]
@@ -1068,7 +1075,7 @@ def group_writer_plan(
     paper_of = {paper.id: paper for paper in papers}
     entry_of = {entry["id"]: entry for card in cards for entry in card["units"]}
     definition_of = {section.name: section.definition for section in outline.sections} if outline else {}
-    definition_of[GENERAL_CONTEXT_SECTION] = GENERAL_CONTEXT_DEFINITION
+    definition_of[GENERAL_CONTEXT_HEADING] = GENERAL_CONTEXT_DEFINITION
     plan: list[dict] = []
     for number, (heading, item) in enumerate(ordered, start=1):
         entry: dict = {"item": number, "name": item.item_id, "kind": item.kind}
@@ -1136,5 +1143,5 @@ def fold_group_output(
     folded = WriterOutputSchema.model_validate(
         {"sections": [{"name": name, "sentences": sentences} for name, sentences in sections.items()]}
     )
-    section_plan = [{"name": name, "max_sentences": len(sentences)} for name, sentences in sections.items()]
+    section_plan = [{"name": name} for name in sections]
     return folded, section_plan, flags

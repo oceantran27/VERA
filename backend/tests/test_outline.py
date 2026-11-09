@@ -1,270 +1,129 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
+from typing import Optional
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from pydantic import ValidationError
 
 from app.config import Settings
 from app.models import (
-    GENERAL_CONTEXT_SECTION,
-    AssignmentDraft,
+    BACKGROUND_SECTION_DEFINITION,
+    BACKGROUND_SECTION_NAME,
     Outline,
-    OutlinePlan,
+    OutlineDraft,
+    OutlinePaperDraft,
+    OutlineParagraphDraft,
     OutlineSection,
     Paper,
-    PaperAssignment,
-    PaperGroupDraft,
-    PaperGroupingDraft,
-    PartitionDraft,
-    PartitionGroupDraft,
     RelatedWorkDraft,
     SearchResults,
+    SentenceUnit,
 )
-from app.services import outline as outline_module
 from app.services.outline import (
-    OUTLINE_PARTITION_PROMPT,
-    OUTLINE_PLANNER_PROMPT,
+    EXCLUDED_ROLES,
+    OUTLINE_ATTEMPTS,
+    OUTLINE_PROMPT,
     OUTLINE_PROMPT_VERSION,
-    PAPER_ASSIGNMENT_PROMPT,
-    PARTITION_PROMPT_VERSION,
-    _build_assigner_prompt,
-    _build_partition_prompt,
-    _build_planner_prompt,
-    _outline_cache_key,
-    _partition_cache_key,
+    OutlineCoverageError,
+    background_empty,
+    missing_numbers,
+    _build_prompt,
     build_outline,
-    build_partition_outline,
-    group_papers,
-    repair_groups,
-    repair_partition,
+    repair_outline,
+    _outline_cache_key,
+    build_paper_cards,
 )
 from app.services.pipeline import ResearchPipeline
 
-
-def _section(name: str) -> OutlineSection:
-    return OutlineSection(name=name, definition=f"{name} definition", criteria=f"{name} criteria")
-
-
-def _papers(count: int = 10) -> list[Paper]:
-    return [Paper(id=f"p{i}", title=f"Paper {i}", abstract=f"Abstract {i}", source="arxiv") for i in range(count)]
-
-
-def _settings(tmp_path, **extra) -> Settings:
-    return Settings(llm_api_key="test-key", outline_cache_path=str(tmp_path / "outlines.json"), **extra)
-
-
-TRUTH = {
-    **{f"p{i}": "A" for i in range(0, 4)},
-    **{f"p{i}": "B" for i in range(4, 7)},
-    **{f"p{i}": "C" for i in range(7, 9)},
-    "p9": GENERAL_CONTEXT_SECTION,
-}
-
-
-def _planner(names=("A", "B", "C")):
-    def plan(question, papers, max_sections) -> OutlinePlan:
-        return OutlinePlan(sections=[_section(name) for name in names])
-
-    return plan
-
-
-def _assigner(overrides=None, secondary=None):
-    """Return TRUTH unless overrides[(first_section_name, paper_id)] says otherwise."""
-    overrides = overrides or {}
-    secondary = secondary or {}
-    calls: list[tuple[str, str]] = []
-
-    def assign(question, sections, paper) -> AssignmentDraft:
-        calls.append((sections[0].name, paper.id))
-        primary = overrides.get((sections[0].name, paper.id), TRUTH[paper.id])
-        return AssignmentDraft(primary_section=primary, secondary_sections=secondary.get(paper.id, []))
-
-    assign.calls = calls  # type: ignore[attr-defined]
-    return assign
-
-
-# --- DTO validation ---
-
-
-def test_outline_requires_two_papers_per_section() -> None:
-    assignments = [PaperAssignment(paper_id="p0", primary_section="A"), PaperAssignment(paper_id="p1", primary_section="B")]
-    with pytest.raises(ValidationError, match="fewer than 2"):
-        Outline(sections=[_section("A"), _section("B")], assignments=assignments)
-
-
-def test_outline_rejects_unknown_section_duplicate_names_and_repeated_papers() -> None:
-    two = [PaperAssignment(paper_id=f"p{i}", primary_section="A") for i in range(2)]
-    with pytest.raises(ValidationError, match="unknown primary"):
-        Outline(sections=[_section("A")], assignments=[*two, PaperAssignment(paper_id="p2", primary_section="Z")])
-    with pytest.raises(ValidationError, match="unique"):
-        Outline(sections=[_section("A"), _section("a")], assignments=two)
-    with pytest.raises(ValidationError, match="exactly once"):
-        Outline(sections=[_section("A")], assignments=[*two, PaperAssignment(paper_id="p0", primary_section="A")])
-
-
-def test_general_context_name_is_reserved_and_exempt_from_minimum() -> None:
-    with pytest.raises(ValidationError, match="reserved"):
-        _section(GENERAL_CONTEXT_SECTION)
-    outline = Outline(
-        sections=[],
-        assignments=[PaperAssignment(paper_id="p0", primary_section=GENERAL_CONTEXT_SECTION)],
-    )
-    assert outline.assignments[0].primary_section == GENERAL_CONTEXT_SECTION
-
-
-# --- build_outline ---
-
-
-@pytest.mark.anyio
-async def test_build_outline_assigns_all_papers_and_reports_diagnostics(tmp_path) -> None:
-    papers = _papers()
-    assigner = _assigner(secondary={"p4": ["A"]})
-    outline = await build_outline("q", papers, _settings(tmp_path), planner=_planner(), assigner=assigner)
-
-    assert [a.paper_id for a in outline.assignments] == [p.id for p in papers]  # input order preserved
-    assert {a.paper_id: a.primary_section for a in outline.assignments} == TRUTH
-    assert outline.assignments[4].secondary_sections == ["A"]
-    assert outline.diagnostics["order_agreement_rate"] == 1.0
-    assert outline.diagnostics["secondary_rate"] == 0.1
-    assert outline.diagnostics["general_context_rate"] == 0.1
-    assert outline.diagnostics["sections_final"] == 3
-    assert outline.prompt_version == OUTLINE_PROMPT_VERSION
-    assert len(assigner.calls) == 20  # forward + reversed pass, no third pass when they agree
-
-
-@pytest.mark.anyio
-async def test_disagreement_is_resolved_by_third_pass_majority(tmp_path) -> None:
-    # reversed pass starts with "C", rotated pass starts with "B"
-    assigner = _assigner(overrides={("C", "p0"): "B"})
-    outline = await build_outline("q", _papers(), _settings(tmp_path), planner=_planner(), assigner=assigner)
-
-    p0 = outline.assignments[0]
-    assert p0.primary_section == "A" and not p0.order_agreement and not p0.low_confidence
-    assert outline.diagnostics["order_agreement_rate"] == 0.9
-    assert ("B", "p0") in assigner.calls and sum(1 for first, _ in assigner.calls if first == "B") == 1
-
-
-@pytest.mark.anyio
-async def test_three_different_answers_use_forward_pass_and_flag_low_confidence(tmp_path) -> None:
-    assigner = _assigner(overrides={("C", "p1"): "B", ("B", "p1"): "C"})
-    outline = await build_outline("q", _papers(), _settings(tmp_path), planner=_planner(), assigner=assigner)
-
-    p1 = outline.assignments[1]
-    assert p1.primary_section == "A" and p1.low_confidence
-    assert outline.diagnostics["low_confidence_count"] == 1
-    assert any("p1" in warning for warning in outline.warnings)
-
-
-@pytest.mark.anyio
-async def test_section_with_one_paper_moves_to_general_context(tmp_path) -> None:
-    assigner = _assigner(
-        overrides={(first, "p8"): GENERAL_CONTEXT_SECTION for first in ("A", "B", "C")},
-        secondary={"p0": ["C"]},
-    )
-    outline = await build_outline("q", _papers(), _settings(tmp_path), planner=_planner(), assigner=assigner)
-
-    assert [s.name for s in outline.sections] == ["A", "B"]
-    by_id = {a.paper_id: a for a in outline.assignments}
-    assert by_id["p7"].primary_section == GENERAL_CONTEXT_SECTION
-    assert by_id["p0"].secondary_sections == []  # reference to the removed section is dropped
-    assert outline.diagnostics["sections_removed"] == ["C"]
-    assert any("'C'" in warning for warning in outline.warnings)
-
-
-@pytest.mark.anyio
-async def test_unknown_section_name_from_assigner_raises_after_retry(tmp_path) -> None:
-    calls = []
-
-    def bad_assigner(question, sections, paper) -> AssignmentDraft:
-        calls.append(paper.id)
-        return AssignmentDraft(primary_section="Nonexistent")
-
-    with pytest.raises(ValueError, match="unknown primary section"):
-        await build_outline("q", _papers(), _settings(tmp_path), planner=_planner(), assigner=bad_assigner)
-    assert len(calls) >= outline_module.OUTLINE_ATTEMPTS
-
-
-@pytest.mark.anyio
-async def test_one_failing_paper_goes_to_general_context_and_the_others_keep_their_sections(tmp_path) -> None:
-    good = _assigner()
-
-    def assigner(question, sections, paper) -> AssignmentDraft:
-        if paper.id == "p3":
-            raise ValueError("Input should be a valid dictionary or instance of AssignmentDraft")
-        return good(question, sections, paper)
-
-    outline = await build_outline("q", _papers(), _settings(tmp_path), planner=_planner(), assigner=assigner)
-
-    by_id = {a.paper_id: a for a in outline.assignments}
-    assert by_id["p3"].primary_section == GENERAL_CONTEXT_SECTION and by_id["p3"].low_confidence
-    assert {pid: by_id[pid].primary_section for pid in TRUTH if pid != "p3"} == {pid: s for pid, s in TRUTH.items() if pid != "p3"}
-    assert outline.diagnostics["assignment_failed_count"] == 1
-    assert any("p3" in warning and "assignment failed" in warning for warning in outline.warnings)
-
-
-@pytest.mark.anyio
-async def test_planner_section_count_is_bounded_and_retried(tmp_path) -> None:
-    answers = [("A", "B", "C", "D", "E", "F"), ("A", "B", "C")]  # first answer exceeds N//2 = 5
-    seen = []
-
-    def planner(question, papers, max_sections) -> OutlinePlan:
-        seen.append(max_sections)
-        return OutlinePlan(sections=[_section(n) for n in answers[len(seen) - 1]])
-
-    outline = await build_outline("q", _papers(), _settings(tmp_path), planner=planner, assigner=_assigner())
-    assert seen == [5, 5]
-    assert len(outline.sections) == 3
-
-
-@pytest.mark.anyio
-async def test_too_few_papers_raises(tmp_path) -> None:
-    with pytest.raises(ValueError, match="at least 4"):
-        await build_outline("q", _papers(3), _settings(tmp_path), planner=_planner(), assigner=_assigner())
-
-
-# --- cache ---
-
-
-@pytest.mark.anyio
-async def test_cached_outline_is_reused_without_llm_calls(tmp_path) -> None:
-    settings = _settings(tmp_path)
-    first = await build_outline("q", _papers(), settings, planner=_planner(), assigner=_assigner())
-
-    def must_not_run(*args, **kwargs):
-        raise AssertionError("LLM must not be called on a cache hit")
-
-    second = await build_outline("q", list(reversed(_papers())), settings, planner=must_not_run, assigner=must_not_run)
-    assert second.model_dump() == first.model_dump()
-
-
-def test_cache_key_depends_on_version_model_question_and_paper_set(monkeypatch) -> None:
-    base = _outline_cache_key("q", "m", ["a", "b"])
-    assert base == _outline_cache_key("q", "m", ["b", "a"])
-    assert base != _outline_cache_key("q", "m2", ["a", "b"])
-    assert base != _outline_cache_key("q2", "m", ["a", "b"])
-    assert base != _outline_cache_key("q", "m", ["a", "c"])
-    monkeypatch.setattr(outline_module, "OUTLINE_PROMPT_VERSION", "v0")
-    assert base != _outline_cache_key("q", "m", ["a", "b"])
-
-
-@pytest.mark.anyio
-async def test_corrupt_cache_is_a_warning_not_a_failure(tmp_path) -> None:
-    settings = _settings(tmp_path)
-    (tmp_path / "outlines.json").write_text("{not json", encoding="utf-8")
-    outline = await build_outline("q", _papers(), settings, planner=_planner(), assigner=_assigner())
-    assert any("cache unreadable" in warning for warning in outline.warnings)
-
-
-# --- prompts ---
-
-
-def test_prompts_conform_to_eight_canonical_sections() -> None:
-    assert OUTLINE_PROMPT_VERSION == "v7"
-
-    expected_sections = [
+# The papers and sentence units are the real output of the extraction steps (P0c-P2) on the 20 papers of the hand-read
+# (app/evaluation/data/handread); only the outline answer is missing, so the tests of the answer check and the repair
+# are written from the answers of the first real run (plan.md, DEC-ARCH-32).
+HANDREAD = Path(__file__).resolve().parents[1] / "app" / "evaluation" / "data" / "handread"
+
+
+def _real_papers_and_units(question_id: Optional[str] = "Q04") -> tuple[list[Paper], list[SentenceUnit]]:
+    """The real papers and units of one hand-read question (two papers), or of all twenty when `question_id` is None."""
+    fields = set(Paper.model_fields)
+    raw_papers = [
+        p for p in json.loads((HANDREAD / "papers.json").read_text(encoding="utf-8"))
+        if question_id is None or p["question_id"] == question_id
+    ]
+    papers = [Paper(**{k: v for k, v in raw.items() if k in fields}) for raw in raw_papers]
+    wanted = {paper.id for paper in papers}
+    units = [
+        SentenceUnit(**unit)
+        for entry in json.loads((HANDREAD / "units.json").read_text(encoding="utf-8"))
+        if entry["paper_id"] in wanted
+        for unit in entry["units"]
+    ]
+    return papers, units
+
+
+# --- the outline input ---
+
+
+def test_cards_are_numbered_in_paper_order_and_cut_from_the_original_abstract() -> None:
+    papers, units = _real_papers_and_units()
+    cards = build_paper_cards(papers, units)
+
+    assert [card["id"] for card in cards] == list(range(1, len(papers) + 1))
+    assert [card["title"] for card in cards] == [paper.title for paper in papers]
+    spans = {(u.paper_id, u.sentence_id): (u.parent_start, u.parent_end) for u in units}
+    for paper, card in zip(papers, cards):
+        original = {paper.abstract[start:end].strip() for (paper_id, _), (start, end) in spans.items() if paper_id == paper.id}
+        assert card["sentences"] and set(card["sentences"]) <= original  # nothing rewritten, nothing invented
+
+
+def test_a_sentence_is_dropped_only_when_every_unit_of_it_is_background_or_other() -> None:
+    papers, units = _real_papers_and_units()
+    cards = build_paper_cards(papers, units)
+
+    dropped_any = False
+    for paper, card in zip(papers, cards):
+        by_sentence: dict[int, list[SentenceUnit]] = {}
+        for unit in units:
+            if unit.paper_id == paper.id:
+                by_sentence.setdefault(unit.sentence_id, []).append(unit)
+        for sentence_id, group in by_sentence.items():
+            text = paper.abstract[group[0].parent_start : group[0].parent_end].strip()
+            if all(unit.role in EXCLUDED_ROLES for unit in group):
+                dropped_any = True
+                assert text not in card["sentences"]
+            else:
+                assert text in card["sentences"]
+        order = [paper.abstract.index(text) for text in card["sentences"]]
+        assert order == sorted(order)  # abstract order
+    assert dropped_any  # the real data holds background sentences, so the filter is exercised
+
+
+def test_a_paper_without_units_is_judged_from_its_title_alone() -> None:
+    papers, _ = _real_papers_and_units()
+    cards = build_paper_cards(papers, [])
+
+    assert all(card["sentences"] == [] for card in cards)
+    assert [card["title"] for card in cards] == [paper.title for paper in papers]
+
+
+def test_a_unit_without_a_role_is_kept() -> None:
+    papers, units = _real_papers_and_units()
+    target = papers[0]
+    blank = [unit.model_copy(update={"role": None}) if unit.paper_id == target.id else unit for unit in units]
+    cards = build_paper_cards(papers, blank)
+
+    sentence_ids = {unit.sentence_id for unit in units if unit.paper_id == target.id}
+    assert len(cards[0]["sentences"]) == len(sentence_ids)
+
+
+# --- the prompt ---
+
+
+def test_prompt_conforms_to_eight_canonical_sections_and_fills_its_placeholders() -> None:
+    assert OUTLINE_PROMPT_VERSION == "v14"
+    assert "exactly one entry for each id from 1 to N" in OUTLINE_PROMPT
+    for header in [
         "### 1. ROLE",
         "### 2. TASK",
         "### 3. CONTEXT",
@@ -273,47 +132,223 @@ def test_prompts_conform_to_eight_canonical_sections() -> None:
         "### 6. OUTPUT FORMAT",
         "### 7. EXAMPLES",
         "### 8. STOP CONDITION",
-    ]
-    for header in expected_sections:
-        assert header in OUTLINE_PLANNER_PROMPT, f"Missing {header} in OUTLINE_PLANNER_PROMPT"
-        assert header in PAPER_ASSIGNMENT_PROMPT, f"Missing {header} in PAPER_ASSIGNMENT_PROMPT"
+    ]:
+        assert header in OUTLINE_PROMPT, f"missing {header}"
+    for placeholder in ("<<QUESTION>>", "<<MAX_PARAGRAPHS>>", "<<PAPERS>>"):
+        assert placeholder in OUTLINE_PROMPT
 
-    # Check placeholders and core operational invariants
-    assert "<<QUESTION>>" in OUTLINE_PLANNER_PROMPT
-    assert "<<MAX_SECTIONS>>" in OUTLINE_PLANNER_PROMPT
-    assert "<<PAPERS>>" in OUTLINE_PLANNER_PROMPT
-    assert '"name":' in OUTLINE_PLANNER_PROMPT
-    assert "Uniform Conceptual Granularity" in OUTLINE_PLANNER_PROMPT
-    assert "Taxonomic Facet Purity" in OUTLINE_PLANNER_PROMPT
-    assert "Minimum Cluster Cardinality" in OUTLINE_PLANNER_PROMPT
+    papers, units = _real_papers_and_units()
+    cards = build_paper_cards(papers, units)
+    prompt = _build_prompt("What is X?", cards, len(papers) // 2)
+    assert "<<" not in prompt and "### CORRECTION" not in prompt
+    assert BACKGROUND_SECTION_DEFINITION in prompt
+    assert _build_prompt("What is X?", cards, 2, "### CORRECTION\nmore").endswith("### CORRECTION\nmore\n")
+    assert "Question: What is X?" in prompt and f"Max paragraphs: {len(papers) // 2}" in prompt
+    assert papers[0].title in prompt and cards[0]["sentences"][0] in prompt
 
-    assert "<<QUESTION>>" in PAPER_ASSIGNMENT_PROMPT
-    assert "<<SECTIONS>>" in PAPER_ASSIGNMENT_PROMPT
-    assert "<<PAPER>>" in PAPER_ASSIGNMENT_PROMPT
-    assert f'"{GENERAL_CONTEXT_SECTION}"' in PAPER_ASSIGNMENT_PROMPT
-    assert "arbitrary order" in PAPER_ASSIGNMENT_PROMPT
-    assert '{"primary_section":' in PAPER_ASSIGNMENT_PROMPT
-    assert "Core Contribution Matching" in PAPER_ASSIGNMENT_PROMPT
-    assert "Conservative Secondary Assignment" in PAPER_ASSIGNMENT_PROMPT
 
-    # Check prompt building helper functions
-    papers = _papers(2)
-    planner_prompt = _build_planner_prompt("What is X?", papers, 3)
-    assert "What is X?" in planner_prompt
-    assert "Paper 0" in planner_prompt
-    assert "Max sections: 3" in planner_prompt
+# --- coverage: every paper in at least one paragraph (DEC-ARCH-32) ---
+# The papers and units are the real ones; the answers are scripted to exercise the ask-again logic only. Tests of the
+# repair on the answers of a real run follow once the first real runs are saved.
 
-    sections = [_section("Topic A")]
-    assigner_prompt = _build_assigner_prompt("What is X?", sections, papers[0])
-    assert "Topic A" in assigner_prompt
-    assert "Paper 0" in assigner_prompt
+
+def _draft(names: list[str], assignments: dict[int, list[int]]) -> OutlineDraft:
+    """The body paragraphs `names` (numbered from 2: paragraph 1 is the fixed Background) and, per paper number, the
+    paragraph numbers it belongs to."""
+    return OutlineDraft(
+        paragraphs=[OutlineParagraphDraft(name=name, question=f"{name}?") for name in names],
+        papers=[OutlinePaperDraft(id=i, paragraphs=numbers, note=f"note {i}") for i, numbers in assignments.items()],
+    )
+
+
+def _scripted(answers: list[OutlineDraft]):
+    seen: list[Optional[str]] = []
+
+    def drafter(question, cards, max_paragraphs, correction=None):
+        seen.append(correction)
+        return answers[len(seen) - 1]
+
+    return drafter, seen
+
+
+def _build(papers, units, drafter):
+    return asyncio.run(build_outline("q", papers, units, Settings(llm_api_key="k", outline_cache_path=None), drafter))
+
+
+def _complete(everyone: list[int]) -> dict[int, list[int]]:
+    """Paper 1 in the Background, paper 3 in both body paragraphs, the others split between the two."""
+    return {i: [1] if i == 1 else ([2, 3] if i == 3 else [2 if i < 3 else 3]) for i in everyone}
+
+
+def test_a_complete_first_answer_needs_one_call_and_puts_the_background_first() -> None:
+    papers, units = _real_papers_and_units(None)
+    everyone = list(range(1, len(papers) + 1))
+    drafter, seen = _scripted([_draft(["A", "B"], _complete(everyone))])
+
+    outline = _build(papers, units, drafter)
+
+    assert seen == [None]
+    assert [s.name for s in outline.sections] == [BACKGROUND_SECTION_NAME, "A", "B"]
+    assert outline.sections[0].definition == BACKGROUND_SECTION_DEFINITION
+    assert outline.sections[0].paper_ids == [papers[0].id]
+    assert {pid for s in outline.sections for pid in s.paper_ids} == {p.id for p in papers}
+    assert outline.diagnostics["first_answer_missing_count"] == 0 and outline.diagnostics["attempts"] == 1
+    assert outline.diagnostics["background_size"] == 1 and outline.diagnostics["first_answer_background_empty"] is False
+    assert outline.diagnostics["background_only_papers"] == [papers[0].id]
+
+
+def test_papers_left_out_are_asked_again_with_the_previous_answer_and_the_missing_numbers() -> None:
+    papers, units = _real_papers_and_units(None)
+    everyone = list(range(1, len(papers) + 1))
+    first = _draft(["First"], {i: [1] if i == 1 else [2] for i in everyone[:-2]})
+    drafter, seen = _scripted([first, _draft(["First", "Last"], {i: [1] if i == 1 else ([2] if i < everyone[-1] - 1 else [3]) for i in everyone})])
+
+    outline = _build(papers, units, drafter)
+
+    last_two = f"{everyone[-2]}, {everyone[-1]}"
+    assert seen[0] is None and "### CORRECTION" in seen[1] and last_two in seen[1] and '"First"' in seen[1]
+    assert {pid for s in outline.sections for pid in s.paper_ids} == {p.id for p in papers}
+    assert outline.diagnostics["first_answer_missing_count"] == 2 and outline.diagnostics["attempts"] == 2
+    assert any("first left 2 paper(s) out" in w for w in outline.warnings)
+
+
+def test_papers_still_left_out_after_every_ask_raise_a_coverage_error() -> None:
+    papers, units = _real_papers_and_units(None)
+    everyone = list(range(1, len(papers) + 1))
+    drafter, seen = _scripted([_draft(["First"], {i: [1] if i == 1 else [2] for i in everyone[:-1]})] * OUTLINE_ATTEMPTS)
+
+    with pytest.raises(OutlineCoverageError, match=str(everyone[-1])):
+        _build(papers, units, drafter)
+    assert len(seen) == OUTLINE_ATTEMPTS
+
+
+def test_an_empty_background_is_asked_again_and_the_correction_names_paragraph_one() -> None:
+    papers, units = _real_papers_and_units(None)
+    everyone = list(range(1, len(papers) + 1))
+    no_background = _draft(["A"], {i: [2] for i in everyone})
+    drafter, seen = _scripted([no_background, _draft(["A"], {i: [1, 2] if i == 1 else [2] for i in everyone})])
+
+    outline = _build(papers, units, drafter)
+
+    assert "paragraph 1 (Background)" in seen[1] and "### CORRECTION" in seen[1]
+    assert outline.sections[0].name == BACKGROUND_SECTION_NAME
+    assert outline.diagnostics["first_answer_background_empty"] is True and outline.diagnostics["attempts"] == 2
+
+
+def test_an_empty_background_after_every_ask_raises_a_coverage_error() -> None:
+    papers, units = _real_papers_and_units(None)
+    everyone = list(range(1, len(papers) + 1))
+    drafter, seen = _scripted([_draft(["A"], {i: [2] for i in everyone})] * OUTLINE_ATTEMPTS)
+
+    with pytest.raises(OutlineCoverageError, match="Background"):
+        _build(papers, units, drafter)
+    assert len(seen) == OUTLINE_ATTEMPTS
+
+
+def test_the_background_does_not_count_toward_the_bound_and_may_hold_papers_only_there() -> None:
+    papers, units = _real_papers_and_units(None)
+    n = len(papers)
+    everyone = list(range(1, n + 1))
+    names = [f"P{k}" for k in range(1, n // 2 + 1)]  # exactly the bound of body paragraphs
+    assignments = {i: [1] if i <= 2 else [2 + (i - 3) % len(names)] for i in everyone}
+    drafter, _ = _scripted([_draft(names, assignments)])
+
+    outline = _build(papers, units, drafter)
+
+    assert len(outline.sections) == len(names) + 1  # the body paragraphs plus the Background
+    assert outline.diagnostics["background_only_papers"] == [papers[0].id, papers[1].id]
+
+
+def test_repair_builds_the_background_first_and_the_other_sections_in_search_rank_order() -> None:
+    papers, _ = _real_papers_and_units(None)
+    draft = _draft(["A", "B"], {3: [3], 1: [2, 3], 2: [2], 4: [1]})
+
+    sections, dissolved, warnings = repair_outline(draft, papers)
+
+    assert [s.name for s in sections] == [BACKGROUND_SECTION_NAME, "A", "B"] and dissolved == [] and warnings == []
+    assert sections[0].paper_ids == [papers[3].id]
+    assert sections[1].paper_ids == [papers[0].id, papers[1].id]  # rank order, not the order of the answer
+    assert sections[2].paper_ids == [papers[0].id, papers[2].id]
+    assert sections[1].paper_notes[papers[0].id] == sections[2].paper_notes[papers[0].id] == "note 1"
+    assert not background_empty(sections)
+
+
+def test_repair_drops_unknown_numbers_merges_repeated_papers_and_dissolves_empty_paragraphs() -> None:
+    papers, _ = _real_papers_and_units(None)
+    n = len(papers)
+    draft = _draft(["A", "B", "C"], {1: [2, 10], n + 5: [2], 2: [2]})
+    draft.papers.append(OutlinePaperDraft(id=2, paragraphs=[3], note="again"))
+
+    sections, dissolved, warnings = repair_outline(draft, papers)
+
+    assert [s.name for s in sections] == ["A", "B"] and dissolved == ["C"]
+    assert sections[1].paper_ids == [papers[1].id]
+    assert sections[0].paper_notes[papers[1].id] == "note 2"  # the first note of a paper is kept
+    assert any("unknown paper number" in w for w in warnings)
+    assert any("paragraph number 10" in w for w in warnings)
+    assert any("listed twice" in w for w in warnings)
+    assert any("dissolved" in w for w in warnings)
+    assert background_empty(sections)
+
+
+def test_a_paper_stranded_by_a_dissolved_paragraph_counts_as_missing() -> None:
+    papers, _ = _real_papers_and_units(None)
+    draft = OutlineDraft(
+        paragraphs=[OutlineParagraphDraft(name="A", question="A?"), OutlineParagraphDraft(name="B", question="")],
+        papers=[OutlinePaperDraft(id=1, paragraphs=[2]), OutlinePaperDraft(id=2, paragraphs=[3])],
+    )
+
+    sections, _, _ = repair_outline(draft, papers)
+
+    assert [s.name for s in sections] == ["A"] and 2 in missing_numbers(sections, papers)
+
+
+def test_a_listed_paragraph_named_like_the_background_is_renamed() -> None:
+    papers, _ = _real_papers_and_units(None)
+    draft = _draft(["Background"], {1: [1], 2: [2]})
+
+    sections, _, _ = repair_outline(draft, papers)
+
+    assert [s.name for s in sections] == [BACKGROUND_SECTION_NAME, "Background (2)"]
+
+
+def test_an_outline_with_the_background_after_another_section_is_invalid() -> None:
+    with pytest.raises(ValueError, match="first section"):
+        Outline(
+            sections=[
+                OutlineSection(name="A", definition="A?", paper_ids=["p1"]),
+                OutlineSection(name=BACKGROUND_SECTION_NAME, definition=BACKGROUND_SECTION_DEFINITION, paper_ids=["p2"]),
+            ]
+        )
+
+
+# --- cache ---
+
+
+def test_cache_key_depends_on_version_model_question_paper_set_and_outline_input(monkeypatch) -> None:
+    papers, units = _real_papers_and_units()
+    cards = build_paper_cards(papers, units)
+    ids = [paper.id for paper in papers]
+    base = _outline_cache_key("q", "m", ids, cards)
+
+    assert base == _outline_cache_key("q", "m", list(reversed(ids)), cards)
+    assert base != _outline_cache_key("q", "m2", ids, cards)
+    assert base != _outline_cache_key("q2", "m", ids, cards)
+    assert base != _outline_cache_key("q", "m", ids[:-1], cards)
+    assert base != _outline_cache_key("q", "m", ids, build_paper_cards(papers, []))  # other units, other input
+    monkeypatch.setattr("app.services.outline.OUTLINE_PROMPT_VERSION", "v-next")
+    assert base != _outline_cache_key("q", "m", ids, cards)
 
 
 # --- pipeline wiring ---
 
 
+def _fake_papers(count: int) -> list[Paper]:
+    return [Paper(id=f"p{i}", title=f"Paper {i}", abstract=f"Abstract {i}", source="arxiv") for i in range(count)]
+
+
 def _pipeline(outline_builder):
-    papers = _papers(4)
+    papers = _fake_papers(4)
 
     class FakeSearchAgent:
         async def run(self, question: str, limit: int) -> SearchResults:
@@ -339,9 +374,9 @@ def _pipeline(outline_builder):
 
 def _two_section_outline(papers: list[Paper]) -> Outline:
     return Outline(
-        sections=[_section("A"), _section("B")],
-        assignments=[
-            PaperAssignment(paper_id=p.id, primary_section="A" if i < 2 else "B") for i, p in enumerate(papers)
+        sections=[
+            OutlineSection(name="A", definition="A question", paper_ids=[p.id for p in papers[:2]]),
+            OutlineSection(name="B", definition="B question", paper_ids=[p.id for p in papers[1:]]),
         ],
         warnings=["note from outline"],
     )
@@ -353,7 +388,7 @@ async def _noop_status(event) -> None:
 
 @pytest.mark.anyio
 async def test_pipeline_full_mode_stores_outline_and_its_warnings() -> None:
-    builder = AsyncMock(side_effect=lambda q, papers, s: _two_section_outline(papers))
+    builder = AsyncMock(side_effect=lambda q, papers, units, s: _two_section_outline(papers))
     report = await _pipeline(builder).run("r1", "question", _noop_status)
 
     assert report.outline is not None and [s.name for s in report.outline.sections] == ["A", "B"]
@@ -383,221 +418,16 @@ async def test_pipeline_outline_failure_degrades_to_warning() -> None:
 @pytest.mark.anyio
 async def test_pipeline_asks_the_search_agent_for_twenty_papers() -> None:
     seen: list[int] = []
-    papers = _papers(4)
+    papers = _fake_papers(4)
 
     class RecordingSearchAgent:
         async def run(self, question: str, limit: int) -> SearchResults:
             seen.append(limit)
             return SearchResults(papers=papers, warnings=[])
 
-    pipeline = _pipeline(AsyncMock(side_effect=lambda q, p, s: _two_section_outline(p)))
+    pipeline = _pipeline(AsyncMock(side_effect=lambda q, p, u, s: _two_section_outline(p)))
     pipeline.search_agent = RecordingSearchAgent()
 
     await pipeline.run("r1", "question", _noop_status)
 
     assert seen == [20]
-
-
-# --- grouping of the "General context" papers ---
-
-
-def _draft(*groups: tuple[str, list[int]]) -> PaperGroupingDraft:
-    return PaperGroupingDraft(groups=[PaperGroupDraft(name=n, definition=f"{n} definition", ids=ids) for n, ids in groups])
-
-
-def test_repair_keeps_a_valid_partition_and_maps_numbers_to_paper_ids() -> None:
-    groups, warnings = repair_groups(_draft(("IR", [1, 2]), ("Memory", [3, 4])), _papers(4))
-
-    assert [(g.name, g.paper_ids) for g in groups] == [("IR", ["p0", "p1"]), ("Memory", ["p2", "p3"])]
-    assert warnings == []
-
-
-def test_repair_handles_the_malformed_answers_seen_on_the_pilot() -> None:
-    # O03 pilot: one paper in two groups, and a number that is not in the paper list
-    groups, warnings = repair_groups(_draft(("A", [1, 2, 3]), ("B", [3, 4]), ("C", [9, 5])), _papers(5))
-
-    assert [(g.name, g.paper_ids) for g in groups] == [("A", ["p0", "p1", "p2"])]  # B and C fall under two papers
-    assert any("two groups" in w for w in warnings) and any("unknown paper number 9" in w for w in warnings)
-    assert sum("dissolved" in w for w in warnings) == 2
-
-
-def test_repair_makes_group_names_unique() -> None:
-    groups, _ = repair_groups(_draft(("Same", [1, 2]), ("same", [3, 4])), _papers(4))
-
-    assert [g.name for g in groups] == ["Same", "same (2)"]
-
-
-def test_grouping_is_skipped_below_four_papers_and_calls_nothing() -> None:
-    grouper = MagicMock()
-
-    assert group_papers("q", _papers(3), Settings(llm_api_key="k"), grouper) == ([], [])
-    grouper.assert_not_called()
-
-
-def test_grouping_retries_once_then_falls_back_to_no_groups_with_a_warning() -> None:
-    grouper = MagicMock(side_effect=ValueError("bad json"))
-
-    groups, warnings = group_papers("q", _papers(6), Settings(llm_api_key="k"), grouper)
-
-    assert groups == [] and grouper.call_count == 2
-    assert len(warnings) == 1 and "bad json" in warnings[0]
-
-
-# --- global partition outline (DEC-EVAL-21, arm A2) ---
-# The papers are the cached real search result of Q04 (the output of the search step); only the LLM answer is a
-# hand-written double, as for the planner and assigner above.
-
-REAL_PAPERS_PATH = Path(__file__).resolve().parents[1] / "app" / "evaluation" / "data" / "phase2" / "run_cache" / "Q04.json"
-
-
-def _real_papers() -> list[Paper]:
-    return [Paper(**p) for p in json.loads(REAL_PAPERS_PATH.read_text(encoding="utf-8"))["papers"]]
-
-
-def _group(name: str, ids: list[int], criteria: str = "The paper does X.") -> PartitionGroupDraft:
-    return PartitionGroupDraft(name=name, definition=f"{name} scope.", criteria=criteria, ids=ids)
-
-
-def _partitioner(*groups: PartitionGroupDraft):
-    calls: list[int] = []
-
-    def partition(question, papers, max_groups) -> PartitionDraft:
-        calls.append(max_groups)
-        return PartitionDraft(groups=list(groups))
-
-    partition.calls = calls  # type: ignore[attr-defined]
-    return partition
-
-
-def test_repair_partition_maps_numbers_to_ids_and_repairs_the_malformed_answers() -> None:
-    papers = _real_papers()
-    draft = PartitionDraft(
-        groups=[
-            _group("Alpha", [1, 2, 99]),  # 99 is unknown
-            _group("Beta", [2, 3, 4], criteria=""),  # 2 is already in Alpha; empty criteria reuses the definition
-            _group("Gamma", [5]),  # one paper: dissolved
-            _group(GENERAL_CONTEXT_SECTION, [6, 7]),  # reserved name
-            _group("alpha", [8, 9]),  # same name as the first group, other case
-        ]
-    )
-
-    kept, dissolved, warnings = repair_partition(draft, papers)
-
-    by_name = {section.name: ids for section, ids in kept}
-    assert by_name["Alpha"] == [papers[0].id, papers[1].id]
-    assert by_name["Beta"] == [papers[2].id, papers[3].id]
-    assert by_name["Group"] == [papers[5].id, papers[6].id]
-    assert by_name["alpha (2)"] == [papers[7].id, papers[8].id]
-    assert [s.criteria for s, _ in kept if s.name == "Beta"] == ["Beta scope."]
-    assert dissolved == ["Gamma"]
-    assert len(warnings) == 4
-
-
-@pytest.mark.anyio
-async def test_partition_outline_sends_unassigned_papers_to_general_context(tmp_path) -> None:
-    papers = _real_papers()
-    partitioner = _partitioner(_group("Alpha", [1, 2, 3]), _group("Beta", [4, 5]))
-
-    outline = await build_partition_outline("q", papers, _settings(tmp_path), partitioner=partitioner)
-
-    assert partitioner.calls == [len(papers) // 2]
-    primary = {a.paper_id: a.primary_section for a in outline.assignments}
-    assert [primary[p.id] for p in papers[:5]] == ["Alpha"] * 3 + ["Beta"] * 2
-    assert all(primary[p.id] == GENERAL_CONTEXT_SECTION for p in papers[5:])
-    assert outline.diagnostics["general_context_rate"] == 0.5
-    assert outline.diagnostics["sections_final"] == 2
-    assert outline.prompt_version == f"partition-{PARTITION_PROMPT_VERSION}"
-    assert all(not a.secondary_sections for a in outline.assignments)
-
-
-@pytest.mark.anyio
-async def test_partition_outline_retries_once_then_raises_when_no_group_is_usable(tmp_path) -> None:
-    partitioner = _partitioner(_group("Alone", [1]))
-
-    with pytest.raises(ValueError, match="no group"):
-        await build_partition_outline("q", _real_papers(), _settings(tmp_path), partitioner=partitioner)
-
-    assert len(partitioner.calls) == 2
-
-
-@pytest.mark.anyio
-async def test_partition_outline_is_cached_under_its_own_key(tmp_path) -> None:
-    papers = _real_papers()
-    settings = _settings(tmp_path)
-    first = await build_partition_outline("q", papers, settings, partitioner=_partitioner(_group("Alpha", [1, 2])))
-
-    def must_not_run(*args):
-        raise AssertionError("cache miss")
-
-    second = await build_partition_outline("q", list(reversed(papers)), settings, partitioner=must_not_run)
-
-    assert second.model_dump() == first.model_dump()
-    ids = [p.id for p in papers]
-    assert _partition_cache_key("q", "m", ids) != _outline_cache_key("q", "m", ids)
-
-
-@pytest.mark.anyio
-async def test_partition_outline_needs_four_papers(tmp_path) -> None:
-    with pytest.raises(ValueError, match="at least"):
-        await build_partition_outline("q", _real_papers()[:3], _settings(tmp_path), partitioner=_partitioner())
-
-
-def test_partition_prompt_has_the_eight_sections_and_fills_its_placeholders() -> None:
-    for header in ("### 1. ROLE", "### 2. TASK", "### 3. CONTEXT", "### 4. INSTRUCTIONS", "### 5. CHAIN OF THOUGHT",
-                   "### 6. OUTPUT FORMAT", "### 7. EXAMPLES", "### 8. STOP CONDITION", "### INPUT"):
-        assert header in OUTLINE_PARTITION_PROMPT
-    for placeholder in ("<<QUESTION>>", "<<MAX_GROUPS>>", "<<PAPERS>>"):
-        assert placeholder in OUTLINE_PARTITION_PROMPT
-
-    papers = _real_papers()[:2]
-    prompt = _build_partition_prompt("What is X?", papers, 5)
-
-    assert "What is X?" in prompt and "Max groups: 5" in prompt and papers[0].title in prompt
-    assert "<<" not in prompt.split("### INPUT")[1]
-
-
-def test_outline_mode_selects_the_builder_and_the_partition_arm_sets_it() -> None:
-    import run_benchmark_pipeline as runner
-
-    assert Settings(llm_api_key="k").outline_mode == "sections"
-    arm = runner.settings_for_arm(Settings(llm_api_key="k"), "vera-partition")
-    assert arm.outline_mode == "partition"
-    assert ResearchPipeline(settings=arm).outline_builder is build_partition_outline
-    assert ResearchPipeline(settings=Settings(llm_api_key="k")).outline_builder is build_outline
-
-
-def _assigner_prompt_examples() -> list[tuple[str, dict]]:
-    """The worked examples of the assigner prompt: an analysis (which may hold brackets) followed by a JSON list."""
-    body = outline_module.PAPER_ASSIGNMENT_PROMPT.split("### 7. EXAMPLES", 1)[1].split("### 8.", 1)[0]
-    examples = []
-    for chunk in body.split("Example ")[1:]:
-        answer = chunk.split("\n", 1)[1].strip()
-        examples.append((answer, json.loads(answer.split("JSON:", 1)[1])[0]))
-    return examples
-
-
-def test_an_analysis_with_brackets_before_the_json_is_parsed_from_the_json() -> None:
-    from app.llm import parse_json_payload
-
-    examples = _assigner_prompt_examples()
-    assert len(examples) == 3 and any("[" in answer.split("JSON:", 1)[0] for answer, _ in examples)
-    for answer, expected in examples:
-        draft = parse_json_payload(answer, AssignmentDraft)
-        assert draft.model_dump() == expected
-
-
-def test_a_list_of_strings_is_not_an_assignment() -> None:
-    with pytest.raises(ValidationError):
-        AssignmentDraft.model_validate(["Prompt and Prefix Tuning"])
-    assert AssignmentDraft.model_validate([]).primary_section == GENERAL_CONTEXT_SECTION
-
-
-def test_default_llm_calls_keep_their_raw_answers(monkeypatch: pytest.MonkeyPatch) -> None:
-    answer = _assigner_prompt_examples()[1][0]
-    monkeypatch.setattr(outline_module, "complete_text", lambda settings, prompt: answer)
-    papers = _real_papers()
-    sections = [OutlineSection(name="Additive Adapter Modules", definition="d", criteria="c")]
-    log: list[dict] = []
-    draft = outline_module._llm_assigner(Settings(llm_api_key="k"), log)("Q?", sections, papers[0])
-    assert draft.primary_section == "Additive Adapter Modules" and draft.secondary_sections == ["Prompt and Prefix Tuning"]
-    assert log == [{"step": "assign", "paper_id": papers[0].id, "raw": answer}]

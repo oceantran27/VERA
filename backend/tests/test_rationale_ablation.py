@@ -17,6 +17,7 @@ import rationale_ablation as ra  # noqa: E402
 from app.config import Settings  # noqa: E402
 from app.models import GroupPlanDraft, GroupPlanItemDraft  # noqa: E402
 from app.services.group_plan import _build_group_plan_prompt  # noqa: E402
+from tests import real_reports  # noqa: E402
 
 DB = BACKEND / ra.PHASE_DB["dev"]
 pytestmark = pytest.mark.skipif(not DB.exists(), reason="saved OARW dev reports (data/oarw/sample) are not available")
@@ -26,7 +27,7 @@ SECRET = "SECRET-RATIONALE"
 
 @pytest.fixture(scope="module")
 def reports():
-    return ra.load_reports(str(DB), limit=3)
+    return real_reports.load_reports(DB, limit=3)
 
 
 def stub_planner_factory(settings, on_call):

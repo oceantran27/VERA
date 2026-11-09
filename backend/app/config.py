@@ -33,14 +33,11 @@ class Settings(BaseSettings):
     search_rerank_model: str = Field(default="", alias="SEARCH_RERANK_MODEL")
     search_rerank_prefilter: int = Field(default=40, alias="SEARCH_RERANK_PREFILTER")
     search_rerank_cache_path: Optional[str] = Field(default="data/search_rerank.json", alias="SEARCH_RERANK_CACHE_PATH")
-    # DEC-ARCH-11: intent-driven outline + per-paper section assignment. An empty OUTLINE_MODEL uses LLM_MODEL.
-    # The outline is generated once per (question, paper set, model, prompt version) and cached to a file.
+    # DEC-ARCH-32: paragraph outline from one LLM call (sub-question and papers per paragraph). An empty OUTLINE_MODEL
+    # uses LLM_MODEL. The outline is cached to a file by (prompt version, model, question, paper set, outline input).
     outline_enabled: bool = Field(default=True, alias="OUTLINE_ENABLED")
     outline_model: str = Field(default="", alias="OUTLINE_MODEL")
     outline_cache_path: Optional[str] = Field(default="data/outlines.json", alias="OUTLINE_CACHE_PATH")
-    # DEC-EVAL-21 arm A2: "partition" groups all papers in one LLM call (a paper that fits no group stays in "General
-    # context") instead of planning sections and assigning each paper. Default "sections" keeps the DEC-ARCH-11 outline.
-    outline_mode: Literal["sections", "partition"] = Field(default="sections", alias="OUTLINE_MODE")
     # DEC-EVAL-21 arm A3-g: "groups" plans one sentence per group of papers (one LLM call over the sentence units) and
     # writes them in a second call, instead of the per-section writer. An empty GROUP_PLAN_MODEL uses LLM_MODEL.
     writer_mode: Literal["sections", "groups"] = Field(default="sections", alias="WRITER_MODE")
@@ -75,12 +72,13 @@ class Settings(BaseSettings):
     mentions_admission_reason: bool = Field(default=True, alias="MENTIONS_ADMISSION_REASON")  # false = judge answers without the `reason` key (DEC-EVAL-23)
     # P7 coverage grid: at most this many grounded gaps go to the writer, ranked by support (heuristic, no source).
     coverage_gap_limit: int = Field(default=5, alias="COVERAGE_GAP_LIMIT")
-    # DEC-ARCH-18: sectioned writer. At most this many sentences per paper in a section (heuristic, no source, tuned
-    # on trial runs). WRITER_EVIDENCE=abstracts gives the Baseline-Outline arm: same outline and cap, raw abstracts only.
+    # Group-plan writer (WRITER_MODE=groups): at most this many groups per paper (heuristic, no source). The sectioned
+    # writer has no sentence cap (DEC-ARCH-32).
     writer_sentences_per_paper: int = Field(default=2, alias="WRITER_SENTENCES_PER_PAPER")
+    # DEC-ARCH-18: WRITER_EVIDENCE=abstracts gives the Baseline-Outline arm: same outline, raw abstracts only.
     writer_evidence: Literal["units", "abstracts"] = Field(default="units", alias="WRITER_EVIDENCE")
-    # Groups the "General context" papers (one LLM call) and has the writer cover each group in one sentence.
-    general_context_grouping: bool = Field(default=False, alias="GENERAL_CONTEXT_GROUPING")
+    # DEC-ARCH-32: the sectioned writer also receives the outline planner's note of each paper (arm vera-notes).
+    writer_paper_notes: bool = Field(default=False, alias="WRITER_PAPER_NOTES")
     qdrant_url: str = Field(default="http://localhost:6333", alias="QDRANT_URL")
     report_db_path: str = Field(default="data/researchpilot.db", alias="REPORT_DB_PATH")
     pipeline_log_dir: str = Field(default="logs/pipeline_runs", alias="PIPELINE_LOG_DIR")

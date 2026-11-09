@@ -215,108 +215,69 @@ class RuntimeSettings(BaseModel):
     semantic_scholar_api_key: Optional[str] = None
 
 
-GENERAL_CONTEXT_SECTION = "General context"
 GROUP_PLAN_KINDS = ("common_approach", "contrast", "extension", "same_problem", "other")  # relation kinds a planned group may carry
 GROUP_PLAN_SINGLE = "single"  # kind of a planned sentence about one paper that fits no group
 
 
+BACKGROUND_SECTION_NAME = "Background"  # the fixed first paragraph of every outline (papers the topic builds on)
+BACKGROUND_SECTION_DEFINITION = "Which models, methods, theory, tools and resources does the topic build on?"
+
+
 class OutlineSection(BaseModel):
-    """One section of the intent-driven outline (DEC-ARCH-11): a name, what it covers and what belongs in it."""
+    """One paragraph of the outline (DEC-ARCH-32): a name, the sub-question it answers (`definition`) and the papers that
+    help answer it. A paper may belong to several sections. `paper_notes` holds the planner's one-clause remark per
+    paper: guidance for the writer, never evidence."""
 
     name: str
     definition: str
-    criteria: str
+    paper_ids: list[str] = Field(default_factory=list)
+    paper_notes: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _normalize(self) -> "OutlineSection":
         self.name = " ".join(self.name.split())
         self.definition = " ".join(self.definition.split())
-        self.criteria = " ".join(self.criteria.split())
-        if not self.name or not self.definition or not self.criteria:
-            raise ValueError("section name, definition and criteria must not be empty")
-        if self.name.lower() == GENERAL_CONTEXT_SECTION.lower():
-            raise ValueError(f"'{GENERAL_CONTEXT_SECTION}' is reserved for unmatched papers")
+        if not self.name or not self.definition:
+            raise ValueError("section name and definition must not be empty")
+        if not self.paper_ids:
+            raise ValueError("a section needs at least one paper")
+        if len(set(self.paper_ids)) != len(self.paper_ids):
+            raise ValueError("a paper may appear only once in a section")
+        stray = set(self.paper_notes) - set(self.paper_ids)
+        if stray:
+            raise ValueError(f"notes for papers outside the section: {sorted(stray)}")
         return self
 
 
-class OutlinePlan(BaseModel):
-    """Raw LLM answer of the outline planner, before the section-count bounds are checked."""
-
-    sections: list[OutlineSection]
-
-    @model_validator(mode="before")
-    @classmethod
-    def _wrap_list(cls, data: Any) -> Any:
-        if isinstance(data, list):
-            return {"sections": data}
-        return data
-
-
-class AssignmentDraft(BaseModel):
-    """Raw LLM answer of the paper assigner: a primary section and optional secondary sections."""
-
-    primary_section: str
-    secondary_sections: list[str] = Field(default_factory=list)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _wrap_list(cls, data: Any) -> Any:
-        if isinstance(data, list):
-            if data and isinstance(data[0], dict):
-                return data[0]
-            if data:  # a list of strings is not an assignment: fail so that the caller retries
-                raise ValueError("the assignment must be an object or a list that starts with an object")
-            return {"primary_section": GENERAL_CONTEXT_SECTION, "secondary_sections": []}
-        return data
-
-    @model_validator(mode="after")
-    def _normalize(self) -> "AssignmentDraft":
-        self.primary_section = " ".join(self.primary_section.split())
-        self.secondary_sections = [" ".join(name.split()) for name in self.secondary_sections]
-        return self
-
-
-class PaperGroupDraft(BaseModel):
-    """One group of the raw LLM answer of the general-context grouper: papers shown to the model as numbers 1..N."""
+class OutlineParagraphDraft(BaseModel):
+    """One paragraph of the raw LLM answer of the outline step: its name and the sub-question it answers."""
 
     name: str
-    definition: str
-    ids: list[int] = Field(default_factory=list)
+    question: str = ""
 
 
-class PaperGroupingDraft(BaseModel):
-    """Raw LLM answer of the general-context grouper, before code repairs the partition."""
+class OutlinePaperDraft(BaseModel):
+    """One paper in the raw LLM answer: its number 1..N, the numbers of the paragraphs it belongs to (1 is the fixed
+    Background paragraph, the paragraphs the model lists are numbered from 2) and one note on what it contributes."""
 
-    groups: list[PaperGroupDraft]
+    id: int
+    paragraphs: list[int] = Field(default_factory=list)
+    note: str = ""
 
-    @model_validator(mode="before")
+    @field_validator("paragraphs", mode="before")
     @classmethod
-    def _wrap_list(cls, data: Any) -> Any:
-        if isinstance(data, list):
-            return {"groups": data}
-        return data
+    def _coerce_paragraphs(cls, v: Any) -> Any:
+        if isinstance(v, int) and not isinstance(v, bool):  # a bare number is a single paragraph
+            return [v]
+        return v
 
 
-class PartitionGroupDraft(BaseModel):
-    """One group of the raw LLM answer of the global partition outline (DEC-EVAL-21): papers shown as numbers 1..N."""
+class OutlineDraft(BaseModel):
+    """Raw LLM answer of the outline step (DEC-ARCH-32): the ordered paragraphs, then one entry per paper saying which
+    paragraphs it belongs to. Code repairs it before it becomes an `Outline`."""
 
-    name: str
-    definition: str
-    criteria: str = ""
-    ids: list[int] = Field(default_factory=list)
-
-
-class PartitionDraft(BaseModel):
-    """Raw LLM answer of the global partition outline, before code repairs it."""
-
-    groups: list[PartitionGroupDraft]
-
-    @model_validator(mode="before")
-    @classmethod
-    def _wrap_list(cls, data: Any) -> Any:
-        if isinstance(data, list):
-            return {"groups": data}
-        return data
+    paragraphs: list[OutlineParagraphDraft]
+    papers: list[OutlinePaperDraft] = Field(default_factory=list)
 
 
 class GroupPlanItemDraft(BaseModel):
@@ -353,27 +314,12 @@ class GroupPlanItem(BaseModel):
     unit_numbers: list[int]  # unit numbers of this run's cards (unit ids repeat across papers, so they cannot key a unit)
 
 
-class PaperGroup(BaseModel):
-    """A group of at least two "General context" papers that the writer covers in one sentence."""
-
-    name: str
-    definition: str
-    paper_ids: list[str]
-
-
-class PaperAssignment(BaseModel):
-    paper_id: str
-    primary_section: str
-    secondary_sections: list[str] = Field(default_factory=list)
-    order_agreement: bool = True  # forward and reversed section order gave the same primary section
-    low_confidence: bool = False  # three passes gave three different primary sections
-
-
 class Outline(BaseModel):
-    """Intent-driven outline plus paper-to-section assignment (DEC-ARCH-11). Generated once per question."""
+    """Paragraph outline of the related work (DEC-ARCH-32): sections that each answer one sub-question, with the papers
+    that help answer it. Every input paper belongs to at least one section and may belong to several (the builder
+    guarantees it and raises otherwise). Generated once per question."""
 
     sections: list[OutlineSection]
-    assignments: list[PaperAssignment]
     diagnostics: dict = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
     prompt_version: str = ""
@@ -384,24 +330,8 @@ class Outline(BaseModel):
         names = [section.name for section in self.sections]
         if len(set(name.lower() for name in names)) != len(names):
             raise ValueError("section names must be unique")
-        allowed = set(names)
-        paper_ids = [assignment.paper_id for assignment in self.assignments]
-        if len(set(paper_ids)) != len(paper_ids):
-            raise ValueError("each paper must be assigned exactly once")
-        primary_count = {name: 0 for name in names}
-        for assignment in self.assignments:
-            if assignment.primary_section == GENERAL_CONTEXT_SECTION:
-                pass
-            elif assignment.primary_section in allowed:
-                primary_count[assignment.primary_section] += 1
-            else:
-                raise ValueError(f"unknown primary section: {assignment.primary_section}")
-            for secondary in assignment.secondary_sections:
-                if secondary not in allowed or secondary == assignment.primary_section:
-                    raise ValueError(f"invalid secondary section: {secondary}")
-        too_small = [name for name, count in primary_count.items() if count < 2]
-        if too_small:
-            raise ValueError(f"sections with fewer than 2 papers: {too_small}")
+        if BACKGROUND_SECTION_NAME in names and names[0] != BACKGROUND_SECTION_NAME:
+            raise ValueError("the Background section must be the first section")
         return self
 
 
@@ -423,6 +353,15 @@ class ResearchReport(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     references: list[ReportReference] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+    @field_validator("outline", mode="before")
+    @classmethod
+    def _drop_outline_of_an_older_format(cls, value: Any) -> Any:
+        """A report saved before DEC-ARCH-32 holds an outline with `assignments`. It is read as no outline (never
+        converted), so that the extraction of an older run can still be reused through `--extraction-db`."""
+        if isinstance(value, dict) and "assignments" in value:
+            return None
+        return value
 
 
 class ReportSummary(BaseModel):

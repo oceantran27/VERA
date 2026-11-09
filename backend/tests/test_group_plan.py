@@ -44,6 +44,7 @@ from app.services.group_plan import (
 from app.services.pipeline import ResearchPipeline, order_papers_in_section, write_group_plan_draft
 from app.utils.sentence_tokenizer import extract_citation_labels
 import run_benchmark_pipeline as runner
+from tests import real_reports
 
 REPORTS_DB = Path(__file__).resolve().parents[1] / "data" / "oarw" / "sample" / "vera-core.db"
 
@@ -52,8 +53,7 @@ REPORTS_DB = Path(__file__).resolve().parents[1] / "data" / "oarw" / "sample" / 
 def report() -> ResearchReport:
     if not REPORTS_DB.exists():
         pytest.skip("saved OARW dev reports (data/oarw/sample) are not available")
-    row = sqlite3.connect(REPORTS_DB).execute("select payload from reports limit 1").fetchone()
-    return ResearchReport.model_validate_json(row[0])
+    return real_reports.load_reports(REPORTS_DB, limit=1)[0]
 
 
 def _rank(report: ResearchReport) -> dict[str, int]:
@@ -383,7 +383,7 @@ def test_fold_flags_leakage_and_missing_members(report, tmp_path):
     assert any("Group leakage" in f and outside in f for f in flags)
     assert any("Group member not cited" in f for f in flags)
     assert sum(len(s.sentences) for s in folded.sections) == 1
-    assert sum(entry["max_sentences"] for entry in section_plan) == 1
+    assert [entry["name"] for entry in section_plan] == [s.name for s in folded.sections]
     assert folded.sections[0].sentences[0].relation == group.kind
 
 
@@ -443,14 +443,17 @@ def test_rationale_and_same_problem_survive_the_repair(report):
 def test_cards_carry_year_section_and_concept_hints(report):
     cards, _, _ = build_unit_cards(report.papers, report.units, report.outline, report.concepts)
     paper_of = {f"R{i}": paper for i, paper in enumerate(report.papers, start=1)}
-    primary = {a.paper_id: a.primary_section for a in report.outline.assignments}
+    first_section: dict[str, str] = {}
+    for section in report.outline.sections:
+        for paper_id in section.paper_ids:
+            first_section.setdefault(paper_id, section.name)
     concept_names = {m.text for concept in report.concepts for m in concept.member_mentions}
     assert any("methods" in card or "tasks" in card for card in cards)
     labels = {card["label"] for card in cards}
     for card in cards:
         paper = paper_of[card["label"]]
         assert card.get("year") == paper.year
-        assert card["section"] == primary.get(paper.id, "General context")
+        assert card["section"] == first_section.get(paper.id, "General context")
         assert set(card.get("methods", []) + card.get("tasks", [])) <= concept_names
         for relation in card.get("related", []):
             assert relation["paper"] in labels and relation["kind"] in ("alternative", "same_method")
@@ -496,9 +499,8 @@ def test_end_to_end_draft_cites_groups_and_records_relations(report, tmp_path):
     assert "## References" in draft.markdown
 
 
-def test_writer_mode_selects_the_group_writer_and_the_arm():
+def test_writer_mode_selects_the_group_writer():
     assert Settings(llm_api_key="k").writer_mode == "sections"
-    arm = runner.settings_for_arm(Settings(llm_api_key="k"), "vera-groupplan")
-    assert arm.writer_mode == "groups" and arm.outline_mode == "sections"
-    assert "vera-groupplan" in runner.ARMS
-    assert ResearchPipeline(settings=arm).group_plan_writer is write_group_plan_draft
+    grouped = Settings(llm_api_key="k", writer_mode="groups")
+    assert ResearchPipeline(settings=grouped).group_plan_writer is write_group_plan_draft
+    assert not {"vera-groupplan", "vera-partition", "vera-grouped"} & set(runner.ARMS)  # arms of the older outline

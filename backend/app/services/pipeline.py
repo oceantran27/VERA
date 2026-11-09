@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import math
 import os
 import re
 import tempfile
@@ -19,7 +18,6 @@ from app.config import Settings, get_settings
 from app.embeddings import EmbeddingService
 from app.llm import complete_text, dspy_context, parse_json_payload
 from app.models import (
-    GENERAL_CONTEXT_SECTION,
     GROUP_PLAN_SINGLE,
     CanonicalConcept,
     Claim,
@@ -28,7 +26,6 @@ from app.models import (
     PhrasedGapItem,
     PhrasedGapsPayload,
     Paper,
-    PaperGroup,
     RelatedWorkDraft,
     ReportReference,
     ResearchReport,
@@ -58,7 +55,7 @@ from app.services.group_plan import (
     group_writer_plan,
     plan_group_items,
 )
-from app.services.outline import OutlineBuilder, build_outline, build_partition_outline, group_papers
+from app.services.outline import OutlineBuilder, build_outline
 from app.services.pipeline_logger import PipelineExecutionLogger
 from app.services.search import PAPER_LIMIT, SearchAgent
 from app.services.sentence_mentions import extract_mentions
@@ -427,7 +424,15 @@ class WriterAgent(dspy.Module):
 SECTIONED_WRITER_ATTEMPTS = 2
 _NO_POSITION = 10**9
 
-SECTIONED_WRITER_PROMPT_VERSION = "v8"
+SECTIONED_WRITER_PROMPT_VERSION = "v9"
+
+# Added to the instructions when WRITER_PAPER_NOTES is on (DEC-ARCH-32): the planner's note per paper.
+PAPER_NOTES_RULE = (
+    "6. Paper Notes:\n"
+    "   - A paper may carry a `note`: the outline planner's clause on what the paper contributes to the section's "
+    "question. Use it only to decide what to emphasise.\n"
+    "   - A note is not evidence: assert only what the paper's units state."
+)
 
 SECTIONED_WRITER_PROMPT = """### ROLE
 You are a Senior Scientific Synthesizer & Meta-Analytic Survey Author specialized in systematic related work composition, comparative multi-document synthesis, and rigorous evidentiary citation grounding.
@@ -440,8 +445,7 @@ Input is a JSON list of thematic outline sections under `### INPUT`.
 Each section contains:
 - `id` and `name`: Thematic identifier and title.
 - `definition`: Conceptual scope and drafting focus of the section.
-- `max_sentences`: Strict upper bound on sentences allowed for this section.
-- `papers`: Primary papers assigned to this section with global citation labels (`[R1]`, `[R2]`, etc.) and verified sentence units (`units`).
+- `papers`: Papers assigned to this section with global citation labels (`[R1]`, `[R2]`, etc.) and verified sentence units (`units`). A paper may be assigned to several sections.
   Each unit has an integer `id` (1, 2, ...), a rhetorical `role` (BACKGROUND, METHOD, RESULT, etc.), and `text`.
 - `relations`: Verified Method x Task relationships connecting papers within the section.
 
@@ -454,29 +458,26 @@ Each section contains:
    - Generate prose for every section in the exact order given.
    - Within each section, cite ONLY papers listed in its `papers` array.
    - NEVER cite a paper in a section that does not list it in `papers`.
-3. Sentence Budget Enforcement:
-   - Output at most `max_sentences` per section. Producing fewer, highly synthesized sentences is strongly preferred over redundant listing.
-4. Clause-Level Citation Placement & Synthesis (Anti-Masking Rule):
+3. Clause-Level Citation Placement & Synthesis (Anti-Masking Rule):
    - In compound or comparative sentences synthesizing multiple papers (`Multi_summ`), place each citation label (`[Rn]`) IMMEDIATELY after the specific clause or finding it supports (e.g., "While approach A optimizes memory footprint [R1], approach B yields higher precision [R2].").
    - Grouping multiple citations at the end of a sentence (`[R1, R2]`) is permitted ONLY if both papers jointly support that single unified proposition.
    - NEVER invent or alter citation labels.
-5. Comparative Multi-Document Synthesis (`Multi_summ` Priority):
+4. Comparative Multi-Document Synthesis (`Multi_summ` Priority):
    - Prioritize synthesizing multiple papers into coherent comparative sentences over writing isolated single-paper summaries (`Single_summ`).
    - Leverage provided `relations` (e.g., alternative methods for the same task) to construct comparative narrative bridges discussing architectural trade-offs and complementary mechanisms.
    - Relations provide relational context; they are not evidence and carry no citations themselves.
-6. Absolute Exclusion of Open Research Gaps:
+5. Absolute Exclusion of Open Research Gaps:
    - Do NOT draft open research gaps, prospective directions, or unaddressed matrix voids within sections. These are assembled externally.
 
 ### REASONING PROCESS
 For each section:
-1. Review Section Scope: Examine `name`, `definition`, and `max_sentences`.
+1. Review Section Scope: Examine `name` and `definition`.
 2. Evidence Mapping: Inspect member papers and their numbered sentence units (`units`). Identify common tasks, shared methods, and comparative trade-offs.
 3. Comparative Synthesis Formulation (`Multi_summ` focus): Group papers connected by `relations`. Formulate comparative statements contrasting their methodologies rather than writing disjointed serial sentences.
 4. Citation & Unit Assignment: Draft sentences placing `[Rn]` labels immediately after supported clauses and collect exact integer unit IDs into `unit_ids`.
 5. Pre-Output Verification:
-   a. Check sentence count <= max_sentences.
-   b. Confirm zero citation leakage (every cited paper belongs to this section).
-   c. Verify every unit ID in `unit_ids` originates from the cited papers.
+   a. Confirm zero citation leakage (every cited paper belongs to this section).
+   b. Verify every unit ID in `unit_ids` originates from the cited papers.
 
 ### OUTPUT FORMAT
 Return ONLY a valid JSON list of section objects with the following structure:
@@ -502,7 +503,6 @@ Input:
     "id": 1,
     "name": "Parameter-Efficient Fine-Tuning Paradigms",
     "definition": "Techniques that adapt large models by updating only a small fraction of parameters.",
-    "max_sentences": 3,
     "papers": [
       {
         "label": "R1",
@@ -559,11 +559,9 @@ class SectionedWriterSignature(dspy.Signature):
     abstract.
 
     Hard rules:
-    1. Write sentences for every section, in the given section order. A section holds at most max_sentences
-       sentences; fewer is fine. A section marked general_context gets a short paragraph.
-    2. Inside a section cite ONLY the papers listed in its "papers". A paper listed in "cross_reference_papers" may
-       be cited in at most one sentence of that section, and only to point to it. Never cite a paper in a section
-       that does not list it.
+    1. Write sentences for every section, in the given section order.
+    2. Inside a section cite ONLY the papers listed in its "papers". Never cite a paper in a section that does not
+       list it.
     3. Put the citation label immediately after the clause it supports, written as [R3]. Never invent a label.
     4. Use only what the sentence units (or abstracts) of the cited paper state. Add no fact, number or claim
        beyond them. For every sentence list in unit_ids the ids of the units of the cited papers that support it
@@ -575,7 +573,7 @@ class SectionedWriterSignature(dspy.Signature):
     """
 
     question = dspy.InputField()
-    sections_json = dspy.InputField(desc="Ordered sections with papers, evidence, relations and max_sentences.")
+    sections_json = dspy.InputField(desc="Ordered sections with papers, evidence and relations.")
     sections_output = dspy.OutputField(
         desc='JSON object: {"sections": [{"name": str, "sentences": [{"text": str, "unit_ids": [str]}]}]}. '
         "name is copied from sections_json; text carries inline [Rn] labels."
@@ -639,11 +637,13 @@ def build_section_plan(
     concepts: list[CanonicalConcept],
     relations: list[PaperRelation],
     evidence: Literal["units", "abstracts"],
-    sentences_per_paper: int,
+    paper_notes: bool = False,
 ) -> tuple[list[dict], list[str], dict[str, str]]:
-    """Deterministic plan the writer receives: sections in outline order (General context last), each with its papers in
-    reading order, their evidence, grid relations and a sentence cap. Returns the plan, left_out paper IDs, and
-    unit_int_map (mapping integer string ID -> original unit.unit_id)."""
+    """Deterministic plan the writer receives: sections in outline order, each with its member papers in reading order
+    (a paper that belongs to several sections appears in each), their evidence, grid relations and, when `paper_notes`
+    is on, the planner's note per paper. A paper in no section is not written about. There is no sentence cap
+    (DEC-ARCH-32). Returns the plan, left_out paper IDs, and unit_int_map (mapping integer string ID -> original
+    unit.unit_id)."""
 
     label_of = {paper.id: f"R{index}" for index, paper in enumerate(papers, start=1)}
     papers_by_id = {paper.id: paper for paper in papers}
@@ -657,10 +657,12 @@ def build_section_plan(
     int_counter = 1
     unit_int_map: dict[str, str] = {}
 
-    def paper_entry(paper_id: str) -> dict:
+    def paper_entry(paper_id: str, note: str = "") -> dict:
         nonlocal int_counter
         paper = papers_by_id[paper_id]
         entry: dict = {"label": label_of[paper_id], "title": paper.title}
+        if paper_notes and note:
+            entry["note"] = note
         if evidence == "units":
             units_payload = []
             for unit in units_by_paper.get(paper_id, []):
@@ -680,27 +682,17 @@ def build_section_plan(
     def usable(paper_ids: list[str]) -> list[str]:
         return [paper_id for paper_id in paper_ids if paper_id not in left_out]
 
-    primary: dict[str, list[str]] = {}
-    for assignment in outline.assignments:
-        primary.setdefault(assignment.primary_section, []).append(assignment.paper_id)
-
     plan: list[dict] = []
-    section_defs = [(s.name, s.definition) for s in outline.sections]
-    if GENERAL_CONTEXT_SECTION in primary:
-        section_defs.append(
-            (GENERAL_CONTEXT_SECTION, "Foundational background papers that fit no specific thematic section; summarize concisely.")
-        )
-    for name, definition in section_defs:
-        members = order_papers_in_section(usable(primary.get(name, [])), papers_by_id, units, concepts)
+    for section in outline.sections:
+        members = order_papers_in_section(usable(section.paper_ids), papers_by_id, units, concepts)
         if not members:
             continue
         member_set = set(members)
         entry = {
             "id": len(plan) + 1,
-            "name": name,
-            "definition": definition,
-            "max_sentences": math.ceil(sentences_per_paper * len(members)),
-            "papers": [paper_entry(paper_id) for paper_id in members],
+            "name": section.name,
+            "definition": section.definition,
+            "papers": [paper_entry(paper_id, section.paper_notes.get(paper_id, "")) for paper_id in members],
             "relations": [],
         }
         if evidence == "units":
@@ -717,92 +709,6 @@ def build_section_plan(
     return plan, left_out, unit_int_map
 
 
-GROUP_SECTION_PREFIX = f"{GENERAL_CONTEXT_SECTION}: "
-OTHER_WORKS_NAME = f"{GROUP_SECTION_PREFIX}other works"
-GROUPED_SECTION_RULE = (
-    "8. Grouped sections: a section whose name starts with 'General context:' is a group of papers that belong "
-    "together. Write exactly ONE sentence for it that cites every paper of the group, each label right after the "
-    "clause it supports, describing only what their units state. The section 'General context: other works' holds "
-    "papers that fit no group: write one short sentence per paper."
-)
-
-
-def split_general_context(plan: list[dict], groups: list[PaperGroup], papers: list[Paper]) -> list[dict]:
-    """Writer plan in which the "General context" section is replaced by one section per group (one sentence each)
-    and a last section for its papers that fit no group. Paper entries and unit numbers are reused, so the unit map
-    of the original plan still applies. Returns the plan unchanged when there is no usable group."""
-
-    label_of = {paper.id: f"R{index}" for index, paper in enumerate(papers, start=1)}
-    general = next((entry for entry in plan if entry["name"] == GENERAL_CONTEXT_SECTION), None)
-    if general is None:
-        return plan
-    by_label = {entry["label"]: entry for entry in general["papers"]}
-    sections: list[dict] = []
-    used: set[str] = set()
-    for group in groups:
-        labels = [label_of[paper_id] for paper_id in group.paper_ids if label_of.get(paper_id) in by_label]
-        if len(labels) < 2:
-            continue
-        used.update(labels)
-        sections.append(
-            {
-                "name": GROUP_SECTION_PREFIX + group.name,
-                "definition": group.definition,
-                "max_sentences": 1,
-                "papers": [by_label[label] for label in labels],
-                "relations": [r for r in general["relations"] if set(r["papers"]) <= set(labels)],
-            }
-        )
-    if not sections:
-        return plan
-    rest = [entry for entry in general["papers"] if entry["label"] not in used]
-    if rest:
-        sections.append(
-            {
-                "name": OTHER_WORKS_NAME,
-                "definition": "Papers that fit no group.",
-                "max_sentences": len(rest),
-                "papers": rest,
-                "relations": [],
-            }
-        )
-    expanded: list[dict] = []
-    for entry in plan:
-        expanded.extend(sections if entry is general else [entry])
-    for number, entry in enumerate(expanded, start=1):
-        entry["id"] = number
-    return expanded
-
-
-def fold_general_context(output: WriterOutputSchema, writer_plan: list[dict]) -> tuple[WriterOutputSchema, list[str]]:
-    """Merge the sentences of the group sections back into one "General context" section, in plan order, and flag a
-    sentence that cites a paper outside its group."""
-
-    group_labels = {
-        entry["name"]: {paper["label"] for paper in entry["papers"]}
-        for entry in writer_plan
-        if entry["name"].startswith(GROUP_SECTION_PREFIX)
-    }
-    by_name = {section.name: section for section in output.sections}
-    flags: list[str] = []
-    folded: list[dict] = []
-    merged: list[dict] = []
-    for entry in writer_plan:
-        name = entry["name"]
-        section = by_name.get(name)
-        if name in group_labels:
-            for sentence in section.sentences if section else []:
-                outside = sorted(set(_extract_citation_labels(sentence.text)) - group_labels[name])
-                if outside:
-                    flags.append(f"Group leakage: {outside} cited in '{name}' but not in that group.")
-                merged.append({"text": sentence.text, "unit_ids": sentence.unit_ids})
-        elif section is not None:
-            folded.append({"name": name, "sentences": [{"text": s.text, "unit_ids": s.unit_ids} for s in section.sentences]})
-    if group_labels and merged:
-        folded.append({"name": GENERAL_CONTEXT_SECTION, "sentences": merged})
-    return WriterOutputSchema.model_validate({"sections": folded}), flags
-
-
 def assemble_sectioned_draft(
     plan: list[dict],
     output: WriterOutputSchema,
@@ -814,14 +720,13 @@ def assemble_sectioned_draft(
     left_out: Optional[list[str]] = None,
     unit_int_map: Optional[dict[str, str]] = None,
 ) -> RelatedWorkDraft:
-    """Deterministic post-processing of the writer answer (design §5.2.7): applies the sentence cap, assembles the
-    markdown (section headings, grid gaps without citations, References), records the sidecar and counts leakage.
-    Nothing is dropped except sentences over the cap."""
+    """Deterministic post-processing of the writer answer (design §5.2.7): assembles the markdown (section headings,
+    grid gaps without citations, References), records the sidecar and counts leakage, that is a citation of a paper
+    that is not a member of the section it appears in. No sentence is dropped (DEC-ARCH-32)."""
 
     label_to_paper_id = {f"R{index}": paper.id for index, paper in enumerate(papers, start=1)}
     papers_by_id = {paper.id: paper for paper in papers}
-    primary_of = {a.paper_id: a.primary_section for a in outline.assignments}
-    secondary_of = {a.paper_id: set(a.secondary_sections) for a in outline.assignments}
+    members_of = {section.name: set(section.paper_ids) for section in outline.sections}
     unit_ids_by_paper: dict[str, set[str]] = {}
     for unit in units:
         unit_ids_by_paper.setdefault(unit.paper_id, set()).add(unit.unit_id)
@@ -833,7 +738,7 @@ def assemble_sectioned_draft(
     trace: list[WriterSentence] = []
     blocks: list[str] = []
     cited_labels: set[str] = set()
-    counters = {"sentences": 0, "citations": 0, "leaked": 0, "secondary": 0, "truncated": 0, "without_units": 0}
+    counters = {"sentences": 0, "citations": 0, "leaked": 0, "without_units": 0}
     sentences_per_section: dict[str, int] = {}
     missing_sections: list[str] = []
     plan_names = {entry["name"] for entry in plan}
@@ -847,16 +752,9 @@ def assemble_sectioned_draft(
         if name not in answered or not raw:
             missing_sections.append(name)
             flags.append(f"Writer returned no sentences for section '{name}'.")
-        kept = raw[: entry["max_sentences"]]
-        if len(raw) > len(kept):
-            counters["truncated"] += len(raw) - len(kept)
-            flags.append(
-                f"Section '{name}' had {len(raw)} sentences over its cap of {entry['max_sentences']}; "
-                f"{len(raw) - len(kept)} dropped."
-            )
-        sentences_per_section[name] = len(kept)
+        sentences_per_section[name] = len(raw)
         texts: list[str] = []
-        for sentence in kept:
+        for sentence in raw:
             text = " ".join(sentence.text.split())
             labels = list(dict.fromkeys(_extract_citation_labels(text)))
             counters["sentences"] += 1
@@ -866,15 +764,13 @@ def assemble_sectioned_draft(
                 counters["citations"] += 1
                 if paper_id is None:
                     continue  # reported by _flag_untraceable_citations below
-                if primary_of.get(paper_id) == name:
-                    continue
-                if name in secondary_of.get(paper_id, set()):
-                    counters["secondary"] += 1
+                if paper_id in members_of.get(name, set()):
                     continue
                 counters["leaked"] += 1
+                homes = [section.name for section in outline.sections if paper_id in section.paper_ids]
                 flags.append(
                     f"Leakage: [{label}] is cited in section '{name}' but belongs to "
-                    f"'{primary_of.get(paper_id, 'no section')}'."
+                    f"{', '.join(repr(home) for home in homes) if homes else 'no section'}."
                 )
             raw_unit_ids = list(dict.fromkeys(sentence.unit_ids))
             resolved_unit_ids: list[str] = []
@@ -929,9 +825,7 @@ def assemble_sectioned_draft(
         "citations": citations,
         "leaked_citations": counters["leaked"],
         "leakage_rate": counters["leaked"] / citations if citations else 0.0,
-        "secondary_citations": counters["secondary"],
         "citation_density": citations / counters["sentences"] if counters["sentences"] else 0.0,
-        "truncated_sentences": counters["truncated"],
         "sentences_without_units": counters["without_units"],
         "missing_sections": missing_sections,
         "papers_without_units": list(left_out or []),
@@ -941,8 +835,8 @@ def assemble_sectioned_draft(
 
 class SectionedWriterAgent(dspy.Module):
     """P10 V0: one call that writes one paragraph per outline section (design §5.2). The model returns sentences with
-    inline [Rn] labels and the unit ids they used; code orders the sections and papers, applies the cap, assembles
-    the markdown and the sidecar and counts leakage."""
+    inline [Rn] labels and the unit ids they used; code orders the sections and papers, assembles the markdown and
+    the sidecar and counts leakage."""
 
     def __init__(self, settings: Optional[Settings] = None) -> None:
         super().__init__()
@@ -959,20 +853,17 @@ class SectionedWriterAgent(dspy.Module):
         open_gaps: list[OpenGapCandidate],
         relations: Optional[list[PaperRelation]] = None,
         evidence: Literal["units", "abstracts"] = "units",
-        sentences_per_paper: int = 2,
-        general_groups: Optional[list[PaperGroup]] = None,
+        paper_notes: bool = False,
     ) -> RelatedWorkDraft:
         plan, left_out, unit_int_map = build_section_plan(
-            outline, papers, units, concepts, relations or [], evidence, sentences_per_paper
+            outline, papers, units, concepts, relations or [], evidence, paper_notes
         )
         if not plan:
             raise ValueError("No outline section has a paper with evidence for the sectioned writer.")
-        writer_plan = split_general_context(plan, general_groups, papers) if general_groups else plan
-        grouped = writer_plan is not plan
-        sections_json = json.dumps(writer_plan, indent=2, ensure_ascii=False)
+        sections_json = json.dumps(plan, indent=2, ensure_ascii=False)
         writer_prompt = SECTIONED_WRITER_PROMPT
-        if grouped:
-            writer_prompt = writer_prompt.replace("### REASONING PROCESS", GROUPED_SECTION_RULE + "\n\n### REASONING PROCESS")
+        if paper_notes:
+            writer_prompt = writer_prompt.replace("### REASONING PROCESS", PAPER_NOTES_RULE + "\n\n### REASONING PROCESS")
         last_error: Optional[Exception] = None
         for _ in range(SECTIONED_WRITER_ATTEMPTS):
             from unittest.mock import Mock
@@ -988,19 +879,9 @@ class SectionedWriterAgent(dspy.Module):
             except ValueError as exc:
                 last_error = exc
                 continue
-            group_flags: list[str] = []
-            if grouped:
-                output, group_flags = fold_general_context(output, writer_plan)
-            draft = assemble_sectioned_draft(
+            return assemble_sectioned_draft(
                 plan, output, outline, papers, units, open_gaps, evidence, left_out, unit_int_map
             )
-            if grouped:
-                draft.citation_flags.extend(group_flags)
-                draft.diagnostics["general_groups"] = [
-                    {"name": group.name, "paper_ids": group.paper_ids} for group in general_groups or []
-                ]
-                draft.diagnostics["group_leaked_citations"] = len(group_flags)
-            return draft
         raise ValueError(f"Sectioned writer returned unusable JSON {SECTIONED_WRITER_ATTEMPTS} times: {last_error}")
 
 
@@ -1093,8 +974,7 @@ class ResearchPipeline:
         self.settings = settings
         self.group_plan_writer = group_plan_writer or write_group_plan_draft
         self.unit_extractor = unit_extractor or extract_paper_units
-        default_builder = build_partition_outline if settings.outline_mode == "partition" else build_outline
-        self.outline_builder = outline_builder or (default_builder if settings.outline_enabled else None)
+        self.outline_builder = outline_builder or (build_outline if settings.outline_enabled else None)
         self.embedder = EmbeddingService(settings)
         self.search_agent = search_agent or SearchAgent(
             settings.semantic_scholar_api_key, settings=settings, embedder=self.embedder
@@ -1326,7 +1206,7 @@ class ResearchPipeline:
                         )
                     )
 
-                # --- [4/6] OutlineAgent (DEC-ARCH-11; VERA only, skipped in Baseline-Flat mode) ---
+                # --- [4/6] OutlineAgent (DEC-ARCH-32; VERA only, skipped in Baseline-Flat mode) ---
                 outline: Optional[Outline] = None
                 if pipeline_mode == "full" and self.outline_builder is not None:
                     current_agent = "OutlineAgent"
@@ -1335,12 +1215,12 @@ class ResearchPipeline:
                         StatusEvent(
                             event="agent_started",
                             agent="OutlineAgent",
-                            message="Planning the intent-driven outline and assigning papers to sections.",
+                            message="Planning the paragraphs of the related work and the papers of each.",
                             report_id=report_id,
                         )
                     )
                     try:
-                        outline = await self.outline_builder(question, papers, self.settings)
+                        outline = await self.outline_builder(question, papers, units, self.settings)
                     except Exception as exc:  # no outline: the flat writer runs instead, so degrade to a warning
                         warning = f"Outline generation failed: {exc}"
                         warnings.append(warning)
@@ -1364,7 +1244,7 @@ class ResearchPipeline:
                         6,
                         outputs={"outline": outline},
                         summary_msg=(
-                            f"Outline with {len(outline.sections)} sections" if outline else "Outline unavailable"
+                            f"Outline with {len(outline.sections)} paragraphs" if outline else "Outline unavailable"
                         ),
                     )
                     await status(
@@ -1372,7 +1252,7 @@ class ResearchPipeline:
                             event="agent_completed",
                             agent="OutlineAgent",
                             message=(
-                                f"Outline with {len(outline.sections)} sections." if outline else "Outline unavailable."
+                                f"Outline with {len(outline.sections)} paragraphs." if outline else "Outline unavailable."
                             ),
                             report_id=report_id,
                             data=outline.diagnostics if outline else {},
@@ -1486,22 +1366,6 @@ class ResearchPipeline:
                                 self.settings,
                             )
                         else:
-                            general_groups: list[PaperGroup] = []
-                            if self.settings.general_context_grouping:
-                                general_ids = {
-                                    a.paper_id
-                                    for a in outline.assignments
-                                    if a.primary_section == GENERAL_CONTEXT_SECTION
-                                }
-                                general_groups, grouping_warnings = await asyncio.to_thread(
-                                    group_papers,
-                                    question,
-                                    [paper for paper in papers if paper.id in general_ids],
-                                    self.settings,
-                                )
-                                for warning in grouping_warnings:
-                                    warnings.append(warning)
-                                    logger.log_warning("WriterAgent", warning)
                             draft = self.sectioned_writer_agent(
                                 question,
                                 outline,
@@ -1511,8 +1375,7 @@ class ResearchPipeline:
                                 synthesis.open_gaps,
                                 relations=paper_relations(units, concepts),
                                 evidence=self.settings.writer_evidence,
-                                sentences_per_paper=self.settings.writer_sentences_per_paper,
-                                **({"general_groups": general_groups} if self.settings.general_context_grouping else {}),
+                                paper_notes=self.settings.writer_paper_notes,
                             )
                     except Exception as exc:
                         warning = f"Sectioned writer failed, using the flat writer: {exc}"

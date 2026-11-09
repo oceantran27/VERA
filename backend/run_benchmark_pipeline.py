@@ -2,7 +2,8 @@
 """Automated batch runner to execute benchmark questions sequentially via ResearchPipeline.
 
 Arms (DEC-EVAL-03): `vera-core` is the default pipeline; `baseline-outline` gives the sectioned writer the raw abstracts
-of the same outline (WRITER_EVIDENCE=abstracts). Each arm writes to its own SQLite file (`data/bench_<arm>.db`).
+of the same outline (WRITER_EVIDENCE=abstracts); `vera-notes` also gives the writer the planner's note of each paper
+(WRITER_PAPER_NOTES=true). Each arm writes to its own SQLite file (`data/bench_<arm>.db`).
 `Baseline-Flat` is the original ResearchPilot and is run from a git worktree (see the run-pipeline skill).
 `--search-only` checks every question against the search at N=20 without calling the rest of the pipeline.
 """
@@ -28,21 +29,18 @@ from app.services.pipeline import ResearchPipeline
 from app.services.search import PAPER_LIMIT, SearchAgent
 from app.store import SQLiteReportStore
 
-ARMS = ("vera-core", "baseline-outline", "writer-flat", "vera-grouped", "vera-partition", "vera-groupplan")
+ARMS = ("vera-core", "baseline-outline", "writer-flat", "vera-notes")
 SEARCH_CHECK_PATH = "app/evaluation/data/benchmark_search_check.json"
 MIN_PAPERS = 10  # design section 7: a question needs at least this many papers with an abstract
 
 
 def settings_for_arm(settings: Settings, arm: str) -> Settings:
-    """`baseline-outline`: same outline, assignment, cap and N, but the writer reads raw abstracts (DEC-EVAL-15)."""
+    """`baseline-outline`: same outline and N, but the writer reads raw abstracts (DEC-EVAL-15). `vera-notes`: VERA-Core
+    whose writer also receives the planner's note of each paper (DEC-ARCH-32)."""
     if arm == "baseline-outline":
         return settings.model_copy(update={"writer_evidence": "abstracts"})
-    if arm == "vera-grouped":  # VERA-Core plus the grouping of the "General context" papers
-        return settings.model_copy(update={"general_context_grouping": True})
-    if arm == "vera-partition":  # DEC-EVAL-21 arm A2: global partition outline instead of planner + assigner
-        return settings.model_copy(update={"outline_mode": "partition"})
-    if arm == "vera-groupplan":  # DEC-EVAL-21 arm A3-g: group-plan writer without the gate, A0 outline
-        return settings.model_copy(update={"writer_mode": "groups"})
+    if arm == "vera-notes":
+        return settings.model_copy(update={"writer_paper_notes": True})
     return settings
 
 
@@ -332,7 +330,7 @@ def main() -> None:
         "--arm",
         choices=ARMS,
         default="vera-core",
-        help="vera-core (mặc định), baseline-outline (cùng dàn ý, writer chỉ đọc abstract thô) hoặc writer-flat (không dàn ý, không đồ thị; writer phẳng cũ).",
+        help="vera-core (mặc định), baseline-outline (cùng dàn ý, writer chỉ đọc abstract thô), vera-notes (writer nhận thêm ghi chú của từng bài trong dàn ý) hoặc writer-flat (không dàn ý, không đồ thị; writer phẳng cũ).",
     )
     parser.add_argument(
         "--papers-file",

@@ -1,8 +1,8 @@
 """P10 leakage baseline: paragraph purity of the flat writer against the outline (design §5.2, OQ-09).
 
 The flat writer has no sections, so leakage is approximated: every paragraph of the draft is given the section that
-holds most of its cited papers (by primary section), and a citation whose paper belongs to another section counts as
-deviating. Purity = 1 - deviating citations / citations. This is an approximation of the sectioned writer's leakage
+holds most of its cited papers (a paper counts for every section it belongs to), and a citation whose paper is not a
+member of that section counts as deviating; papers in no section are skipped. Purity = 1 - deviating citations / citations. This is an approximation of the sectioned writer's leakage
 rate, not the same quantity.
 
 For each saved report (it needs `units` and an `outline`, so a report from the LLM extraction backend) the script
@@ -28,26 +28,25 @@ _LABEL = re.compile(r"\[R(\d+)\]")
 
 
 def paragraph_purity(markdown: str, outline: Outline, label_to_paper_id: dict[str, str]) -> dict:
-    """Citation counts per paragraph of `markdown` (References and headings skipped) against the primary sections."""
+    """Citation counts per paragraph of `markdown` (References and headings skipped) against the outline sections."""
 
-    primary_of = {a.paper_id: a.primary_section for a in outline.assignments}
-    order = {name: index for index, name in enumerate([s.name for s in outline.sections] + ["General context"])}
+    homes: dict[str, set[str]] = {}
+    for section in outline.sections:
+        for paper_id in section.paper_ids:
+            homes.setdefault(paper_id, set()).add(section.name)
+    order = {section.name: index for index, section in enumerate(outline.sections)}
     body = markdown.split("## References", 1)[0]
     citations = deviating = paragraphs = 0
     for block in re.split(r"\n\s*\n", body):
         text = "\n".join(line for line in block.splitlines() if not line.lstrip().startswith("#")).strip()
-        sections: list[str] = []
-        for number in _LABEL.findall(text):
-            paper_id = label_to_paper_id.get(f"R{number}")
-            if paper_id in primary_of:
-                sections.append(primary_of[paper_id])
-        if not sections:
+        cited = [paper_id for paper_id in (label_to_paper_id.get(f"R{n}") for n in _LABEL.findall(text)) if paper_id in homes]
+        if not cited:
             continue
         paragraphs += 1
-        counts = Counter(sections)
+        counts = Counter(name for paper_id in cited for name in homes[paper_id])
         top = min(counts, key=lambda name: (-counts[name], order.get(name, len(order))))
-        citations += len(sections)
-        deviating += len(sections) - counts[top]
+        citations += len(cited)
+        deviating += sum(top not in homes[paper_id] for paper_id in cited)
     return {
         "paragraphs": paragraphs,
         "citations": citations,

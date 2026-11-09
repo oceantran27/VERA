@@ -45,8 +45,9 @@ from app.config import Settings, get_settings
 from app.evaluation.eval_compare import holm, paired_wilcoxon, report_metrics
 from app.evaluation.integrity_checker import evaluate_structural_integrity
 from app.llm import complete_text, dspy_context
-from app.models import GROUP_PLAN_SINGLE, GENERAL_CONTEXT_SECTION, GroupPlanDraft, ResearchReport
+from app.models import GROUP_PLAN_SINGLE, GroupPlanDraft, ResearchReport
 from app.services.group_plan import (
+    GENERAL_CONTEXT_HEADING,
     GROUP_WRITER_PROMPT,
     RATIONALE_MODES,
     _build_group_plan_prompt,
@@ -198,7 +199,10 @@ def _plan_record(report: ResearchReport, items: list, cards: list[dict], paper_o
     label_of = {paper.id: f"R{index}" for index, paper in enumerate(report.papers, start=1)}
     card_of = {card["label"]: card for card in cards}
     entry_of = {entry["id"]: entry for card in cards for entry in card["units"]}
-    primary = {a.paper_id: a.primary_section for a in report.outline.assignments}
+    homes: dict[str, set[str]] = {}
+    for section in report.outline.sections:
+        for paper_id in section.paper_ids:
+            homes.setdefault(paper_id, set()).add(section.name)
     groups = []
     for item in items:
         if item.kind == GROUP_PLAN_SINGLE:
@@ -212,10 +216,10 @@ def _plan_record(report: ResearchReport, items: list, cards: list[dict], paper_o
             }
             for paper_id in item.paper_ids
         ]
-        sections = {primary.get(paper_id, GENERAL_CONTEXT_SECTION) for paper_id in item.paper_ids}
+        shared = set.intersection(*(homes.get(paper_id, {GENERAL_CONTEXT_HEADING}) for paper_id in item.paper_ids))
         groups.append(
             {"item_id": item.item_id, "kind": item.kind, "point": item.point, "rationale": item.rationale,
-             "members": members, "cross_section": len(sections) > 1}
+             "members": members, "cross_section": not shared}
         )
     return {"groups": groups, "plan_warnings": warnings}
 

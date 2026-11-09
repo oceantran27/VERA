@@ -8,15 +8,12 @@ import pytest
 
 from app.config import Settings
 from app.models import (
-    GENERAL_CONTEXT_SECTION,
     CanonicalConcept,
     EntityMention,
     OpenGapCandidate,
     Outline,
     OutlineSection,
     Paper,
-    PaperAssignment,
-    PaperGroup,
     RhetoricalType,
     SearchResults,
     SentenceUnit,
@@ -32,9 +29,7 @@ from app.services.pipeline import (
     ResearchPipeline,
     assemble_sectioned_draft,
     build_section_plan,
-    fold_general_context,
     order_papers_in_section,
-    split_general_context,
 )
 
 
@@ -52,28 +47,24 @@ def _unit(paper_id: str, unit_id: str = "s1.1", mentions: list[EntityMention] | 
     )
 
 
-def _section(name: str) -> OutlineSection:
-    return OutlineSection(name=name, definition=f"{name} def", criteria=f"{name} crit")
+def _section(name: str, paper_ids: list[str], notes: dict[str, str] | None = None) -> OutlineSection:
+    return OutlineSection(name=name, definition=f"{name} question", paper_ids=paper_ids, paper_notes=notes or {})
 
 
-def _outline(secondary: dict[str, list[str]] | None = None) -> Outline:
-    secondary = secondary or {}
-    assignments = [
-        PaperAssignment(paper_id="p1", primary_section="A", secondary_sections=secondary.get("p1", [])),
-        PaperAssignment(paper_id="p2", primary_section="A"),
-        PaperAssignment(paper_id="p3", primary_section="B"),
-        PaperAssignment(paper_id="p4", primary_section="B"),
-        PaperAssignment(paper_id="p5", primary_section=GENERAL_CONTEXT_SECTION),
-    ]
-    return Outline(sections=[_section("A"), _section("B")], assignments=assignments)
+def _outline(shared: tuple[str, ...] = (), notes: dict[str, str] | None = None) -> Outline:
+    """Sections A (p1, p2) and B (p3, p4); p5 is in no section. Papers in `shared` are also members of B."""
+    b_members = [*shared, "p3", "p4"]
+    return Outline(
+        sections=[_section("A", ["p1", "p2"], notes), _section("B", b_members)],
+    )
 
 
 PAPERS = [_paper(f"p{i}", year=2020 + i) for i in range(1, 6)]
 UNITS = [_unit(p.id) for p in PAPERS]
 
 
-def _plan(evidence="units", relations=None, units=UNITS, sentences_per_paper=2):
-    plan, left_out, unit_int_map = build_section_plan(_outline(), PAPERS, units, [], relations or [], evidence, sentences_per_paper)
+def _plan(evidence="units", relations=None, units=UNITS):
+    plan, left_out, unit_int_map = build_section_plan(_outline(), PAPERS, units, [], relations or [], evidence)
     return plan, left_out, unit_int_map
 
 
@@ -91,7 +82,6 @@ def _good_output() -> WriterOutputSchema:
                 {"text": "p2 does Y [R2].", "unit_ids": [1]},
             ],
             "B": [{"text": "p3 and p4 differ [R3][R4].", "unit_ids": [1]}],
-            GENERAL_CONTEXT_SECTION: [{"text": "p5 is background [R5].", "unit_ids": [1]}],
         }
     )
 
@@ -132,32 +122,42 @@ def test_papers_are_ordered_by_year_then_method_position_then_id() -> None:
     assert ordered == ["c", "b", "a", "e", "d"]
 
 
-def test_plan_follows_outline_order_with_general_context_last_and_caps() -> None:
+def test_plan_follows_outline_order_without_a_sentence_cap_and_skips_a_paper_held_by_no_section() -> None:
     plan, left_out, unit_int_map = _plan()
 
-    assert [s["name"] for s in plan] == ["A", "B", GENERAL_CONTEXT_SECTION]
+    assert [s["name"] for s in plan] == ["A", "B"]
     assert left_out == []
     section_a = plan[0]
+    assert section_a["definition"] == "A question"
     assert [p["label"] for p in section_a["papers"]] == ["R1", "R2"]
-    assert section_a["max_sentences"] == 4 and plan[2]["max_sentences"] == 2
+    assert all("max_sentences" not in section for section in plan)
     assert section_a["papers"][0]["units"] == [{"id": 1, "role": "METHOD", "text": "p1 says s1.1"}]
-    assert "cross_reference_papers" not in section_a
     assert "year" not in section_a["papers"][0]
-    assert "general_context" not in plan[2]
-    assert "Foundational background" in plan[2]["definition"]
+    assert "R5" not in json.dumps(plan)  # p5 is in no section, so the writer is not given it
     assert unit_int_map["1"] == "s1.1"
 
 
-def test_plan_lists_secondary_papers_as_cross_references_and_grid_relations() -> None:
-    outline = _outline(secondary={"p1": ["B"]})
+def test_a_paper_in_two_sections_appears_in_both_and_relations_use_the_members_of_each() -> None:
+    outline = _outline(shared=("p1",))
     relations = [PaperRelation("p3", "p4", "alternative", "NER"), PaperRelation("p1", "p3", "same_method", "BERT")]
-    plan, _, _ = build_section_plan(outline, PAPERS, UNITS, [], relations, "units", 2)
+    plan, _, _ = build_section_plan(outline, PAPERS, UNITS, [], relations, "units")
 
-    section_b = plan[1]
-    # cross_reference_papers is removed from plan for prompt simplicity
-    assert "cross_reference_papers" not in section_b
-    # only relations between two primary papers of the section are given
-    assert section_b["relations"] == [{"papers": ["R3", "R4"], "kind": "alternative", "concept": "NER"}]
+    assert [p["label"] for p in plan[0]["papers"]] == ["R1", "R2"]
+    assert [p["label"] for p in plan[1]["papers"]] == ["R1", "R3", "R4"]
+    assert plan[1]["relations"] == [
+        {"papers": ["R3", "R4"], "kind": "alternative", "concept": "NER"},
+        {"papers": ["R1", "R3"], "kind": "same_method", "concept": "BERT"},
+    ]
+    assert plan[0]["relations"] == []
+
+
+def test_paper_notes_reach_the_plan_only_when_asked() -> None:
+    outline = _outline(notes={"p1": "adds low-rank matrices"})
+    off, _, _ = build_section_plan(outline, PAPERS, UNITS, [], [], "units")
+    on, _, _ = build_section_plan(outline, PAPERS, UNITS, [], [], "units", paper_notes=True)
+
+    assert all("note" not in paper for section in off for paper in section["papers"])
+    assert on[0]["papers"][0]["note"] == "adds low-rank matrices" and "note" not in on[0]["papers"][1]
 
 
 def test_abstract_evidence_has_no_units_and_no_relations() -> None:
@@ -183,13 +183,13 @@ def test_paper_without_units_is_left_out_of_the_plan() -> None:
 def test_assembly_builds_markdown_sidecar_and_references() -> None:
     draft = _assemble(_good_output())
 
-    assert draft.markdown.index("## A") < draft.markdown.index("## B") < draft.markdown.index(f"## {GENERAL_CONTEXT_SECTION}")
+    assert draft.markdown.index("## A") < draft.markdown.index("## B")
     assert "p1 does X [R1]. p2 does Y [R2]." in draft.markdown
     references = draft.markdown.split("## References", 1)[1]
     assert "- [R1] Title p1 (2021). https://arxiv.org/abs/p1" in references
-    assert [s.section for s in draft.sentences] == ["A", "A", "B", GENERAL_CONTEXT_SECTION]
+    assert [s.section for s in draft.sentences] == ["A", "A", "B"]
     assert draft.citation_flags == []
-    assert draft.diagnostics["leakage_rate"] == 0.0 and draft.diagnostics["sentences"] == 4
+    assert draft.diagnostics["leakage_rate"] == 0.0 and draft.diagnostics["sentences"] == 3
 
 
 def test_gap_sentences_are_appended_verbatim_without_labels() -> None:
@@ -213,25 +213,32 @@ def test_leakage_is_counted_and_flagged() -> None:
     assert draft.diagnostics["leaked_citations"] == 1
     assert draft.diagnostics["citations"] == 4
     assert draft.diagnostics["leakage_rate"] == pytest.approx(0.25)
-    assert any("Leakage: [R3]" in flag and "section 'A'" in flag for flag in draft.citation_flags)
+    assert any("Leakage: [R3]" in flag and "section 'A'" in flag and "belongs to 'B'" in flag for flag in draft.citation_flags)
 
 
-def test_secondary_section_citation_is_not_leakage() -> None:
-    outline = _outline(secondary={"p1": ["B"]})
-    plan = build_section_plan(outline, PAPERS, UNITS, [], [], "units", 2)
-    output = _output({"B": [{"text": "see also [R1].", "unit_ids": [1]}, {"text": "p3 [R3] p4 [R4].", "unit_ids": []}]})
+def test_a_paper_that_is_a_member_of_two_sections_is_not_leakage_in_either() -> None:
+    outline = _outline(shared=("p1",))
+    plan = build_section_plan(outline, PAPERS, UNITS, [], [], "units")
+    output = _output({"A": [{"text": "p1 [R1].", "unit_ids": [1]}], "B": [{"text": "see also [R1], p3 [R3].", "unit_ids": [1]}]})
     draft = _assemble(output, plan_and_left=plan, outline=outline)
 
-    assert draft.diagnostics["leaked_citations"] == 0 and draft.diagnostics["secondary_citations"] == 1
+    assert draft.diagnostics["leaked_citations"] == 0
 
 
-def test_sentences_over_the_cap_are_truncated_and_counted() -> None:
-    many = [{"text": f"p3 sentence {i} [R3].", "unit_ids": [1]} for i in range(6)]
-    draft = _assemble(_output({"B": many}))  # B has 2 papers -> cap 4
+def test_a_citation_of_a_paper_held_by_no_section_is_leakage() -> None:
+    draft = _assemble(_output({"A": [{"text": "p1 [R1], and p5 [R5].", "unit_ids": [1]}]}))
 
-    assert draft.diagnostics["sentences_per_section"]["B"] == 4
-    assert draft.diagnostics["truncated_sentences"] == 2
-    assert any("over its cap of 4" in flag for flag in draft.citation_flags)
+    assert draft.diagnostics["leaked_citations"] == 1
+    assert any("[R5]" in flag and "belongs to no section" in flag for flag in draft.citation_flags)
+
+
+def test_no_sentence_is_dropped_whatever_their_number() -> None:
+    many = [{"text": f"p3 sentence {i} [R3].", "unit_ids": [1]} for i in range(9)]
+    draft = _assemble(_output({"B": many}))
+
+    assert draft.diagnostics["sentences_per_section"]["B"] == 9
+    assert "truncated_sentences" not in draft.diagnostics and "secondary_citations" not in draft.diagnostics
+    assert not any("cap" in flag for flag in draft.citation_flags)
 
 
 def test_unit_id_of_another_paper_is_flagged_and_missing_units_counted() -> None:
@@ -252,7 +259,7 @@ def test_unit_id_of_another_paper_is_flagged_and_missing_units_counted() -> None
 def test_missing_and_unknown_sections_are_reported() -> None:
     draft = _assemble(_output({"A": [{"text": "p1 [R1].", "unit_ids": []}], "Nope": [{"text": "x", "unit_ids": []}]}))
 
-    assert draft.diagnostics["missing_sections"] == ["B", GENERAL_CONTEXT_SECTION]
+    assert draft.diagnostics["missing_sections"] == ["B"]
     assert any("unknown section 'Nope'" in flag for flag in draft.citation_flags)
 
 
@@ -304,7 +311,8 @@ def test_abstract_evidence_payload_has_no_unit_text() -> None:
 
 def test_signature_prompt_states_the_section_rules() -> None:
     doc = SectionedWriterSignature.__doc__
-    assert "cross_reference_papers" in doc and "unit_ids" in doc and "max_sentences" in doc
+    assert "unit_ids" in doc and "papers" in doc
+    assert "max_sentences" not in doc and "cross_reference_papers" not in doc
 
 
 # --- pipeline stage ---
@@ -326,7 +334,7 @@ def _pipeline(sectioned_writer, flat_writer, outline: Outline | None, monkeypatc
         async def store_report(self, *a, **k) -> None:
             pass
 
-    async def builder(question, papers, settings):
+    async def builder(question, papers, units, settings):
         if outline is None:
             raise RuntimeError("no outline")
         return outline
@@ -394,18 +402,17 @@ def test_sectioned_draft_is_scored_cleanly_by_the_evaluation_harness() -> None:
         {
             "A": [{"text": "Paper one does X [R1].", "unit_ids": [1]}, {"text": "Paper two does Y [R2].", "unit_ids": [1]}],
             "B": [{"text": "Papers three and four differ [R3][R4].", "unit_ids": [1]}],
-            GENERAL_CONTEXT_SECTION: [{"text": "Paper five is background [R5].", "unit_ids": [1]}],
         }
     )
     draft = _assemble(output, gaps=[OpenGapCandidate(text="No paper applies X to Y.")])
     report = ResearchReport(
         question="q",
-        papers=PAPERS,
+        papers=PAPERS[:4],  # p5 is in no section, so the writer does not cite it
         synthesis=SynthesisOutput(),
         related_work_markdown=draft.markdown,
         references=[
             ReportReference(label=f"R{i}", paper_id=p.id, title=p.title, source=p.source, year=p.year, url=p.url)
-            for i, p in enumerate(PAPERS, start=1)
+            for i, p in enumerate(PAPERS[:4], start=1)
         ],
     )
 
@@ -414,7 +421,7 @@ def test_sectioned_draft_is_scored_cleanly_by_the_evaluation_harness() -> None:
     assert scores.valid_citation_ratio == 1.0 and scores.phantom_citation_rate == 0.0
     assert scores.reference_section_parity is True and scores.bibliography_coverage == 1.0
     cited = [s for s in parsed.sentences if s.citation_labels]
-    assert len(cited) == 4
+    assert len(cited) == 3
     assert all(not s.text.lstrip().startswith("#") for s in parsed.sentences)
     assert any("No paper applies X to Y" in s.text and not s.citation_labels for s in parsed.sentences)
 
@@ -422,7 +429,7 @@ def test_sectioned_draft_is_scored_cleanly_by_the_evaluation_harness() -> None:
 def test_sectioned_writer_prompt_canonical_sections() -> None:
     from app.services.pipeline import SECTIONED_WRITER_PROMPT, SECTIONED_WRITER_PROMPT_VERSION
 
-    assert SECTIONED_WRITER_PROMPT_VERSION == "v8"
+    assert SECTIONED_WRITER_PROMPT_VERSION == "v9"
     for section in [
         "### ROLE",
         "### TASK",
@@ -438,6 +445,7 @@ def test_sectioned_writer_prompt_canonical_sections() -> None:
 
     assert "VERA" not in SECTIONED_WRITER_PROMPT
     assert "Downstream" not in SECTIONED_WRITER_PROMPT
+    assert "max_sentences" not in SECTIONED_WRITER_PROMPT  # no sentence cap (DEC-ARCH-32)
 
 
 def test_sectioned_writer_plain_prompt_json_list_success(monkeypatch) -> None:
@@ -474,85 +482,20 @@ def test_sectioned_writer_plain_prompt_json_list_success(monkeypatch) -> None:
     assert draft.diagnostics["citations"] == 4
 
 
-# --- grouped "General context" ---
-
-
-def _grouped_outline() -> Outline:
-    assignments = [
-        PaperAssignment(paper_id="p1", primary_section="A"),
-        PaperAssignment(paper_id="p2", primary_section="A"),
-        PaperAssignment(paper_id="p3", primary_section=GENERAL_CONTEXT_SECTION),
-        PaperAssignment(paper_id="p4", primary_section=GENERAL_CONTEXT_SECTION),
-        PaperAssignment(paper_id="p5", primary_section=GENERAL_CONTEXT_SECTION),
-    ]
-    return Outline(sections=[_section("A")], assignments=assignments)
-
-
-GROUPS = [PaperGroup(name="Retrieval", definition="uses retrieval", paper_ids=["p3", "p4"])]
-
-
-def _grouped_plan():
-    plan, _, unit_int_map = build_section_plan(_grouped_outline(), PAPERS, UNITS, [], [], "units", 2)
-    return plan, unit_int_map
-
-
-def test_split_replaces_general_context_by_group_sections_and_an_other_works_section() -> None:
-    plan, _ = _grouped_plan()
-
-    writer_plan = split_general_context(plan, GROUPS, PAPERS)
-
-    assert [s["name"] for s in writer_plan] == ["A", "General context: Retrieval", "General context: other works"]
-    assert [s["id"] for s in writer_plan] == [1, 2, 3]
-    assert writer_plan[1]["max_sentences"] == 1 and [p["label"] for p in writer_plan[1]["papers"]] == ["R3", "R4"]
-    assert [p["label"] for p in writer_plan[2]["papers"]] == ["R5"] and writer_plan[2]["max_sentences"] == 1
-    assert writer_plan[1]["papers"][0]["units"] == plan[1]["papers"][0]["units"]  # unit numbers are reused
-
-
-def test_split_without_a_usable_group_returns_the_plan_unchanged() -> None:
-    plan, _ = _grouped_plan()
-
-    assert split_general_context(plan, [], PAPERS) is plan
-    assert split_general_context(plan, [PaperGroup(name="x", definition="x", paper_ids=["p3", "zzz"])], PAPERS) is plan
-
-
-def test_fold_merges_group_sentences_into_general_context_and_flags_group_leakage() -> None:
-    plan, _ = _grouped_plan()
-    writer_plan = split_general_context(plan, GROUPS, PAPERS)
-    output = _output(
-        {
-            "A": [{"text": "p1 and p2 [R1][R2].", "unit_ids": [1]}],
-            "General context: Retrieval": [{"text": "p3 and p4 retrieve [R3][R5].", "unit_ids": [3, 4]}],
-            "General context: other works": [{"text": "p5 stands alone [R5].", "unit_ids": [5]}],
-        }
-    )
-
-    folded, flags = fold_general_context(output, writer_plan)
-
-    assert [s.name for s in folded.sections] == ["A", GENERAL_CONTEXT_SECTION]
-    assert [s.text for s in folded.sections[1].sentences] == ["p3 and p4 retrieve [R3][R5].", "p5 stands alone [R5]."]
-    assert flags == ["Group leakage: ['R5'] cited in 'General context: Retrieval' but not in that group."]
-
-
-def test_agent_with_groups_writes_one_general_context_paragraph_and_records_the_groups(monkeypatch) -> None:
-    agent = SectionedWriterAgent()
-    agent.predictor = None
+def test_agent_adds_the_notes_rule_and_the_notes_to_the_prompt_only_when_asked(monkeypatch) -> None:
     prompts: list[str] = []
+    answer = json.dumps([{"id": 1, "name": "A", "sentences": [{"text": "Paper one is evaluated [R1].", "unit_ids": [1]}]}])
 
     def fake_llm(settings, prompt):
         prompts.append(prompt)
-        return json.dumps(
-            [
-                {"id": 1, "name": "A", "sentences": [{"text": "p1 and p2 agree [R1][R2].", "unit_ids": [1]}]},
-                {"id": 2, "name": "General context: Retrieval", "sentences": [{"text": "p3 and p4 retrieve [R3][R4].", "unit_ids": [3]}]},
-                {"id": 3, "name": "General context: other works", "sentences": [{"text": "p5 is apart [R5].", "unit_ids": [5]}]},
-            ]
-        )
+        return answer
 
     monkeypatch.setattr("app.services.pipeline.complete_text", fake_llm)
+    outline = _outline(notes={"p1": "adds low-rank matrices"})
+    for notes in (False, True):
+        agent = SectionedWriterAgent()
+        agent.predictor = None
+        agent("q", outline, PAPERS, UNITS, [], [], paper_notes=notes)
 
-    draft = agent("q", _grouped_outline(), PAPERS, UNITS, [], [], general_groups=GROUPS)
-
-    assert draft.markdown.count("## General context") == 1
-    assert "General context: Retrieval" in prompts[0] and "Grouped sections" in prompts[0]
-    assert draft.diagnostics["general_groups"] == [{"name": "Retrieval", "paper_ids": ["p3", "p4"]}]
-    assert draft.diagnostics["leaked_citations"] == 0 and draft.diagnostics["group_leaked_citations"] == 0
+    assert "Paper Notes" not in prompts[0] and "adds low-rank matrices" not in prompts[0]
+    assert "Paper Notes" in prompts[1] and "adds low-rank matrices" in prompts[1]
