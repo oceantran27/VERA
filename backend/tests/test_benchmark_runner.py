@@ -20,9 +20,12 @@ def _questions(tmp_path) -> str:
 
 def test_lean_edge_arm_settings() -> None:
     settings = Settings(llm_api_key="test-key")
-    arm = runner.settings_for_arm(settings, "lean-edge")
+    arm = runner.settings_for_arm(settings, "vera")
     assert (arm.outline_mode, arm.writer_mode, arm.group_plan_source) == ("cluster", "groups", "edges")
-    assert "lean-edge" in runner.ARMS and set(runner.LEAN_ARMS) == {"lean-sent", "lean-edge"}
+    arm_edge = runner.settings_for_arm(settings, "lean-edge")
+    assert (arm_edge.outline_mode, arm_edge.writer_mode, arm_edge.group_plan_source) == ("cluster", "groups", "edges")
+    assert "vera" in runner.ARMS and "lean-edge" in runner.ARMS
+    assert set(runner.LEAN_ARMS) == {"lean-sent", "lean-edge"}
 
 
 def test_load_questions_applies_start_id_then_limit(tmp_path) -> None:

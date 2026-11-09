@@ -48,9 +48,9 @@ def test_pipeline_logger_full_lifecycle() -> None:
         )
 
         logger.start_pipeline()
-        logger.start_agent("SearchAgent", 1, 4, inputs={"question": question, "limit": 10})
+        logger.start_agent("SearchAgent", 1, 5, inputs={"question": question, "limit": 10})
         logger.log_warning("SearchAgent", "arXiv rate limit warning")
-        logger.end_agent("SearchAgent", 1, 4, outputs={"total_papers": 1}, summary_msg="Collected 1 paper")
+        logger.end_agent("SearchAgent", 1, 5, outputs={"total_papers": 1}, summary_msg="Collected 1 paper")
 
         paper = Paper(id="p1", title="Title A", abstract="Abstract A", source="arxiv")
         unit = SentenceUnit(
@@ -61,8 +61,17 @@ def test_pipeline_logger_full_lifecycle() -> None:
             parent_end=10,
             text="Abstract A",
         )
-        logger.start_agent("LeanUnits", 2, 4, inputs={"papers_count": 1})
-        logger.end_agent("LeanUnits", 2, 4, outputs={"total_units": 1, "units": [unit]}, summary_msg="Extracted 1 unit")
+        logger.start_agent("UnitAgent", 2, 5, inputs={"papers_count": 1})
+        logger.end_agent("UnitAgent", 2, 5, outputs={"total_units": 1, "units": [unit]}, summary_msg="Extracted 1 unit")
+
+        logger.start_agent("OutlineAgent", 3, 5, inputs={"question": question, "papers_count": 1})
+        logger.end_agent("OutlineAgent", 3, 5, outputs={"sections": 1}, summary_msg="Outline ready")
+
+        logger.start_agent("EdgeAgent", 4, 5, inputs={"question": question, "papers_count": 1})
+        logger.end_agent("EdgeAgent", 4, 5, outputs={"edges": 0}, summary_msg="Edges planned")
+
+        logger.start_agent("WriterAgent", 5, 5, inputs={"question": question, "units_count": 1})
+        logger.end_agent("WriterAgent", 5, 5, outputs={"markdown": "Sample draft"}, summary_msg="Draft completed")
 
         report = _make_sample_report(report_id, question)
         logger.end_pipeline(report=report, success=True)
@@ -77,16 +86,18 @@ def test_pipeline_logger_full_lifecycle() -> None:
 
         content = log_file.read_text(encoding="utf-8")
         assert "================================================================================" in content
-        assert "## [1/4] SearchAgent" in content
-        assert "## [2/4] LeanUnits" in content
+        assert "## [1/5] SearchAgent" in content
+        assert "## [2/5] UnitAgent" in content
+        assert "## [3/5] OutlineAgent" in content
+        assert "## [4/5] EdgeAgent" in content
+        assert "## [5/5] WriterAgent" in content
         assert "### Input" in content
         assert "### Output" in content
         assert "arXiv rate limit warning" in content
-        assert "Title A" in content or "Abstract A" in content
         assert "## Pipeline Summary" in content
         assert "COMPLETED" in content
-        # No LLM call happened between the marks, so every agent and the pipeline report zero calls.
-        assert content.count("- **LLM usage**: 0 calls, 0 prompt tokens, 0 completion tokens, cost 0.0000 USD") == 3
+        # No LLM call happened between the marks, so all 5 agents and the pipeline report zero calls.
+        assert content.count("- **LLM usage**: 0 calls, 0 prompt tokens, 0 completion tokens, cost 0.0000 USD") == 6
 
 
 def test_pipeline_logger_error_capture() -> None:

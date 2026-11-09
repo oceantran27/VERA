@@ -30,16 +30,16 @@ from app.services.sentence_units import sentences_as_units
 from app.services.search import PAPER_LIMIT, SearchAgent
 from app.store import SQLiteReportStore
 
-ARMS = ("lean-edge", "lean-sent")
-LEAN_ARMS = ("lean-edge", "lean-sent")  # evidence = the original sentences of the given papers (needs --papers-file)
+ARMS = ("vera", "vera-noedges", "lean-edge", "lean-sent")
+LEAN_ARMS = ("lean-edge", "lean-sent")  # evidence = original sentences of the given papers (needs --papers-file)
 SEARCH_CHECK_PATH = "app/evaluation/data/benchmark_search_check.json"
 MIN_PAPERS = 10  # design section 7: a question needs at least this many papers with an abstract
 
 
 def settings_for_arm(settings: Settings, arm: str) -> Settings:
-    if arm == "lean-edge":
+    if arm in ("vera", "lean-edge"):
         return settings.model_copy(update={"outline_mode": "cluster", "writer_mode": "groups", "group_plan_source": "edges"})
-    if arm == "lean-sent":
+    if arm in ("vera-noedges", "lean-sent"):
         return settings.model_copy(update={"outline_mode": "cluster"})
     return settings
 
@@ -337,8 +337,8 @@ def main() -> None:
     parser.add_argument(
         "--arm",
         choices=ARMS,
-        default="lean-edge",
-        help="lean-edge (mặc định) hoặc lean-sent.",
+        default="vera",
+        help="vera (mặc định), vera-noedges, hoặc legacy aliases (lean-edge, lean-sent).",
     )
     parser.add_argument(
         "--papers-file",
