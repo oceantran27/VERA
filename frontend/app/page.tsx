@@ -39,10 +39,10 @@ type ResearchReport = {
   question: string;
   related_work_markdown: string;
   warnings: string[];
-  synthesis: {
-    consensus: string[];
-    contradictions: string[];
-    open_gaps: string[];
+  synthesis?: {
+    consensus?: string[];
+    contradictions?: string[];
+    open_gaps?: string[];
   };
   references: Array<{
     label: string;
@@ -464,32 +464,16 @@ export default function Home() {
                 </div>
               ) : null}
 
-              <div className="grid gap-4 md:grid-cols-3">
-                <div className="rounded-2xl border border-[var(--border)] px-4 py-3">
-                  <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[var(--accent)]">Consensus</p>
-                  <ul className="mt-3 space-y-2 text-sm text-[var(--muted)]">
-                    {report.synthesis.consensus.map((item) => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
-                </div>
-                <div className="rounded-2xl border border-[var(--border)] px-4 py-3">
-                  <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[var(--accent)]">Contradictions</p>
-                  <ul className="mt-3 space-y-2 text-sm text-[var(--muted)]">
-                    {report.synthesis.contradictions.map((item) => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
-                </div>
+              {(report.synthesis?.open_gaps?.length ?? 0) > 0 ? (
                 <div className="rounded-2xl border border-[var(--border)] px-4 py-3">
                   <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[var(--accent)]">Open Gaps</p>
                   <ul className="mt-3 space-y-2 text-sm text-[var(--muted)]">
-                    {report.synthesis.open_gaps.map((item) => (
+                    {report.synthesis?.open_gaps?.map((item) => (
                       <li key={item}>{item}</li>
                     ))}
                   </ul>
                 </div>
-              </div>
+              ) : null}
 
               <div className="rounded-2xl border border-[var(--border)] px-4 py-4">
                 <div className="flex items-center justify-between gap-3">
