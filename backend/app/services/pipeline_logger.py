@@ -10,6 +10,7 @@ from typing import Any, Optional, Sequence, TextIO, Union
 
 from pydantic import BaseModel
 
+from app.llm import llm_usage_mark, llm_usage_since
 from app.models import (
     CanonicalConcept,
     Claim,
@@ -45,6 +46,13 @@ def _format_json(obj: Any) -> str:
     return json.dumps(serializable, indent=2, ensure_ascii=False, default=str)
 
 
+def _format_usage(usage: dict[str, float]) -> str:
+    return (
+        f"{int(usage['calls'])} calls, {int(usage['prompt_tokens'])} prompt tokens, "
+        f"{int(usage['completion_tokens'])} completion tokens, cost {usage['cost']:.4f} USD"
+    )
+
+
 def _now_str() -> str:
     return datetime.now().strftime("%H:%M:%S")
 
@@ -77,6 +85,8 @@ class PipelineExecutionLogger:
 
         self.start_time = time.time()
         self.agent_start_times: dict[str, float] = {}
+        self.usage_marks: dict[str, int] = {}
+        self.pipeline_mark = llm_usage_mark()
         self._file: Optional[TextIO] = None
         self._is_closed = False
 
@@ -113,6 +123,7 @@ class PipelineExecutionLogger:
 
     def start_agent(self, agent_name: str, step_num: int, total_steps: int, inputs: Optional[Any] = None) -> None:
         self.agent_start_times[agent_name] = time.time()
+        self.usage_marks[agent_name] = llm_usage_mark()
         if self.console_output:
             print(f"[{_now_str()}] [{step_num}/{total_steps}] [{agent_name}] STARTING...")
 
@@ -181,6 +192,7 @@ class PipelineExecutionLogger:
             "```\n\n"
             f"- **Completed At**: {_now_detail_str()}\n"
             f"- **Duration**: {duration:.2f}s\n"
+            f"- **LLM usage**: {_format_usage(llm_usage_since(self.usage_marks.get(agent_name, self.pipeline_mark)))}\n"
             "- **Status**: SUCCESS\n\n"
         )
         self._write(out_section)
@@ -239,6 +251,7 @@ class PipelineExecutionLogger:
             "================================================================================\n"
             f"- **Finished At**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
             f"- **Total Duration**: {total_duration:.2f}s\n"
+            f"- **LLM usage**: {_format_usage(llm_usage_since(self.pipeline_mark))}\n"
             f"- **Final Status**: {status_str}\n"
         )
         if error_msg:

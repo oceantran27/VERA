@@ -89,6 +89,8 @@ def test_pipeline_logger_full_lifecycle() -> None:
         assert "Claim A" in content
         assert "## Pipeline Summary" in content
         assert "COMPLETED" in content
+        # No LLM call happened between the marks, so every agent and the pipeline report zero calls.
+        assert content.count("- **LLM usage**: 0 calls, 0 prompt tokens, 0 completion tokens, cost 0.0000 USD") == 3
 
 
 def test_pipeline_logger_error_capture() -> None:
@@ -120,3 +122,20 @@ def test_pipeline_logger_error_capture() -> None:
         assert "API key invalid or expired" in content
         assert "RuntimeError" in content
         assert "FAILED" in content
+
+
+def test_llm_usage_reads_dict_and_object_history_entries() -> None:
+    # DSPy appends history entries shaped like these two; only the accessor is tested, not a pipeline input.
+    from types import SimpleNamespace
+
+    from dspy.clients.base_lm import GLOBAL_HISTORY
+
+    from app.llm import llm_usage_mark, llm_usage_since
+
+    mark = llm_usage_mark()
+    GLOBAL_HISTORY.append({"usage": {"prompt_tokens": 10, "completion_tokens": 4}, "cost": 0.5})
+    GLOBAL_HISTORY.append(SimpleNamespace(usage={"prompt_tokens": 1, "completion_tokens": 2}, cost=None))
+    try:
+        assert llm_usage_since(mark) == {"calls": 2, "prompt_tokens": 11, "completion_tokens": 6, "cost": 0.5}
+    finally:
+        del GLOBAL_HISTORY[mark:]

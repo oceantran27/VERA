@@ -202,6 +202,35 @@ def complete_text(settings: Settings, prompt: str) -> str:
     return outputs[0] if isinstance(outputs, list) else str(outputs)
 
 
+def llm_usage_mark() -> int:
+    """Position in DSPy's global call history; pair with `llm_usage_since`. Every LM call (DSPy modules and
+    `complete_text`) is recorded there. The history keeps 10,000 entries, so a mark is exact only while a run makes
+    fewer calls than that."""
+    if dspy is None:
+        return 0
+    from dspy.clients.base_lm import GLOBAL_HISTORY
+
+    return len(GLOBAL_HISTORY)
+
+
+def llm_usage_since(mark: int) -> dict[str, float]:
+    """Calls, prompt and completion tokens and cost (USD, when the provider reports it) since `mark`."""
+    totals = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0}
+    if dspy is None:
+        return totals
+    from dspy.clients.base_lm import GLOBAL_HISTORY
+
+    for entry in list(GLOBAL_HISTORY)[mark:]:
+        # DSPy records a history entry as a dict (legacy LM contract) or as an object with `usage` and `cost`.
+        usage = (entry.get("usage") if isinstance(entry, dict) else getattr(entry, "usage", None)) or {}
+        cost = (entry.get("cost") if isinstance(entry, dict) else getattr(entry, "cost", None)) or 0.0
+        totals["calls"] += 1
+        totals["prompt_tokens"] += int(usage.get("prompt_tokens") or 0)
+        totals["completion_tokens"] += int(usage.get("completion_tokens") or 0)
+        totals["cost"] += float(cost)
+    return totals
+
+
 def _last_valid_block(text: str, schema: type[BaseModel]) -> Optional[BaseModel]:
     """Answers that write an analysis before the JSON may hold brackets in the analysis ("[1, 3]"), so the span from the
     first bracket to the last is not JSON. Decode strictly from every opening bracket, keep the blocks that validate
