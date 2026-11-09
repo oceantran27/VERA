@@ -301,6 +301,46 @@ class OutlineGroupsDraft(BaseModel):
         return data
 
 
+class EdgeDraft(BaseModel):
+    """One raw LLM relation edge between two papers of a cluster (refactor plan Step 4b): papers by label ("R3"), the
+    evidence of each end as a unit number of this run's cards, and the relation name."""
+
+    a: str
+    b: str
+    relation: str = ""
+    a_sentence: int
+    b_sentence: int
+
+    @field_validator("a", "b", mode="before")
+    @classmethod
+    def _label_text(cls, value: Any) -> Any:
+        return f"R{value}" if isinstance(value, int) else value
+
+
+class EdgesDraft(BaseModel):
+    """Raw LLM answer of the edge step for one cluster, before code validates it."""
+
+    edges: list[EdgeDraft]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _wrap_list(cls, data: Any) -> Any:
+        if isinstance(data, list):
+            return {"edges": data}
+        return data
+
+
+class PlanEdge(BaseModel):
+    """A relation edge that passed code validation: two papers of one cluster, the relation and the unit number that
+    carries it in each paper. For `builds_on`, `a` is the later work."""
+
+    a_paper_id: str
+    b_paper_id: str
+    relation: str
+    a_unit: int
+    b_unit: int
+
+
 class GroupPlanItemDraft(BaseModel):
     """One group of the raw LLM answer of the group planner: sentence units shown to the model as numbers 1..M."""
 

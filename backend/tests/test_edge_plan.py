@@ -1,0 +1,381 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+from app.config import Settings
+from app.models import EdgeDraft, EdgesDraft, GroupPlanDraft, Outline, Paper
+from app.services.edge_plan import (
+    EDGE_KIND,
+    EDGE_MAX_PER_PAPER,
+    EDGE_PLAN_ATTEMPTS,
+    build_edge_cards,
+    edge_planner,
+    edges_to_group_draft,
+    render_edge_prompt,
+    validate_edges,
+)
+from app.services.group_plan import build_unit_cards, plan_group_items, repair_group_plan
+from app.services.outline import build_cluster_outline
+from app.services.sentence_units import sentences_as_units
+
+# Real input only (CLAUDE.md §4): the paper sets are the cited papers of the OARelatedWork dev targets, the clusters come
+# from the real grouping (`build_cluster_outline` with its deterministic fallback names, so no LLM call), the sentences
+# from `sentences_as_units`, the cards from `build_unit_cards`. There is no real LLM answer of the edge step yet (the
+# prompt is a draft the author tunes before the first paid run), so the edge drafts below are built from these real
+# sentences to test the checker and the grouping; replace them by cached real answers after the first dev run.
+PAPERS_FILE = Path(__file__).resolve().parents[1] / "data" / "oarw" / "sample" / "papers.json"
+
+pytestmark = pytest.mark.skipif(not PAPERS_FILE.exists(), reason="data/oarw/sample/papers.json is not available")
+
+QUESTION = "question"
+
+
+class Case:
+    def __init__(self, papers: list[Paper], outline: Outline) -> None:
+        self.papers = papers
+        self.outline = outline
+        self.units = [unit for paper in papers for unit in sentences_as_units(paper.id, paper.abstract or "")]
+        self.cards, self.int_map, self.paper_of_number = build_unit_cards(papers, self.units, outline)
+        self.label_of = {paper.id: f"R{index}" for index, paper in enumerate(papers, start=1)}
+        self.paper_of_label = {label: paper_id for paper_id, label in self.label_of.items()}
+        self.years = {paper.id: paper.year for paper in papers}
+
+    def section_cards(self, section) -> list[dict]:
+        return [card for card in self.cards if card["section"] == section.name]
+
+    def first_unit(self, paper_id: str) -> int:
+        return next(number for number, owner in self.paper_of_number.items() if owner == paper_id)
+
+    def clusters(self):
+        return [section for section in self.outline.sections if len(section.paper_ids) >= 2]
+
+
+@pytest.fixture(scope="module")
+def cases() -> list[Case]:
+    def failing_namer(question, cards, correction=None):
+        raise ValueError("no usable answer")
+
+    result = []
+    settings = Settings().model_copy(update={"outline_cache_path": None})
+    for papers in json.loads(PAPERS_FILE.read_text(encoding="utf-8")).values():
+        paper_list = [Paper(**paper) for paper in papers]
+        outline = asyncio.run(build_cluster_outline(QUESTION, paper_list, [], settings, namer=failing_namer))
+        result.append(Case(paper_list, outline))
+    return result
+
+
+def _edge(case: Case, a_paper: str, b_paper: str, relation: str = "same_approach", **override) -> EdgeDraft:
+    fields = {
+        "a": case.label_of[a_paper],
+        "b": case.label_of[b_paper],
+        "relation": relation,
+        "a_sentence": case.first_unit(a_paper),
+        "b_sentence": case.first_unit(b_paper),
+    }
+    fields.update(override)
+    return EdgeDraft(**fields)
+
+
+def _validate(case: Case, section, edges: list[EdgeDraft], max_edges: int = 99):
+    labels = {card["label"]: case.paper_of_label[card["label"]] for card in case.section_cards(section)}
+    return validate_edges(EdgesDraft(edges=edges), labels, case.paper_of_number, case.years, max_edges)
+
+
+# --- the draft types --------------------------------------------------------------------------------------------------
+def test_edge_draft_accepts_a_bare_list_and_integer_labels() -> None:
+    draft = EdgesDraft.model_validate([{"a": 3, "b": "R4", "relation": "contrasts", "a_sentence": 1, "b_sentence": 2}])
+    assert draft.edges[0].a == "R3" and draft.edges[0].b == "R4"
+
+
+# --- prompt and cards ---------------------------------------------------------------------------------------------------
+def test_edge_cards_hold_the_original_sentences_with_their_unit_numbers(cases) -> None:
+    for case in cases:
+        for section in case.clusters():
+            for entry, card in zip(build_edge_cards(case.section_cards(section)), case.section_cards(section)):
+                assert set(entry) <= {"label", "title", "year", "sentences"}  # no planner hints
+                assert entry["sentences"] == [{"id": unit["id"], "text": unit["text"]} for unit in card["units"]]
+                paper = next(p for p in case.papers if case.label_of[p.id] == entry["label"])
+                assert all(sentence["text"] in paper.abstract for sentence in entry["sentences"])  # nothing rewritten
+
+
+def test_prompt_has_no_placeholder_left_and_shows_every_sentence_of_the_cluster(cases) -> None:
+    case = cases[0]
+    section = case.clusters()[0]
+    cards = build_edge_cards(case.section_cards(section))
+    prompt = render_edge_prompt(QUESTION, f"{section.name} - {section.definition}", cards, 6)
+    assert "<<" not in prompt and ">>" not in prompt
+    assert "at most 6 pairs" in prompt
+    for card in cards:
+        for sentence in card["sentences"]:
+            assert json.dumps(sentence["text"], ensure_ascii=False)[1:-1] in prompt
+
+
+# --- validation ---------------------------------------------------------------------------------------------------------
+def _pair(case: Case, section) -> tuple[str, str]:
+    first, second = section.paper_ids[:2]
+    return first, second
+
+
+def test_a_clean_edge_is_kept_and_symmetric_edges_follow_label_order(cases) -> None:
+    for case in cases:
+        for section in case.clusters():
+            a, b = _pair(case, section)
+            low, high = sorted((a, b), key=lambda paper_id: int(case.label_of[paper_id][1:]))
+            kept, warnings = _validate(case, section, [_edge(case, high, low, "contrasts")])
+            assert warnings == []
+            assert (kept[0].a_paper_id, kept[0].b_paper_id) == (low, high)
+            assert (kept[0].a_unit, kept[0].b_unit) == (case.first_unit(low), case.first_unit(high))
+
+
+def test_none_is_dropped_silently_and_other_faults_are_dropped_with_a_warning(cases) -> None:
+    case = cases[0]
+    section = case.clusters()[0]
+    a, b = _pair(case, section)
+    outsider = next(p.id for p in case.papers if p.id not in section.paper_ids) if len(case.papers) > len(section.paper_ids) else None
+    assert _validate(case, section, [_edge(case, a, b, "none")]) == ([], [])
+    kept, warnings = _validate(case, section, [_edge(case, a, b, "improves")])
+    assert kept == [] and "unknown relation" in warnings[0]
+    kept, warnings = _validate(case, section, [_edge(case, a, a)])
+    assert kept == [] and "both ends" in warnings[0]
+    kept, warnings = _validate(case, section, [_edge(case, a, b, a_sentence=case.first_unit(b))])  # a sentence of the other paper
+    assert kept == [] and "sentence number" in warnings[0]
+    kept, warnings = _validate(case, section, [_edge(case, a, b, b_sentence=10_000)])
+    assert kept == [] and "sentence number" in warnings[0]
+    kept, warnings = _validate(case, section, [_edge(case, a, b, a="R999")])
+    assert kept == [] and "not a paper of the cluster" in warnings[0]
+    if outsider:
+        kept, warnings = _validate(case, section, [_edge(case, a, outsider)])
+        assert kept == [] and "not a paper of the cluster" in warnings[0]
+
+
+def test_labels_and_relations_are_read_case_and_space_insensitively(cases) -> None:
+    case = cases[0]
+    section = case.clusters()[0]
+    a, b = _pair(case, section)
+    kept, warnings = _validate(
+        case, section, [_edge(case, a, b, " Same Approach ", a=case.label_of[a].lower(), b=f" {case.label_of[b]} ")]
+    )
+    assert warnings == [] and kept[0].relation == "same_approach"
+
+
+def test_builds_on_must_not_point_to_a_later_paper(cases) -> None:
+    found = False
+    for case in cases:
+        for section in case.clusters():
+            members = [p for p in case.papers if p.id in section.paper_ids and p.year is not None]
+            for older in members:
+                for newer in members:
+                    if older.year < newer.year:
+                        found = True
+                        kept, warnings = _validate(case, section, [_edge(case, older.id, newer.id, "builds_on")])
+                        assert kept == [] and "later paper" in warnings[0]
+                        kept, warnings = _validate(case, section, [_edge(case, newer.id, older.id, "builds_on")])
+                        assert warnings == [] and (kept[0].a_paper_id, kept[0].b_paper_id) == (newer.id, older.id)
+    assert found  # the dev targets hold clusters with papers of different years
+
+
+def test_a_pair_is_kept_once_and_the_edge_cap_keeps_the_first_ones(cases) -> None:
+    for case in cases:
+        for section in case.clusters():
+            a, b = _pair(case, section)
+            kept, warnings = _validate(case, section, [_edge(case, a, b, "contrasts"), _edge(case, b, a, "same_approach")])
+            assert [edge.relation for edge in kept] == ["contrasts"] and "already given" in warnings[0]
+    case = next(case for case in cases if any(len(s.paper_ids) >= 3 for s in case.clusters()))
+    section = next(s for s in case.clusters() if len(s.paper_ids) >= 3)
+    ids = section.paper_ids
+    edges = [_edge(case, ids[0], ids[1]), _edge(case, ids[0], ids[2]), _edge(case, ids[1], ids[2])]
+    kept, warnings = _validate(case, section, edges, max_edges=2)
+    assert len(kept) == 2 and "kept the first 2" in warnings[-1]
+    assert [(e.a_paper_id, e.b_paper_id) for e in kept] == [(ids[0], ids[1]), (ids[0], ids[2])]
+
+
+# --- grouping -----------------------------------------------------------------------------------------------------------
+def _cluster_with(cases, size: int):
+    for case in cases:
+        for section in case.clusters():
+            if len(section.paper_ids) >= size:
+                return case, section
+    pytest.skip(f"no cluster of {size} papers in the dev targets")
+
+
+def test_connected_papers_of_one_relation_form_one_group_with_the_evidence_units(cases) -> None:
+    case, section = _cluster_with(cases, 3)
+    ids = section.paper_ids
+    kept, _ = _validate(case, section, [_edge(case, ids[0], ids[1]), _edge(case, ids[1], ids[2])])
+    draft, warnings = edges_to_group_draft(kept)
+    assert warnings == [] and len(draft.groups) == 1
+    group = draft.groups[0]
+    assert group.kind == EDGE_KIND["same_approach"] and group.point
+    assert group.unit_ids == sorted(case.first_unit(paper_id) for paper_id in ids[:3])
+
+
+def test_a_group_never_passes_the_paper_bound_and_relations_make_separate_groups(cases) -> None:
+    case, section = _cluster_with(cases, 3)
+    ids = section.paper_ids
+    kept, _ = _validate(case, section, [_edge(case, ids[0], ids[1]), _edge(case, ids[1], ids[2])])
+    draft, warnings = edges_to_group_draft(kept, max_papers=2)
+    assert len(draft.groups) == 1 and len(draft.groups[0].unit_ids) == 2 and "one edge skipped" in warnings[0]
+
+    kept, _ = _validate(case, section, [_edge(case, ids[0], ids[1], "contrasts"), _edge(case, ids[1], ids[2], "same_approach")])
+    draft, _ = edges_to_group_draft(kept)
+    assert [group.kind for group in draft.groups] == ["common_approach", "contrast"]  # EDGE_KIND order
+
+
+def test_edge_groups_pass_the_group_plan_repair(cases) -> None:
+    for case in cases:
+        edges = []
+        for section in case.clusters():
+            a, b = _pair(case, section)
+            kept, _ = _validate(case, section, [_edge(case, a, b)])
+            edges.extend(kept)
+        draft, _ = edges_to_group_draft(edges)
+        rank = {paper.id: position for position, paper in enumerate(case.papers)}
+        items, warnings = repair_group_plan(draft, case.paper_of_number, rank, groups_per_paper=2)
+        assert len(items) == len(draft.groups) == len(edges) and warnings == []
+        assert all(len(item.paper_ids) == 2 and item.kind == "common_approach" for item in items)
+
+
+# --- the planner --------------------------------------------------------------------------------------------------------
+def _scripted(case: Case, calls: list[str], relation: str = "same_approach"):
+    """Answers each cluster prompt with one edge between the first two papers of the cluster; a prompt the planner
+    builds differently from `render_edge_prompt` raises KeyError."""
+    answers: dict[str, EdgesDraft] = {}
+    for section in case.clusters():
+        cards = build_edge_cards(case.section_cards(section))
+        topic = f"{section.name} - {section.definition}"
+        prompt = render_edge_prompt(QUESTION, topic, cards, EDGE_MAX_PER_PAPER * len(section.paper_ids))
+        answers[prompt] = EdgesDraft(edges=[_edge(case, section.paper_ids[0], section.paper_ids[1], relation)])
+
+    def extract(prompt: str) -> EdgesDraft:
+        calls.append(prompt)
+        return answers[prompt]
+
+    return extract
+
+
+def test_the_planner_makes_one_call_per_cluster_and_feeds_plan_group_items(cases) -> None:
+    for case in cases:
+        calls: list[str] = []
+        log: list[dict] = []
+        settings = Settings().model_copy(update={"group_plan_cache_path": None})
+        planner = edge_planner(case.papers, case.outline, settings, extractor=_scripted(case, calls), log=log)
+        rank = {paper.id: position for position, paper in enumerate(case.papers)}
+        items, cards, _, paper_of_number, warnings = plan_group_items(
+            QUESTION, case.papers, case.units, settings, 2, rank, planner=planner, outline=case.outline
+        )
+        assert len(calls) == len(case.clusters())
+        assert [entry["edges"] for entry in log] == [1] * len(case.clusters())
+        groups = [item for item in items if item.kind != "single"]
+        assert len(groups) == len(case.clusters())
+        covered = {paper_id for item in items for paper_id in item.paper_ids}
+        assert covered == {case.paper_of_label[card["label"]] for card in cards}  # a paper outside every edge is a single sentence
+
+
+def test_the_planner_needs_the_outline_section_on_the_cards(cases) -> None:
+    case = cases[0]
+    settings = Settings().model_copy(update={"group_plan_cache_path": None})
+    planner = edge_planner(case.papers, case.outline, settings, extractor=lambda prompt: EdgesDraft(edges=[]))
+    plain_cards, _, _ = build_unit_cards(case.papers, case.units)
+    with pytest.raises(ValueError, match="outline section"):
+        planner(QUESTION, plain_cards)
+
+
+def test_an_unreadable_answer_is_asked_again_once_and_then_raises(cases) -> None:
+    case = cases[0]
+    settings = Settings().model_copy(update={"group_plan_cache_path": None})
+    calls: list[str] = []
+
+    def flaky(prompt: str) -> EdgesDraft:
+        calls.append(prompt)
+        if len(calls) == 1:
+            raise ValueError("not JSON")
+        return EdgesDraft(edges=[])
+
+    edge_planner(case.papers, case.outline, settings, extractor=flaky)(QUESTION, case.cards)
+    assert len(calls) == len(case.clusters()) + 1  # one repeat, for the first cluster only
+
+    def broken(prompt: str) -> EdgesDraft:
+        calls.append(prompt)
+        raise ValueError("not JSON")
+
+    calls.clear()
+    with pytest.raises(ValueError, match="not JSON"):
+        edge_planner(case.papers, case.outline, settings, extractor=broken)(QUESTION, case.cards)
+    assert len(calls) == EDGE_PLAN_ATTEMPTS
+
+
+def test_a_cached_answer_is_not_asked_again(cases, tmp_path) -> None:
+    case = cases[0]
+    settings = Settings().model_copy(update={"group_plan_cache_path": None})
+    cache = str(tmp_path / "edges.json")
+    calls: list[str] = []
+    first = edge_planner(case.papers, case.outline, settings, extractor=_scripted(case, calls), cache_path=cache)(
+        QUESTION, case.cards
+    )
+    asked = len(calls)
+    assert asked == len(case.clusters())
+
+    def forbidden(prompt: str) -> EdgesDraft:
+        raise AssertionError("the cache should answer")
+
+    second = edge_planner(case.papers, case.outline, settings, extractor=forbidden, cache_path=cache)(QUESTION, case.cards)
+    assert second == first and isinstance(first, GroupPlanDraft)
+
+
+# --- wiring: the group-plan writer takes its planner from the setting ---------------------------------------------------
+def test_the_group_plan_writer_uses_the_edge_planner_when_the_setting_says_so(cases, tmp_path) -> None:
+    from app.services.edge_plan import EDGE_PLAN_PROMPT_VERSION, _cache_key, _store_cached
+    from app.services.pipeline import write_group_plan_draft
+
+    case = cases[0]
+    settings = Settings().model_copy(
+        update={
+            "writer_mode": "groups",
+            "group_plan_source": "edges",
+            "edge_plan_cache_path": str(tmp_path / "edges.json"),
+            "group_plan_cache_path": str(tmp_path / "plans.json"),
+        }
+    )
+    model = settings.group_plan_model or settings.llm_model
+    for section in case.clusters():  # the answers the cache serves: the prompts are the ones the planner builds
+        cards = build_edge_cards(case.section_cards(section))
+        prompt = render_edge_prompt(QUESTION, f"{section.name} - {section.definition}", cards, EDGE_MAX_PER_PAPER * len(cards))
+        draft = EdgesDraft(edges=[_edge(case, section.paper_ids[0], section.paper_ids[1])])
+        _store_cached(settings.edge_plan_cache_path, _cache_key(model, prompt), model, draft)
+
+    written: list[str] = []
+
+    def writer(prompt: str) -> str:
+        written.append(prompt)
+        return json.dumps({"sections": []})
+
+    try:
+        draft = write_group_plan_draft(QUESTION, case.outline, case.papers, case.units, [], [], settings, writer=writer)
+    except ValueError:
+        draft = None  # an empty writer answer may be unusable; the plan the writer received is what is checked below
+    assert written, "the writer was never called"
+    assert '"kind": "common_approach"' in written[0]
+    assert not Path(settings.group_plan_cache_path).exists()  # the LLM-plan cache is not used for edge plans
+    if draft is not None:
+        assert draft.diagnostics["group_plan_source"] == "edges"
+        assert draft.diagnostics["edge_plan_prompt_version"] == EDGE_PLAN_PROMPT_VERSION
+        assert len(draft.diagnostics["edge_plan"]) == len(case.clusters())
+
+
+def test_shared_point_edges_become_same_problem_groups_ordered_before_contrasts(cases) -> None:
+    from app.models import GROUP_PLAN_KINDS
+
+    assert set(EDGE_KIND.values()) <= set(GROUP_PLAN_KINDS)
+    case, section = _cluster_with(cases, 3)
+    ids = section.paper_ids
+    kept, warnings = _validate(
+        case, section, [_edge(case, ids[0], ids[1], "contrasts"), _edge(case, ids[1], ids[2], "shared_point")]
+    )
+    assert warnings == [] and {edge.relation for edge in kept} == {"contrasts", "shared_point"}
+    draft, _ = edges_to_group_draft(kept)
+    assert [group.kind for group in draft.groups] == ["same_problem", "contrast"]
+    assert all(group.point for group in draft.groups)

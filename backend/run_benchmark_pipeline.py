@@ -30,7 +30,8 @@ from app.services.sentence_units import sentences_as_units
 from app.services.search import PAPER_LIMIT, SearchAgent
 from app.store import SQLiteReportStore
 
-ARMS = ("vera-core", "baseline-outline", "writer-flat", "vera-notes", "vera-cluster", "lean-sent")
+ARMS = ("vera-core", "baseline-outline", "writer-flat", "vera-notes", "vera-cluster", "lean-sent", "lean-edge")
+LEAN_ARMS = ("lean-sent", "lean-edge")  # evidence = the original sentences of the given papers (needs --papers-file)
 SEARCH_CHECK_PATH = "app/evaluation/data/benchmark_search_check.json"
 MIN_PAPERS = 10  # design section 7: a question needs at least this many papers with an abstract
 
@@ -42,6 +43,8 @@ def settings_for_arm(settings: Settings, arm: str) -> Settings:
         return settings.model_copy(update={"writer_evidence": "abstracts"})
     if arm == "vera-notes":
         return settings.model_copy(update={"writer_paper_notes": True})
+    if arm == "lean-edge":  # `lean-sent` with the group writer whose groups come from cluster relation edges (refactor Step 4b)
+        return settings.model_copy(update={"outline_mode": "cluster", "writer_mode": "groups", "group_plan_source": "edges"})
     if arm in ("vera-cluster", "lean-sent"):  # cluster outline; `lean-sent` also replaces the extraction by original sentences
         return settings.model_copy(update={"outline_mode": "cluster"})
     return settings
@@ -247,8 +250,8 @@ async def run_benchmark_batch(
 
     settings = settings_for_arm(get_settings(), arm)
     given_papers = GivenPapersSearch(papers_file) if papers_file else None
-    if arm == "lean-sent" and given_papers is None:
-        raise SystemExit("--arm lean-sent needs --papers-file (the original sentences of the given papers are the evidence).")
+    if arm in LEAN_ARMS and given_papers is None:
+        raise SystemExit(f"--arm {arm} needs --papers-file (the original sentences of the given papers are the evidence).")
     pipeline = ResearchPipeline(settings, search_agent=given_papers)
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     store = SQLiteReportStore(db_path)
@@ -288,7 +291,7 @@ async def run_benchmark_batch(
             max_retries=max_retries,
             pipeline_mode="flat" if arm == "writer-flat" else "full",
             extraction_store=extraction_store,
-            lean_papers=given_papers.papers[q_item["question"]] if arm == "lean-sent" else None,
+            lean_papers=given_papers.papers[q_item["question"]] if arm in LEAN_ARMS else None,
         )
 
         if result is not None:

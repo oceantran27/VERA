@@ -153,6 +153,16 @@ def test_cluster_arm_changes_only_the_outline_mode_and_selects_the_cluster_build
     assert ResearchPipeline(arm).outline_builder is build_cluster_outline
 
 
+def test_lean_edge_arm_is_lean_sent_with_the_group_writer_on_edge_groups() -> None:
+    settings = Settings(llm_api_key="test-key")
+    arm = runner.settings_for_arm(settings, "lean-edge")
+
+    assert (arm.outline_mode, arm.writer_mode, arm.group_plan_source) == ("cluster", "groups", "edges")
+    assert settings.group_plan_source == "llm" and settings.writer_mode == "sections"
+    assert arm.model_copy(update={"outline_mode": "llm", "writer_mode": "sections", "group_plan_source": "llm"}) == settings
+    assert "lean-edge" in runner.ARMS and set(runner.LEAN_ARMS) == {"lean-sent", "lean-edge"}
+
+
 def test_lean_arm_uses_the_cluster_outline_and_needs_the_given_papers() -> None:
     settings = Settings(llm_api_key="test-key")
     arm = runner.settings_for_arm(settings, "lean-sent")

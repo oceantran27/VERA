@@ -45,6 +45,7 @@ from app.services.hierarchy_resolution import (
     build_coverage_grid,
     paper_relations,
 )
+from app.services.edge_plan import EDGE_PLAN_PROMPT_VERSION, edge_planner
 from app.services.group_plan import (
     GROUP_PLAN_PROMPT_VERSION,
     GROUP_WRITER_PROMPT,
@@ -909,8 +910,14 @@ def write_group_plan_draft(
     papers_by_id = {paper.id: paper for paper in papers}
     order = order_papers_in_section([paper.id for paper in papers], papers_by_id, units, concepts)
     paper_rank = {paper_id: position for position, paper_id in enumerate(order)}
+    plan_settings, edge_log = settings, []
+    if settings.group_plan_source == "edges" and planner is None:
+        # Arm lean-edge: groups come from cluster edges. The plan cache is off because it is keyed by the unit cards
+        # alone and an edge plan must not share a key with an LLM plan; the edge answers have their own cache.
+        plan_settings = settings.model_copy(update={"group_plan_cache_path": None})
+        planner = edge_planner(papers, outline, settings, cache_path=settings.edge_plan_cache_path, log=edge_log)
     items, cards, int_map, paper_of_number, plan_warnings = plan_group_items(
-        question, papers, units, settings, settings.writer_sentences_per_paper, paper_rank, planner, outline, concepts
+        question, papers, units, plan_settings, settings.writer_sentences_per_paper, paper_rank, planner, outline, concepts
     )
     ordered = assign_sections(items, outline, paper_rank)
     writer_plan = group_writer_plan(ordered, papers, cards, paper_of_number, outline)
@@ -937,6 +944,8 @@ def write_group_plan_draft(
                 "writer_mode": "groups",
                 "group_plan_prompt_version": GROUP_PLAN_PROMPT_VERSION,
                 "group_plan_rationale": settings.group_plan_rationale,
+                "group_plan_source": settings.group_plan_source,
+                **({"edge_plan_prompt_version": EDGE_PLAN_PROMPT_VERSION, "edge_plan": edge_log} if edge_log else {}),
                 "group_writer_prompt_version": GROUP_WRITER_PROMPT_VERSION,
                 "group_plan": [
                     {

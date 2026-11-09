@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     writer_mode: Literal["sections", "groups"] = Field(default="sections", alias="WRITER_MODE")
     group_plan_model: str = Field(default="", alias="GROUP_PLAN_MODEL")
     group_plan_cache_path: Optional[str] = Field(default="data/group_plans.json", alias="GROUP_PLAN_CACHE_PATH")
+    # Refactor plan Step 4b (arm lean-edge): "edges" builds the groups of the group-plan writer from relation edges
+    # inside each outline section (one LLM call per section, app/services/edge_plan.py) instead of one planning call.
+    group_plan_source: Literal["llm", "edges"] = Field(default="llm", alias="GROUP_PLAN_SOURCE")
+    edge_plan_cache_path: Optional[str] = Field(default="data/edge_plans.json", alias="EDGE_PLAN_CACHE_PATH")
     # Rationale ablation (scripts/rationale_ablation.py): where the planner writes its one-to-two sentence `rationale`
     # in each group: "before" kind/point (default, the shipped prompt), "after" unit_ids, or "none" (no rationale).
     group_plan_rationale: Literal["before", "none", "after"] = Field(default="before", alias="GROUP_PLAN_RATIONALE")
