@@ -22,45 +22,13 @@ class Paper(BaseModel):
     doi: Optional[str] = None
 
 
-# --- Structured Extraction & Scientific Claims Schema ---
-
-
-class RhetoricalType(str, Enum):
-    BACKGROUND = "BACKGROUND"
-    OBJECTIVE = "OBJECTIVE"
-    METHOD = "METHOD"
-    RESULT = "RESULT"
-    OTHER = "OTHER"
-
-
-EntityType = Literal[
-    "Task",
-    "Method",
-    "Metric",
-    "Material",
-    "OtherScientificTerm",
-    "Generic",
-    "Family",  # set by the admission step (DEC-ARCH-31): a broad category kept for the hierarchy, not a concept of its own
-]
-
-
-class EntityMention(BaseModel):
-    text: str
-    entity_type: EntityType
-    span: tuple[int, int]
-    concept_id: Optional[str] = None
-
-
-class Claim(BaseModel):
-    claim_id: str = Field(default_factory=lambda: str(uuid4()))
-    paper_id: str
-    text: str
-    rhetorical_type: RhetoricalType
-    entities: list[EntityMention] = Field(default_factory=list)
+# --- Structured Evidence Units Schema ---
 
 
 class SentenceUnit(BaseModel):
-    """A self-contained rewrite of one clause of exactly one original sentence (DEC-ARCH-20, design §2.1)."""
+    """An evidence unit: the original abstract sentence itself (DEC-ARCH-35)."""
+
+    model_config = {"extra": "ignore"}
 
     unit_id: str  # for example "s2.1"
     paper_id: str
@@ -68,69 +36,11 @@ class SentenceUnit(BaseModel):
     parent_start: int  # offsets of the parent sentence in the original abstract
     parent_end: int
     text: str
-    role: Optional[RhetoricalType] = None  # filled by P1
-    mentions: list[EntityMention] = Field(default_factory=list)  # filled by P2; spans are offsets in `text`
-
-
-class ConceptDraft(BaseModel):
-    """Raw LLM concept: a cluster of marked mention ids and links to parent concept ids (DEC-ARCH-24)."""
-
-    id: str
-    name: str
-    mentions: list[int] = Field(default_factory=list)
-    parents: list[str] = Field(default_factory=list)
-
-
-class ConceptsDraft(BaseModel):
-    concepts: list[ConceptDraft] = Field(default_factory=list)
-
-
-class CanonicalConcept(BaseModel):
-    concept_id: str = Field(default_factory=lambda: str(uuid4()))
-    member_mentions: list[EntityMention] = Field(default_factory=list)
-    definition: str
-    parent_concept_ids: list[str] = Field(default_factory=list)
-
-
-class OpenGapCandidate(BaseModel):
-    text: str
-    concept_id: Optional[str] = None
-    # Coverage-grid gaps (P7): the empty Method x Task cell this gap comes from.
-    method_concept_id: Optional[str] = None
-    task_concept_id: Optional[str] = None
 
 
 class SynthesisOutput(BaseModel):
-    open_gaps: list[OpenGapCandidate] = Field(default_factory=list)
-
-    @field_validator("open_gaps", mode="before")
-    @classmethod
-    def _coerce_open_gaps(cls, v: Any) -> Any:
-        if isinstance(v, list):
-            coerced = []
-            for item in v:
-                if isinstance(item, str):
-                    coerced.append({"text": item, "concept_id": None})
-                else:
-                    coerced.append(item)
-            return coerced
-        return v
-
-
-class PhrasedGapItem(BaseModel):
-    id: int
-    sentence: str
-
-
-class PhrasedGapsPayload(BaseModel):
-    items: list[PhrasedGapItem] = Field(default_factory=list)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce_list(cls, data: Any) -> Any:
-        if isinstance(data, list):
-            return {"items": data}
-        return data
+    model_config = {"extra": "ignore"}
+    open_gaps: list[str] = Field(default_factory=list)
 
 
 class WriterSentence(BaseModel):
@@ -247,37 +157,6 @@ class OutlineSection(BaseModel):
         if stray:
             raise ValueError(f"notes for papers outside the section: {sorted(stray)}")
         return self
-
-
-class OutlineParagraphDraft(BaseModel):
-    """One paragraph of the raw LLM answer of the outline step: its name and the sub-question it answers."""
-
-    name: str
-    question: str = ""
-
-
-class OutlinePaperDraft(BaseModel):
-    """One paper in the raw LLM answer: its number 1..N, the numbers of the paragraphs it belongs to (1 is the fixed
-    Background paragraph, the paragraphs the model lists are numbered from 2) and one note on what it contributes."""
-
-    id: int
-    paragraphs: list[int] = Field(default_factory=list)
-    note: str = ""
-
-    @field_validator("paragraphs", mode="before")
-    @classmethod
-    def _coerce_paragraphs(cls, v: Any) -> Any:
-        if isinstance(v, int) and not isinstance(v, bool):  # a bare number is a single paragraph
-            return [v]
-        return v
-
-
-class OutlineDraft(BaseModel):
-    """Raw LLM answer of the outline step (DEC-ARCH-32): the ordered paragraphs, then one entry per paper saying which
-    paragraphs it belongs to. Code repairs it before it becomes an `Outline`."""
-
-    paragraphs: list[OutlineParagraphDraft]
-    papers: list[OutlinePaperDraft] = Field(default_factory=list)
 
 
 class OutlineGroupNameDraft(BaseModel):
@@ -397,18 +276,16 @@ class Outline(BaseModel):
 
 
 class ResearchReport(BaseModel):
+    model_config = {"extra": "ignore"}
+
     id: str = Field(default_factory=lambda: str(uuid4()))
     question: str
     papers: list[Paper]
-    extractions: list[Claim] = Field(default_factory=list)
-    # DEC-ARCH-23: gated sentence units with roles, mentions and concept ids. `extractions` is always empty now and
-    # stays only until the Claim consumers move to units.
     units: list[SentenceUnit] = Field(default_factory=list)
-    concepts: list[CanonicalConcept] = Field(default_factory=list)
     outline: Optional[Outline] = None
-    synthesis: SynthesisOutput
+    synthesis: SynthesisOutput = Field(default_factory=SynthesisOutput)
     related_work_markdown: str
-    # P10 sidecar: every sentence of the sectioned writer with the unit ids it used, plus its diagnostics.
+    # Sidecar: every sentence of the group writer with the unit ids it used, plus its diagnostics.
     writer_trace: list[WriterSentence] = Field(default_factory=list)
     writer_diagnostics: dict[str, Any] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
