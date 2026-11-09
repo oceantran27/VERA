@@ -182,3 +182,27 @@ def test_diagnostics_count_duplicates_pronouns_and_units_per_sentence():
     assert result.diagnostics["units_per_sentence"] == 1.5
     assert result.diagnostics["sentence_count"] == 2 and result.diagnostics["unit_count"] == 3
     assert result.diagnostics["compound_sentence_rate"] == 0.5
+
+
+def test_sentences_as_units_keep_every_original_sentence_of_real_abstracts() -> None:
+    import json
+    from pathlib import Path
+
+    from app.services.sentence_units import sentences_as_units
+    from app.utils.sentence_splitter import split_abstract_into_sentences
+
+    papers_file = Path(__file__).resolve().parents[1] / "data" / "oarw" / "sample" / "papers.json"
+    if not papers_file.exists():
+        import pytest
+
+        pytest.skip("data/oarw/sample/papers.json is not available")
+    papers = [paper for group in json.loads(papers_file.read_text(encoding="utf-8")).values() for paper in group][:30]
+    for paper in papers:
+        units = sentences_as_units(paper["id"], paper["abstract"])
+        sentences = split_abstract_into_sentences(paper["abstract"])
+        assert [u.sentence_id for u in units] == [s.sentence_id for s in sentences]
+        for unit, sentence in zip(units, sentences):
+            assert unit.text == sentence.text
+            assert (unit.parent_start, unit.parent_end) == (sentence.start_char, sentence.end_char)
+            assert unit.unit_id == f"s{sentence.sentence_id}.1" and unit.paper_id == paper["id"]
+            assert unit.role is None and unit.mentions == []

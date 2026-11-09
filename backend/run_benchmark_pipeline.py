@@ -26,10 +26,11 @@ from app.embeddings import EmbeddingService
 from app.llm import dspy_context
 from app.models import Paper, ResearchReport, SearchResults, StatusEvent
 from app.services.pipeline import ResearchPipeline
+from app.services.sentence_units import sentences_as_units
 from app.services.search import PAPER_LIMIT, SearchAgent
 from app.store import SQLiteReportStore
 
-ARMS = ("vera-core", "baseline-outline", "writer-flat", "vera-notes")
+ARMS = ("vera-core", "baseline-outline", "writer-flat", "vera-notes", "vera-cluster", "lean-sent")
 SEARCH_CHECK_PATH = "app/evaluation/data/benchmark_search_check.json"
 MIN_PAPERS = 10  # design section 7: a question needs at least this many papers with an abstract
 
@@ -41,6 +42,8 @@ def settings_for_arm(settings: Settings, arm: str) -> Settings:
         return settings.model_copy(update={"writer_evidence": "abstracts"})
     if arm == "vera-notes":
         return settings.model_copy(update={"writer_paper_notes": True})
+    if arm in ("vera-cluster", "lean-sent"):  # cluster outline; `lean-sent` also replaces the extraction by original sentences
+        return settings.model_copy(update={"outline_mode": "cluster"})
     return settings
 
 
@@ -159,6 +162,7 @@ async def process_single_question(
     max_retries: int = 1,
     pipeline_mode: Literal["full", "flat"] = "full",
     extraction_store: Optional[SQLiteReportStore] = None,
+    lean_papers: Optional[list[Paper]] = None,
 ) -> Optional[ResearchReport]:
     """Execute a single benchmark question with automatic retry capability."""
     q_id = question_item.get("id", f"Q{current_idx:02d}")
@@ -177,6 +181,9 @@ async def process_single_question(
         if saved_extraction is None:
             print(f"  ❌ {q_id}: no saved extraction for this question in the extraction database.")
             return None
+
+    if lean_papers is not None:  # arm lean-sent: the original sentences are the evidence units, no concepts (refactor plan)
+        saved_extraction = ([unit for paper in lean_papers for unit in sentences_as_units(paper.id, paper.abstract or "")], [])
 
     for attempt in range(1, total_attempts + 1):
         if attempt > 1:
@@ -239,7 +246,10 @@ async def run_benchmark_batch(
     print("=" * 75)
 
     settings = settings_for_arm(get_settings(), arm)
-    pipeline = ResearchPipeline(settings, search_agent=GivenPapersSearch(papers_file) if papers_file else None)
+    given_papers = GivenPapersSearch(papers_file) if papers_file else None
+    if arm == "lean-sent" and given_papers is None:
+        raise SystemExit("--arm lean-sent needs --papers-file (the original sentences of the given papers are the evidence).")
+    pipeline = ResearchPipeline(settings, search_agent=given_papers)
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     store = SQLiteReportStore(db_path)
     extraction_store = SQLiteReportStore(extraction_db) if extraction_db else None
@@ -278,6 +288,7 @@ async def run_benchmark_batch(
             max_retries=max_retries,
             pipeline_mode="flat" if arm == "writer-flat" else "full",
             extraction_store=extraction_store,
+            lean_papers=given_papers.papers[q_item["question"]] if arm == "lean-sent" else None,
         )
 
         if result is not None:

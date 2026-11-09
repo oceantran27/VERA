@@ -280,6 +280,27 @@ class OutlineDraft(BaseModel):
     papers: list[OutlinePaperDraft] = Field(default_factory=list)
 
 
+class OutlineGroupNameDraft(BaseModel):
+    """The raw LLM name of one algorithmic paper group: its number 1..G, a paragraph name and the sub-question it answers."""
+
+    id: int
+    name: str = ""
+    question: str = ""
+
+
+class OutlineGroupsDraft(BaseModel):
+    """Raw LLM answer of the cluster-outline naming step: one entry per paper group. Code checks it before it becomes an `Outline`."""
+
+    groups: list[OutlineGroupNameDraft]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _wrap_list(cls, data: Any) -> Any:
+        if isinstance(data, list):
+            return {"groups": data}
+        return data
+
+
 class GroupPlanItemDraft(BaseModel):
     """One group of the raw LLM answer of the group planner: sentence units shown to the model as numbers 1..M."""
 

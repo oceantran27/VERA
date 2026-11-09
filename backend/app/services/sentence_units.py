@@ -248,6 +248,12 @@ def _unit(paper_id: str, sentence: SplitSentence, index: int, text: str) -> Sent
     )
 
 
+def sentences_as_units(paper_id: str, abstract: str) -> list[SentenceUnit]:
+    """One unit per original sentence, no LLM (refactor plan, mode "lean"): the unit text is the sentence itself, so
+    the trace to the parent sentence is exact. Roles and mentions stay empty."""
+    return [_unit(paper_id, sentence, 1, sentence.text) for sentence in split_abstract_into_sentences(abstract)]
+
+
 def decompose_abstract(
     paper_id: str,
     abstract: str,

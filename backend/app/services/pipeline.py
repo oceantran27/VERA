@@ -55,7 +55,7 @@ from app.services.group_plan import (
     group_writer_plan,
     plan_group_items,
 )
-from app.services.outline import OutlineBuilder, build_outline
+from app.services.outline import OutlineBuilder, build_cluster_outline, build_outline
 from app.services.pipeline_logger import PipelineExecutionLogger
 from app.services.search import PAPER_LIMIT, SearchAgent
 from app.services.sentence_mentions import extract_mentions
@@ -974,7 +974,9 @@ class ResearchPipeline:
         self.settings = settings
         self.group_plan_writer = group_plan_writer or write_group_plan_draft
         self.unit_extractor = unit_extractor or extract_paper_units
-        self.outline_builder = outline_builder or (build_outline if settings.outline_enabled else None)
+        self.outline_builder = outline_builder or (
+            (build_cluster_outline if settings.outline_mode == "cluster" else build_outline) if settings.outline_enabled else None
+        )
         self.embedder = EmbeddingService(settings)
         self.search_agent = search_agent or SearchAgent(
             settings.semantic_scholar_api_key, settings=settings, embedder=self.embedder

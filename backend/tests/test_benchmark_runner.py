@@ -26,6 +26,15 @@ def test_baseline_outline_arm_reads_raw_abstracts_and_vera_core_is_unchanged() -
     assert settings.writer_evidence == "units"  # the original object is not mutated
 
 
+def test_notes_arm_gives_the_writer_the_planner_notes_and_nothing_else_changes() -> None:
+    settings = Settings(llm_api_key="test-key")
+    arm = runner.settings_for_arm(settings, "vera-notes")
+
+    assert settings.writer_paper_notes is False and arm.writer_paper_notes is True
+    assert arm.model_copy(update={"writer_paper_notes": False}) == settings
+    assert "vera-notes" in runner.ARMS
+
+
 def test_load_questions_applies_start_id_then_limit(tmp_path) -> None:
     questions = runner.load_questions(_questions(tmp_path), start_id="Q02", limit=2)
 
@@ -128,3 +137,25 @@ def test_load_saved_extraction_reads_units_and_concepts_of_a_real_run() -> None:
     units, concepts = saved
     assert units and any(u.mentions for u in units)
     assert runner.load_saved_extraction(store, "a question that was never run") is None
+
+
+def test_cluster_arm_changes_only_the_outline_mode_and_selects_the_cluster_builder() -> None:
+    from app.services.outline import build_cluster_outline, build_outline
+    from app.services.pipeline import ResearchPipeline
+
+    settings = Settings(llm_api_key="test-key")
+    arm = runner.settings_for_arm(settings, "vera-cluster")
+
+    assert settings.outline_mode == "llm" and arm.outline_mode == "cluster"
+    assert arm.model_copy(update={"outline_mode": "llm"}) == settings
+    assert "vera-cluster" in runner.ARMS
+    assert ResearchPipeline(settings).outline_builder is build_outline
+    assert ResearchPipeline(arm).outline_builder is build_cluster_outline
+
+
+def test_lean_arm_uses_the_cluster_outline_and_needs_the_given_papers() -> None:
+    settings = Settings(llm_api_key="test-key")
+    arm = runner.settings_for_arm(settings, "lean-sent")
+
+    assert arm.outline_mode == "cluster" and arm.model_copy(update={"outline_mode": "llm"}) == settings
+    assert "lean-sent" in runner.ARMS
