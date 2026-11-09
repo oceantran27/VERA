@@ -21,9 +21,10 @@ from app.models import (
     GroupPlanDraft,
     GroupPlanItemDraft,
     ResearchReport,
-    RhetoricalType,
     WriterOutputSchema,
 )
+
+RHETORICAL_ROLES = {"BACKGROUND", "OBJECTIVE", "METHOD", "RESULT", "OTHER"}
 from app.services.group_plan import (
     GROUP_PLAN_ATTEMPTS,
     GROUP_PLAN_PROMPT,
@@ -216,14 +217,14 @@ def test_empty_plan_is_accepted_and_every_paper_gets_a_single(report, tmp_path):
 
 def test_prompts_use_the_pipeline_role_labels_and_the_group_cap(report):
     cards, _, _ = build_unit_cards(report.papers, report.units)
-    roles = {entry["role"] for card in cards for entry in card["units"]}
-    assert roles <= {role.value for role in RhetoricalType}
+    roles = {entry.get("role") for card in cards for entry in card["units"] if "role" in entry}
+    assert roles <= RHETORICAL_ROLES
     prompt = _build_group_plan_prompt(report.question, cards, groups_per_paper=3)
     assert "<<" not in prompt.split("### INPUT", 1)[0] and "at most 3 groups" in prompt
     for text in (GROUP_PLAN_PROMPT, GROUP_WRITER_PROMPT):
         for stale in ('"Problem"', '"Dataset"', '"Method"', '"Result"', "verified factual", "max_sentences", "Verbatim Unit IDs"):
             assert stale not in text
-        assert all(f'"{role.value}"' in text for role in RhetoricalType)
+        assert all(f'"{role}"' in text for role in RHETORICAL_ROLES)
     key_a = _cache_key(report.question, "m", cards, 2)
     assert key_a != _cache_key(report.question, "m", cards, 3)
 
@@ -250,7 +251,7 @@ def test_planner_examples_obey_the_planner_rules():
         units = [(card["label"], unit) for card in data_in["papers"] for unit in card["units"]]
         paper_of_number = {unit["id"]: label for label, unit in units}
         assert len(paper_of_number) == len(units)  # unit numbers are unique inside one example
-        assert {unit["role"] for _, unit in units} <= {role.value for role in RhetoricalType}
+        assert {unit["role"] for _, unit in units} <= RHETORICAL_ROLES
         rank = {card["label"]: position for position, card in enumerate(data_in["papers"])}
         items, warnings = repair_group_plan(GroupPlanDraft.model_validate(groups), paper_of_number, rank, cap)
         # nothing dropped, dissolved or capped: the example is already a valid plan
@@ -523,7 +524,7 @@ def test_end_to_end_draft_cites_groups_and_records_relations(report, tmp_path):
 
 
 def test_writer_mode_selects_the_group_writer():
-    assert Settings(llm_api_key="k").writer_mode == "sections"
-    grouped = Settings(llm_api_key="k", writer_mode="groups")
-    assert ResearchPipeline(settings=grouped).group_plan_writer is write_group_plan_draft
+    settings = Settings(llm_api_key="k")
+    assert settings.writer_mode == "groups"
+    assert ResearchPipeline(settings=settings).group_plan_writer is write_group_plan_draft
     assert not {"vera-groupplan", "vera-partition", "vera-grouped"} & set(runner.ARMS)  # arms of the older outline

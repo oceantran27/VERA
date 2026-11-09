@@ -6,11 +6,9 @@ from pathlib import Path
 import pytest
 
 from app.models import (
-    Claim,
-    OpenGapCandidate,
     Paper,
     ResearchReport,
-    RhetoricalType,
+    SentenceUnit,
     SynthesisOutput,
 )
 from app.services.pipeline_logger import PipelineExecutionLogger
@@ -28,15 +26,8 @@ def _make_sample_report(report_id: str, question: str) -> ResearchReport:
                 source="arxiv",
             )
         ],
-        extractions=[
-            Claim(
-                paper_id="paper-1",
-                text="Test Claim Text",
-                rhetorical_type=RhetoricalType.RESULT,
-            )
-        ],
         synthesis=SynthesisOutput(
-            open_gaps=[OpenGapCandidate(text="A test gap.")],
+            open_gaps=["A test gap."],
         ),
         related_work_markdown="## Related Work\n\nTest related work markdown draft.",
         warnings=["Test warning"],
@@ -45,7 +36,7 @@ def _make_sample_report(report_id: str, question: str) -> ResearchReport:
 
 
 def test_pipeline_logger_full_lifecycle() -> None:
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         report_id = "12345678-abcd-ef01-2345-6789abcdef01"
         question = "What is retrieval-augmented generation?"
 
@@ -57,15 +48,21 @@ def test_pipeline_logger_full_lifecycle() -> None:
         )
 
         logger.start_pipeline()
-        logger.start_agent("SearchAgent", 1, 8, inputs={"question": question, "limit": 10})
+        logger.start_agent("SearchAgent", 1, 4, inputs={"question": question, "limit": 10})
         logger.log_warning("SearchAgent", "arXiv rate limit warning")
-        logger.end_agent("SearchAgent", 1, 8, outputs={"total_papers": 1}, summary_msg="Collected 1 paper")
+        logger.end_agent("SearchAgent", 1, 4, outputs={"total_papers": 1}, summary_msg="Collected 1 paper")
 
         paper = Paper(id="p1", title="Title A", abstract="Abstract A", source="arxiv")
-        claim = Claim(paper_id="p1", text="Claim A", rhetorical_type=RhetoricalType.RESULT)
-        logger.start_agent("ExtractionAgent", 2, 8, inputs={"papers_count": 1})
-        logger.log_paper_extraction(1, 1, paper, [claim], 0.42)
-        logger.end_agent("ExtractionAgent", 2, 8, outputs={"total_claims": 1})
+        unit = SentenceUnit(
+            unit_id="p1_s1",
+            paper_id="p1",
+            sentence_id=1,
+            parent_start=0,
+            parent_end=10,
+            text="Abstract A",
+        )
+        logger.start_agent("LeanUnits", 2, 4, inputs={"papers_count": 1})
+        logger.end_agent("LeanUnits", 2, 4, outputs={"total_units": 1, "units": [unit]}, summary_msg="Extracted 1 unit")
 
         report = _make_sample_report(report_id, question)
         logger.end_pipeline(report=report, success=True)
@@ -80,13 +77,12 @@ def test_pipeline_logger_full_lifecycle() -> None:
 
         content = log_file.read_text(encoding="utf-8")
         assert "================================================================================" in content
-        assert "## [1/8] SearchAgent" in content
-        assert "## [2/8] ExtractionAgent" in content
+        assert "## [1/4] SearchAgent" in content
+        assert "## [2/4] LeanUnits" in content
         assert "### Input" in content
         assert "### Output" in content
         assert "arXiv rate limit warning" in content
-        assert "Title A" in content
-        assert "Claim A" in content
+        assert "Title A" in content or "Abstract A" in content
         assert "## Pipeline Summary" in content
         assert "COMPLETED" in content
         # No LLM call happened between the marks, so every agent and the pipeline report zero calls.

@@ -18,7 +18,7 @@ from app.utils.sentence_tokenizer import (
     extract_citation_labels,
     split_scientific_sentences,
 )
-from app.models import Claim, OpenGapCandidate, Paper, ReportReference, ResearchReport, RhetoricalType, SynthesisOutput
+from app.models import Paper, ReportReference, ResearchReport, SynthesisOutput
 
 
 @pytest.fixture
@@ -233,17 +233,12 @@ def test_research_report_integration(sample_references: list[ReportReference]):
         )
         for i in range(1, 11)
     ]
-    extractions = [
-        Claim(paper_id=p.id, text=f"Claim from {p.id}", rhetorical_type=RhetoricalType.RESULT)
-        for p in papers
-    ]
     synthesis = SynthesisOutput(
-        open_gaps=[OpenGapCandidate(text="Gap 1")],
+        open_gaps=["Gap 1"],
     )
     report = ResearchReport(
         question="What are recent advances in NLP?",
         papers=papers,
-        extractions=extractions,
         synthesis=synthesis,
         related_work_markdown="""Recent methods [R1] and [R2] have achieved strong results.
 
@@ -266,9 +261,9 @@ def test_research_report_integration(sample_references: list[ReportReference]):
 
 
 def test_grouped_citation_label_of_writer_prompt_example_is_counted() -> None:
-    from app.services.pipeline import SECTIONED_WRITER_PROMPT
+    from app.services.pipeline import GROUP_WRITER_PROMPT
 
-    line = next(line for line in SECTIONED_WRITER_PROMPT.splitlines() if "[R1, R2]" in line)
+    line = next(line for line in GROUP_WRITER_PROMPT.splitlines() if "[R1, R2]" in line)
     sentence = split_scientific_sentences(line.strip().strip('",').replace('"text": "', ""))[0]
     assert sentence.citation_labels == ["R1", "R2"]
     assert "[" not in sentence.clean_text

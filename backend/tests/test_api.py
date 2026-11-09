@@ -5,7 +5,7 @@ import tempfile
 from fastapi.testclient import TestClient
 
 import app.main as main_module
-from app.models import Claim, OpenGapCandidate, Paper, ResearchReport, RhetoricalType, StatusEvent, SynthesisOutput
+from app.models import Paper, ResearchReport, StatusEvent, SynthesisOutput
 from app.store import SQLiteReportStore
 
 
@@ -29,15 +29,8 @@ class FakePipeline:
                     source="semantic_scholar",
                 )
             ],
-            extractions=[
-                Claim(
-                    paper_id="paper-1",
-                    text="Claim",
-                    rhetorical_type=RhetoricalType.RESULT,
-                )
-            ],
             synthesis=SynthesisOutput(
-                open_gaps=[OpenGapCandidate(text="Gap")],
+                open_gaps=["Gap"],
             ),
             related_work_markdown="## Related Work\n\nTest output.",
             warnings=[],
@@ -71,15 +64,8 @@ def make_report(report_id: str, question: str) -> ResearchReport:
                 source="semantic_scholar",
             )
         ],
-        extractions=[
-            Claim(
-                paper_id="paper-1",
-                text="Claim",
-                rhetorical_type=RhetoricalType.RESULT,
-            )
-        ],
         synthesis=SynthesisOutput(
-            open_gaps=[OpenGapCandidate(text="Gap")],
+            open_gaps=["Gap"],
         ),
         related_work_markdown="## Related Work\n\nTest output.",
         warnings=[],
