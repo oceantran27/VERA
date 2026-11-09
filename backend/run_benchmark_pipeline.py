@@ -30,22 +30,16 @@ from app.services.sentence_units import sentences_as_units
 from app.services.search import PAPER_LIMIT, SearchAgent
 from app.store import SQLiteReportStore
 
-ARMS = ("vera-core", "baseline-outline", "writer-flat", "vera-notes", "vera-cluster", "lean-sent", "lean-edge")
-LEAN_ARMS = ("lean-sent", "lean-edge")  # evidence = the original sentences of the given papers (needs --papers-file)
+ARMS = ("lean-edge", "lean-sent")
+LEAN_ARMS = ("lean-edge", "lean-sent")  # evidence = the original sentences of the given papers (needs --papers-file)
 SEARCH_CHECK_PATH = "app/evaluation/data/benchmark_search_check.json"
 MIN_PAPERS = 10  # design section 7: a question needs at least this many papers with an abstract
 
 
 def settings_for_arm(settings: Settings, arm: str) -> Settings:
-    """`baseline-outline`: same outline and N, but the writer reads raw abstracts (DEC-EVAL-15). `vera-notes`: VERA-Core
-    whose writer also receives the planner's note of each paper (DEC-ARCH-32)."""
-    if arm == "baseline-outline":
-        return settings.model_copy(update={"writer_evidence": "abstracts"})
-    if arm == "vera-notes":
-        return settings.model_copy(update={"writer_paper_notes": True})
-    if arm == "lean-edge":  # `lean-sent` with the group writer whose groups come from cluster relation edges (refactor Step 4b)
+    if arm == "lean-edge":
         return settings.model_copy(update={"outline_mode": "cluster", "writer_mode": "groups", "group_plan_source": "edges"})
-    if arm in ("vera-cluster", "lean-sent"):  # cluster outline; `lean-sent` also replaces the extraction by original sentences
+    if arm == "lean-sent":
         return settings.model_copy(update={"outline_mode": "cluster"})
     return settings
 
@@ -145,7 +139,7 @@ class BenchmarkProgressLogger:
 
 
 def load_saved_extraction(store: SQLiteReportStore, question: str):
-    """(units, concepts) of the newest report for this question in `store`, or None (OQ-24)."""
+    """(units, []) of the newest report for this question in `store`, or None (OQ-24)."""
     wanted = question.strip().lower()
     matches = [s for s in store.list_reports(limit=10_000) if s.question.strip().lower() == wanted]
     if not matches:
@@ -153,7 +147,7 @@ def load_saved_extraction(store: SQLiteReportStore, question: str):
     report = store.get(max(matches, key=lambda s: s.created_at).id)
     if report is None or not report.units:
         return None
-    return report.units, report.concepts
+    return report.units, []
 
 
 async def process_single_question(
@@ -343,8 +337,8 @@ def main() -> None:
     parser.add_argument(
         "--arm",
         choices=ARMS,
-        default="vera-core",
-        help="vera-core (mặc định), baseline-outline (cùng dàn ý, writer chỉ đọc abstract thô), vera-notes (writer nhận thêm ghi chú của từng bài trong dàn ý) hoặc writer-flat (không dàn ý, không đồ thị; writer phẳng cũ).",
+        default="lean-edge",
+        help="lean-edge (mặc định) hoặc lean-sent.",
     )
     parser.add_argument(
         "--papers-file",

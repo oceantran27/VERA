@@ -12,8 +12,6 @@ from pydantic import BaseModel
 
 from app.llm import llm_usage_mark, llm_usage_since
 from app.models import (
-    CanonicalConcept,
-    Claim,
     Paper,
     RelatedWorkDraft,
     ResearchReport,
@@ -144,13 +142,12 @@ class PipelineExecutionLogger:
         index: int,
         total: int,
         paper: Paper,
-        claims: Sequence[Union[Claim, SentenceUnit]],
+        claims: Sequence[SentenceUnit],
         duration: float,
     ) -> None:
-        # The LLM extraction backend logs SentenceUnits here, the encoder backend Claims.
         if self.console_output:
             short_title = paper.title if len(paper.title) <= 60 else paper.title[:57] + "..."
-            print(f"[{_now_str()}]       - Abstract [{index}/{total}]: \"{short_title}\" -> {len(claims)} claims/units ({duration:.2f}s)")
+            print(f"[{_now_str()}]       - Abstract [{index}/{total}]: \"{short_title}\" -> {len(claims)} units ({duration:.2f}s)")
 
         paper_log = (
             f"#### Paper [{index}/{total}]: {paper.title} (ID: `{paper.id}`)\n"
@@ -158,7 +155,7 @@ class PipelineExecutionLogger:
             f"- **Duration**: {duration:.2f}s\n"
             "- **Abstract**:\n"
             f"> {paper.abstract}\n\n"
-            f"- **Extracted Claims ({len(claims)})**:\n"
+            f"- **Sentence Units ({len(claims)})**:\n"
             "```json\n"
             f"{_format_json(claims)}\n"
             "```\n\n"
@@ -238,9 +235,7 @@ class PipelineExecutionLogger:
         if report:
             summary_stats = (
                 f"- **Papers Retrieved**: {len(report.papers)}\n"
-                f"- **Claims Extracted**: {len(report.extractions)}\n"
                 f"- **Sentence Units**: {len(report.units)}\n"
-                f"- **Canonical Concepts**: {len(report.concepts)}\n"
                 f"- **References Cited**: {len(report.references)}\n"
                 f"- **Warnings Recorded**: {len(report.warnings)}\n"
             )

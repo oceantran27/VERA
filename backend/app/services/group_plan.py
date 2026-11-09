@@ -19,16 +19,13 @@ from app.llm import complete_text, parse_json_payload
 from app.models import (
     GROUP_PLAN_KINDS,
     GROUP_PLAN_SINGLE,
-    CanonicalConcept,
     GroupPlanDraft,
     GroupPlanItem,
     Outline,
     Paper,
-    RhetoricalType,
     SentenceUnit,
     WriterOutputSchema,
 )
-from app.services.hierarchy_resolution import paper_concept_names, paper_relations
 from app.utils.sentence_tokenizer import extract_citation_labels
 
 GROUP_PLAN_PROMPT_VERSION = "v9"
@@ -826,31 +823,19 @@ def build_unit_cards(
     papers: list[Paper],
     units: list[SentenceUnit],
     outline: Optional[Outline] = None,
-    concepts: Optional[list[CanonicalConcept]] = None,
+    concepts: Optional[Any] = None,
 ) -> tuple[list[dict], dict[str, str], dict[int, str]]:
     """Per-paper cards the planner and the writer both read. Unit numbers 1..M are global; they map back to the unit
-    id (`int_map`, ids repeat across papers) and to the paper (`paper_of_number`). A paper without units has no card.
-    Besides label, title and units a card carries hints for the planner: the publication year, the first outline
-    section that holds the paper, the Method and Task concept names of the paper and its grid relations to other papers (`related`); the
-    hints are never evidence."""
+    id (`int_map`, ids repeat across papers) and to the paper (`paper_of_number`). A paper without units has no card."""
 
     by_paper: dict[str, list[SentenceUnit]] = {}
     for unit in units:
         by_paper.setdefault(unit.paper_id, []).append(unit)
-    first_section: dict[str, str] = {}  # the first outline section that holds the paper (a paper may be in several)
+    first_section: dict[str, str] = {}
     for section in outline.sections if outline else []:
         for paper_id in section.paper_ids:
             first_section.setdefault(paper_id, section.name)
-    names = paper_concept_names(units, concepts) if concepts else {}
     label_of = {paper.id: f"R{index}" for index, paper in enumerate(papers, start=1)}
-    related: dict[str, list[dict]] = {}
-    for relation in paper_relations(units, concepts) if concepts else []:
-        related.setdefault(relation.paper_a, []).append(
-            {"paper": label_of[relation.paper_b], "kind": relation.kind, "concept": relation.concept_name}
-        )
-        related.setdefault(relation.paper_b, []).append(
-            {"paper": label_of[relation.paper_a], "kind": relation.kind, "concept": relation.concept_name}
-        )
     cards: list[dict] = []
     int_map: dict[str, str] = {}
     paper_of_number: dict[int, str] = {}
@@ -861,7 +846,7 @@ def build_unit_cards(
             number += 1
             int_map[str(number)] = unit.unit_id
             paper_of_number[number] = paper.id
-            entries.append({"id": number, "role": (unit.role or RhetoricalType.OTHER).value, "text": unit.text})
+            entries.append({"id": number, "role": "OTHER", "text": unit.text})
         if not entries:
             continue
         card: dict = {"label": label_of[paper.id], "title": paper.title}
@@ -869,12 +854,6 @@ def build_unit_cards(
             card["year"] = paper.year
         if outline:
             card["section"] = first_section.get(paper.id, GENERAL_CONTEXT_HEADING)
-        if names.get(paper.id, {}).get("methods"):
-            card["methods"] = names[paper.id]["methods"]
-        if names.get(paper.id, {}).get("tasks"):
-            card["tasks"] = names[paper.id]["tasks"]
-        if related.get(paper.id):
-            card["related"] = related[paper.id]
         card["units"] = entries
         cards.append(card)
     return cards, int_map, paper_of_number
@@ -1029,7 +1008,7 @@ def plan_group_items(
     paper_rank: dict[str, int],
     planner: Optional[GroupPlanner] = None,
     outline: Optional[Outline] = None,
-    concepts: Optional[list[CanonicalConcept]] = None,
+    concepts: Optional[Any] = None,
 ) -> tuple[list[GroupPlanItem], list[dict], dict[str, str], dict[int, str], list[str]]:
     """The planned sentences: groups from one LLM call (retried once, cached by model, prompt version, question,
     groups per paper and cards, which hold the year, section and concept hints) plus a single-paper sentence for each paper no group covers. Returns (items, cards,
@@ -1049,7 +1028,9 @@ def plan_group_items(
         draft = None
         warnings.append(f"Group plan cache unreadable, regenerating: {exc}")
     cached = draft is not None
-    planner = planner or _llm_group_planner(settings)
+    if planner is None:
+        from app.services.edge_plan import edge_planner
+        planner = edge_planner(papers, outline, settings, cache_path=settings.edge_plan_cache_path)
     last_error: Optional[Exception] = None
     items: list[GroupPlanItem] = []
     repair_warnings: list[str] = []
