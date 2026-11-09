@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     outline_enabled: bool = Field(default=True, alias="OUTLINE_ENABLED")
     outline_model: str = Field(default="", alias="OUTLINE_MODEL")
     outline_cache_path: Optional[str] = Field(default="data/outlines.json", alias="OUTLINE_CACHE_PATH")
-    # Refactor plan (.claude/docs/refactor.md): "cluster" groups the papers by the communities of their similarity graph
+    # DEC-ARCH-34 (.claude/docs/plan.md): "cluster" groups the papers by the communities of their similarity graph
     # and names the groups with one LLM call, instead of the LLM outline ("llm", the default until the plan's Gate 2).
     outline_mode: Literal["llm", "cluster"] = Field(default="llm", alias="OUTLINE_MODE")
     # DEC-EVAL-21 arm A3-g: "groups" plans one sentence per group of papers (one LLM call over the sentence units) and
