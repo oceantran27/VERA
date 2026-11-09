@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import threading
 from contextlib import AbstractContextManager
 from typing import Any, Optional
 
@@ -13,6 +15,8 @@ except ImportError:
 from pydantic import BaseModel, ValidationError
 
 from app.config import Settings
+
+logger = logging.getLogger(__name__)
 
 
 PROVIDER_ENV_MAP = {
@@ -27,6 +31,80 @@ PROVIDER_BASE_URLS = {
     "groq": "https://api.groq.com/openai/v1",
     "openrouter": "https://openrouter.ai/api/v1",
 }
+
+
+class KeyManager:
+    """Thread-safe manager for multiple API keys with failover on quota / rate limit."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._current_index: int = 0
+        self._exhausted_keys: set[str] = set()
+
+    def get_active_key(self, api_keys: list[str]) -> Optional[str]:
+        if not api_keys:
+            return None
+        with self._lock:
+            for offset in range(len(api_keys)):
+                idx = (self._current_index + offset) % len(api_keys)
+                candidate = api_keys[idx]
+                if candidate not in self._exhausted_keys:
+                    self._current_index = idx
+                    return candidate
+            return api_keys[self._current_index % len(api_keys)]
+
+    def mark_key_exhausted_and_switch(
+        self, failed_key: str, api_keys: list[str], reason: str = ""
+    ) -> Optional[str]:
+        with self._lock:
+            if failed_key:
+                self._exhausted_keys.add(failed_key)
+            for offset in range(1, len(api_keys) + 1):
+                idx = (self._current_index + offset) % len(api_keys)
+                candidate = api_keys[idx]
+                if candidate not in self._exhausted_keys:
+                    old_idx = self._current_index
+                    self._current_index = idx
+                    logger.warning(
+                        "[KeyManager] API Key #%d hit quota limit (%s). Switched to backup API Key #%d.",
+                        old_idx + 1,
+                        reason,
+                        idx + 1,
+                    )
+                    return candidate
+            logger.error("[KeyManager] All configured API keys (%d) have been exhausted!", len(api_keys))
+            return None
+
+    def reset(self) -> None:
+        with self._lock:
+            self._current_index = 0
+            self._exhausted_keys.clear()
+
+
+key_manager = KeyManager()
+
+
+def _is_quota_or_rate_limit_error(exc: Exception) -> bool:
+    """Check if an exception is an OpenAI / LiteLLM quota or rate-limit error (e.g. HTTP 429, insufficient_quota)."""
+    status_code = getattr(exc, "status_code", None) or getattr(exc, "http_status", None)
+    if status_code == 429:
+        return True
+
+    code = getattr(exc, "code", None)
+    if code in {"insufficient_quota", "rate_limit_exceeded", "billing_hard_limit_reached"}:
+        return True
+
+    msg = str(exc).lower()
+    quota_keywords = [
+        "insufficient_quota",
+        "exceeded your current quota",
+        "billing_hard_limit_reached",
+        "quota",
+        "rate limit",
+        "ratelimit",
+        "429",
+    ]
+    return any(kw in msg for kw in quota_keywords)
 
 
 def _normalized_provider(provider: str) -> str:
@@ -45,15 +123,17 @@ def resolve_model_string(settings: Settings) -> str:
 def configure_dspy(settings: Settings) -> None:
     if dspy is None:
         raise RuntimeError("dspy is not installed. Install dspy-ai to use DSPy LM features.")
-    _build_lm(settings)
-    dspy.settings.configure(lm=_build_lm(settings))
+    lm = _build_lm(settings)
+    dspy.settings.configure(lm=lm)
 
 
-def _build_lm(settings: Settings) -> Any:
+def _build_lm(settings: Settings, override_api_key: Optional[str] = None) -> Any:
     if dspy is None:
         raise RuntimeError("dspy is not installed. Install dspy-ai to use DSPy LM features.")
     provider = _normalized_provider(settings.llm_provider)
-    api_key = settings.llm_api_key
+    api_keys = settings.api_keys
+    api_key = override_api_key or (key_manager.get_active_key(api_keys) if api_keys else settings.llm_api_key)
+
     env_var = PROVIDER_ENV_MAP.get(provider)
     if env_var and api_key and not os.getenv(env_var):
         os.environ[env_var] = api_key
@@ -83,7 +163,41 @@ def dspy_context(settings: Settings) -> AbstractContextManager:
 
 
 def complete_text(settings: Settings, prompt: str) -> str:
-    """One plain-prompt completion for the non-DSPy LLM steps (DEC-ARCH-25); the caller parses the answer."""
+    """One plain-prompt completion for the non-DSPy LLM steps (DEC-ARCH-25); the caller parses the answer.
+    When multiple API keys are configured, automatically switches to the backup key and retries on quota errors."""
+    api_keys = settings.api_keys
+    if len(api_keys) <= 1:
+        outputs = _build_lm(settings)(prompt)
+        return outputs[0] if isinstance(outputs, list) else str(outputs)
+
+    attempts = 0
+    max_attempts = len(api_keys)
+    while attempts < max_attempts:
+        active_key = key_manager.get_active_key(api_keys)
+        lm = _build_lm(settings, override_api_key=active_key)
+        try:
+            outputs = lm(prompt)
+            return outputs[0] if isinstance(outputs, list) else str(outputs)
+        except Exception as exc:
+            if _is_quota_or_rate_limit_error(exc):
+                next_key = key_manager.mark_key_exhausted_and_switch(
+                    failed_key=active_key or "",
+                    api_keys=api_keys,
+                    reason=str(exc),
+                )
+                if next_key is not None and next_key != active_key:
+                    logger.warning(
+                        "[LLM] Quota limit reached on current key. Retrying prompt immediately with backup key..."
+                    )
+                    if dspy is not None:
+                        try:
+                            dspy.settings.configure(lm=_build_lm(settings, override_api_key=next_key))
+                        except Exception:
+                            pass
+                    attempts += 1
+                    continue
+            raise
+
     outputs = _build_lm(settings)(prompt)
     return outputs[0] if isinstance(outputs, list) else str(outputs)
 

@@ -87,6 +87,12 @@ class Settings(BaseSettings):
     def cors_origins(self) -> list[str]:
         return [item.strip() for item in self.cors_origins_raw.split(",") if item.strip()]
 
+    @property
+    def api_keys(self) -> list[str]:
+        if not self.llm_api_key:
+            return []
+        return [item.strip() for item in self.llm_api_key.split(",") if item.strip()]
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

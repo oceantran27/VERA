@@ -22,7 +22,8 @@ REMOTE_EMBEDDING_BATCH_SIZE = 256
 class EmbeddingService:
     def __init__(self, settings: Settings) -> None:
         self.provider = _normalized_provider(settings.llm_provider)
-        self.api_key = settings.llm_api_key
+        keys = settings.api_keys
+        self.api_key = keys[0] if keys else settings.llm_api_key
         self.api_base = settings.llm_base_url
         self.backend = settings.embedding_backend.strip().lower()
         self.remote_model = settings.embedding_model or DEFAULT_EMBEDDING_MODELS.get(self.provider)
