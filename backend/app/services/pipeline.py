@@ -302,7 +302,6 @@ class ResearchPipeline:
         question: str,
         status: StatusCallback,
         console_log: bool = True,
-        pipeline_mode: str = "full",
         saved_extraction: Optional[tuple[list[SentenceUnit], Any]] = None,
     ) -> ResearchReport:
         logger = PipelineExecutionLogger(
@@ -491,31 +490,19 @@ class ResearchPipeline:
                         report_id=report_id,
                     )
                 )
-                try:
-                    draft: RelatedWorkDraft = await asyncio.to_thread(
-                        self.group_plan_writer,
-                        question,
-                        outline,
-                        papers,
-                        units,
-                        None,
-                        [],
-                        self.settings,
-                        planner,
-                        None,
-                        edge_log,
-                    )
-                except TypeError:
-                    draft = await asyncio.to_thread(
-                        self.group_plan_writer,
-                        question,
-                        outline,
-                        papers,
-                        units,
-                        None,
-                        [],
-                        self.settings,
-                    )
+                draft: RelatedWorkDraft = await asyncio.to_thread(
+                    self.group_plan_writer,
+                    question,
+                    outline,
+                    papers,
+                    units,
+                    None,
+                    [],
+                    self.settings,
+                    planner,
+                    None,
+                    edge_log,
+                )
                 for flag in draft.citation_flags:
                     warnings.append(flag)
                     logger.log_warning("WriterAgent", flag)

@@ -18,7 +18,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Optional
 from uuid import uuid4
 
 from app.config import Settings, get_settings
@@ -157,7 +157,6 @@ async def process_single_question(
     current_idx: int,
     total_count: int,
     max_retries: int = 1,
-    pipeline_mode: Literal["full", "flat"] = "full",
     extraction_store: Optional[SQLiteReportStore] = None,
     lean_papers: Optional[list[Paper]] = None,
 ) -> Optional[ResearchReport]:
@@ -194,7 +193,6 @@ async def process_single_question(
                 report_id=report_id,
                 question=question_text,
                 status=logger.on_status,
-                pipeline_mode=pipeline_mode,
                 saved_extraction=saved_extraction,
             )
 
@@ -283,7 +281,6 @@ async def run_benchmark_batch(
             current_idx=idx,
             total_count=total,
             max_retries=max_retries,
-            pipeline_mode="flat" if arm == "writer-flat" else "full",
             extraction_store=extraction_store,
             lean_papers=given_papers.papers[q_item["question"]] if arm in LEAN_ARMS else None,
         )
