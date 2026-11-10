@@ -366,6 +366,36 @@ def test_the_group_plan_writer_uses_the_edge_planner_when_the_setting_says_so(ca
         assert len(draft.diagnostics["edge_plan"]) == len(case.clusters())
 
 
+def test_a_draft_computed_ahead_gives_the_writer_the_same_plan_as_the_inline_planner(cases) -> None:
+    """The pipeline runs the edge calls in its own step (P3) and hands the writer step the finished draft."""
+    from app.services.pipeline import write_group_plan_draft
+
+    case = cases[0]
+    settings = Settings().model_copy(update={"group_plan_source": "edges", "group_plan_cache_path": None})
+    calls: list[str] = []
+    planner = edge_planner(case.papers, case.outline, settings, extractor=_scripted(case, calls))
+    cards, _, _ = build_unit_cards(case.papers, case.units, case.outline, None)
+    ahead = planner(QUESTION, cards)
+    asked = len(calls)
+
+    def writer_prompt(given_planner) -> str:
+        prompts: list[str] = []
+
+        def writer(prompt: str) -> str:
+            prompts.append(prompt)
+            return json.dumps({"sections": []})
+
+        try:
+            write_group_plan_draft(QUESTION, case.outline, case.papers, case.units, [], [], settings, planner=given_planner, writer=writer)
+        except ValueError:
+            pass  # an empty writer answer may be unusable; the plan the writer received is what is compared
+        return prompts[0]
+
+    from_draft = writer_prompt(lambda _question, _cards: ahead)
+    assert len(calls) == asked  # the writer step asked nothing more
+    assert from_draft == writer_prompt(planner)
+
+
 def test_shared_point_edges_become_same_problem_groups_ordered_before_contrasts(cases) -> None:
     from app.models import GROUP_PLAN_KINDS
 

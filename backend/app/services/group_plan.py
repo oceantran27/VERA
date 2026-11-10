@@ -1172,35 +1172,3 @@ def fold_group_output(
     section_plan = [{"name": name} for name in sections]
     return folded, section_plan, flags
 
-
-class WriterAgent:
-    """P4 WriterAgent: Synthesizes multi-paper related work section and assemblies citation provenance."""
-
-    def __init__(self, settings: Optional[Settings] = None, writer: Optional[Callable[[str], str]] = None) -> None:
-        self.settings = settings
-        self.writer = writer
-
-    def run(
-        self,
-        question: str,
-        outline: Outline,
-        papers: list[Paper],
-        units: list[SentenceUnit],
-        planner: Optional[GroupPlanner] = None,
-        concepts: Optional[Any] = None,
-        open_gaps: Optional[list[Any]] = None,
-    ) -> Any:
-        from app.services.pipeline import write_group_plan_draft
-
-        return write_group_plan_draft(
-            question=question,
-            outline=outline,
-            papers=papers,
-            units=units,
-            concepts=concepts,
-            open_gaps=open_gaps,
-            settings=self.settings,
-            planner=planner,
-            writer=self.writer,
-        )
-

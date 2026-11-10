@@ -383,24 +383,3 @@ def edge_planner(
 
     return plan
 
-
-class EdgeAgent:
-    """P3 EdgeAgent: Discovers pairwise relations between papers inside each outline section."""
-
-    def __init__(self, settings: Optional[Settings] = None) -> None:
-        self.settings = settings
-
-    def plan_edges(
-        self,
-        papers: list[Paper],
-        outline: Outline,
-        settings: Optional[Settings] = None,
-        cache_path: Optional[str] = None,
-        log: Optional[list[dict]] = None,
-    ) -> GroupPlanner:
-        from app.config import get_settings
-
-        cfg = settings or self.settings or get_settings()
-        path = cache_path if cache_path is not None else cfg.edge_plan_cache_path
-        return edge_planner(papers, outline, cfg, cache_path=path, log=log)
-

@@ -36,6 +36,7 @@ from app.services.group_plan import (
     GROUP_WRITER_PROMPT_VERSION,
     GroupPlanner,
     assign_sections,
+    build_unit_cards,
     fold_group_output,
     group_writer_plan,
     plan_group_items,
@@ -456,19 +457,27 @@ class ResearchPipeline:
                 planner: Optional[GroupPlanner] = None
                 if self.settings.group_plan_source == "edges" and outline is not None:
                     plan_settings = self.settings.model_copy(update={"group_plan_cache_path": None})
-                    planner = edge_planner(papers, outline, plan_settings, cache_path=self.settings.edge_plan_cache_path, log=edge_log)
+                    edge_plan = edge_planner(papers, outline, plan_settings, cache_path=self.settings.edge_plan_cache_path, log=edge_log)
+                    # The edge calls run here, not inside the writer step. The cards are built exactly as the writer step builds them
+                    # (same papers, units, outline, no concepts), so the draft is the one the writer step would have asked for.
+                    cards, _, _ = build_unit_cards(papers, units, outline, None)
+                    if len(cards) >= 2:  # with fewer, the writer step raises its own error
+                        edge_draft = await asyncio.to_thread(edge_plan, question, cards)
+                        planner = lambda _question, _cards: edge_draft  # noqa: E731
+                edges_found = sum(record["edges"] for record in edge_log if record["section"] is not None)
+                clusters_called = sum(record["section"] is not None for record in edge_log)
                 logger.end_agent(
                     "EdgeAgent",
                     4,
                     5,
                     outputs={"edge_log": edge_log},
-                    summary_msg="Cross-paper relation planning ready",
+                    summary_msg=f"{edges_found} edges kept over {clusters_called} clusters",
                 )
                 await status(
                     StatusEvent(
                         event="agent_completed",
                         agent="EdgeAgent",
-                        message="Cross-paper relation planning completed.",
+                        message=f"Relation edges: {edges_found} kept over {clusters_called} clusters.",
                         report_id=report_id,
                         data={"edge_plan": edge_log},
                     )
