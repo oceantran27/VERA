@@ -896,9 +896,12 @@ def repair_group_plan(
     paper_of_number: dict[int, str],
     paper_rank: dict[str, int],
     groups_per_paper: int,
+    share_units: bool = False,
 ) -> tuple[list[GroupPlanItem], list[str]]:
     """Make the planner's answer valid by code. Unknown unit numbers are dropped; a unit already used by an earlier
-    group stays there; a paper keeps its units in at most `groups_per_paper` groups (the earlier ones); a group without
+    group stays there (unless `share_units`, set when the edge step gives a group every unit of its papers, `5l-b`: the
+    writer then picks the units and a paper may sit in several groups); a paper keeps its units in at most
+    `groups_per_paper` groups (the earlier ones); a group without
     a point or with fewer than 2 papers is dissolved; an unknown kind becomes "other"; a group above
     MAX_PAPERS_PER_GROUP papers is kept with a warning. Papers inside an item follow `paper_rank`."""
 
@@ -911,7 +914,7 @@ def repair_group_plan(
         for number in raw.unit_ids:
             if number not in paper_of_number:
                 warnings.append(f"Group plan: unknown unit number {number} dropped.")
-            elif number in used_units:
+            elif number in used_units and not share_units:
                 warnings.append(f"Group plan: unit {number} was in two groups; kept the first.")
             elif number not in kept:
                 kept.append(number)
@@ -1042,7 +1045,9 @@ def plan_group_items(
         try:
             if draft is None:
                 draft = planner(question, cards)
-            items, repair_warnings = repair_group_plan(draft, paper_of_number, paper_rank, groups_per_paper)
+            items, repair_warnings = repair_group_plan(
+                draft, paper_of_number, paper_rank, groups_per_paper, share_units=settings.edge_mode == "5l-b"
+            )
             if not items and draft.groups:
                 raise ValueError("the group plan has no group of at least 2 papers")
             accepted = True

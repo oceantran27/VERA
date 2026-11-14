@@ -87,7 +87,7 @@ CORS_ORIGINS=http://localhost:3000
 - `SEMANTIC_SCHOLAR_API_KEY` is optional but recommended; arXiv needs no key.
 - `SEARCH_PLANNER_MODEL` rewrites the question into search queries; an empty `OUTLINE_MODEL` uses `LLM_MODEL` for the outline. Plans and outlines are cached under `data/`. After the embedding step the search ranks the 40 closest papers with one LLM call (`SEARCH_RERANK_MODEL`, empty uses `LLM_MODEL`; `SEARCH_RERANK_ENABLED=false` turns it off) and caches the ranking.
 - The full list of variables (`SEARCH_PLANNER_ENABLED`, `LLM_TEMPERATURE`, `PIPELINE_LOG_DIR`, ...) is in `backend/.env.example` and `backend/app/config.py`.
-- `lean-edge` runs with default settings: `OUTLINE_MODE=cluster` (cluster outline with local embeddings), `WRITER_MODE=groups` (group writer) and `GROUP_PLAN_SOURCE=edges` (relation edges per cluster, cached in `EDGE_PLAN_CACHE_PATH`).
+- `lean-edge` runs with default settings: `OUTLINE_MODE=cluster` (cluster outline with local embeddings), `WRITER_MODE=groups` (group writer) and `GROUP_PLAN_SOURCE=edges` (relation edges per cluster, cached in `EDGE_PLAN_CACHE_PATH`). `EDGE_MODE=v2` (default) is the baseline relation prompt; `5l-a` and `5l-b` select an experimental five-label prompt with (`5l-a`) or without (`5l-b`) evidence sentences.
 - Embedding modes: `auto` (remote if configured, else local), `remote`, `local`.
 
 ## API

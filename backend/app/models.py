@@ -187,8 +187,8 @@ class EdgeDraft(BaseModel):
     a: str
     b: str
     relation: str = ""
-    a_sentence: int
-    b_sentence: int
+    a_sentence: Optional[int] = None  # required by the v2 and 5l-a modes (checked by `validate_edges`); absent in 5l-b
+    b_sentence: Optional[int] = None
 
     @field_validator("a", "b", mode="before")
     @classmethod
@@ -216,8 +216,8 @@ class PlanEdge(BaseModel):
     a_paper_id: str
     b_paper_id: str
     relation: str
-    a_unit: int
-    b_unit: int
+    a_unit: Optional[int] = None  # None in 5l-b: the edge carries no evidence sentence, the group gets every unit
+    b_unit: Optional[int] = None
 
 
 class GroupPlanItemDraft(BaseModel):

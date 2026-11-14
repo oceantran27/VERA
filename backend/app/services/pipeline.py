@@ -30,7 +30,7 @@ from app.models import (
     WriterOutputSchema,
     WriterSentence,
 )
-from app.services.edge_plan import EDGE_PLAN_PROMPT_VERSION, edge_planner
+from app.services.edge_plan import edge_planner, edge_prompt_version
 from app.services.group_plan import (
     GROUP_PLAN_PROMPT_VERSION,
     GROUP_WRITER_PROMPT,
@@ -259,7 +259,11 @@ def write_group_plan_draft(
                 "group_plan_prompt_version": GROUP_PLAN_PROMPT_VERSION,
                 "group_plan_rationale": settings.group_plan_rationale,
                 "group_plan_source": settings.group_plan_source,
-                **({"edge_plan_prompt_version": EDGE_PLAN_PROMPT_VERSION, "edge_plan": edge_log} if edge_log else {}),
+                **(
+                    {"edge_plan_prompt_version": edge_prompt_version(settings.edge_mode), "edge_mode": settings.edge_mode, "edge_plan": edge_log}
+                    if edge_log
+                    else {}
+                ),
                 "group_writer_prompt_version": GROUP_WRITER_PROMPT_VERSION,
                 "group_plan": [
                     {
