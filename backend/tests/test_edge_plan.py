@@ -398,6 +398,34 @@ def test_a_draft_computed_ahead_gives_the_writer_the_same_plan_as_the_inline_pla
     assert from_draft == writer_prompt(planner)
 
 
+def test_a_cached_group_plan_never_replaces_the_edge_draft_the_writer_is_given(cases, tmp_path) -> None:
+    """The group-plan cache key holds neither the edges nor `EDGE_MODE`: with the cache on, a stale plan of the old LLM
+    planner used to win over the draft the P3 step computed (every five-label run then wrote the same sentences)."""
+    from app.models import GroupPlanDraft, GroupPlanItemDraft
+    from app.services.group_plan import _cache_key, _store_cached_draft
+    from app.services.pipeline import write_group_plan_draft
+
+    case, section = _cluster_with(cases, 2)
+    cache = str(tmp_path / "group_plans.json")
+    settings = Settings().model_copy(update={"group_plan_source": "edges", "group_plan_cache_path": cache, "edge_mode": "5l-b"})
+    cards, _, _ = build_unit_cards(case.papers, case.units, case.outline, None)
+    a, b = section.paper_ids[:2]
+    stale = GroupPlanDraft(groups=[GroupPlanItemDraft(kind="contrast", point="STALE CACHED PLAN", unit_ids=[case.first_unit(a), case.first_unit(b)])])
+    _store_cached_draft(cache, _cache_key(QUESTION, settings.group_plan_model or settings.llm_model, cards, 2, "before"), QUESTION, "m", stale)
+    fresh = GroupPlanDraft(groups=[GroupPlanItemDraft(kind="same_problem", point="FRESH EDGE PLAN", unit_ids=[case.first_unit(a), case.first_unit(b)])])
+    prompts: list[str] = []
+
+    def writer(prompt: str) -> str:
+        prompts.append(prompt)
+        return json.dumps({"sections": []})
+
+    try:
+        write_group_plan_draft(QUESTION, case.outline, case.papers, case.units, [], [], settings, planner=lambda _q, _c: fresh, writer=writer)
+    except ValueError:
+        pass  # an empty writer answer may be unusable; the plan the writer received is what is checked
+    assert "FRESH EDGE PLAN" in prompts[0] and "STALE CACHED PLAN" not in prompts[0]
+
+
 def test_shared_point_edges_become_same_problem_groups_ordered_before_contrasts(cases) -> None:
     from app.models import GROUP_PLAN_KINDS
 

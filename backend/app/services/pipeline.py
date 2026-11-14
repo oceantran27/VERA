@@ -221,12 +221,13 @@ def write_group_plan_draft(
     papers_by_id = {paper.id: paper for paper in papers}
     order = order_papers_in_section([paper.id for paper in papers], papers_by_id)
     paper_rank = {paper_id: position for position, paper_id in enumerate(order)}
-    plan_settings = settings
+    # The edge answers are cached by `edge_planner`; the group-plan cache belongs to the old LLM planner and its key holds
+    # neither the edges nor `EDGE_MODE`, so a draft computed ahead (the P3 step) must never be replaced by a cached plan.
+    plan_settings = settings.model_copy(update={"group_plan_cache_path": None}) if settings.group_plan_source == "edges" else settings
     if edge_log is None:
         edge_log = []
     if settings.group_plan_source == "edges" and planner is None:
         if outline is not None:
-            plan_settings = settings.model_copy(update={"group_plan_cache_path": None})
             planner = edge_planner(papers, outline, settings, cache_path=settings.edge_plan_cache_path, log=edge_log)
         else:
             planner = lambda _question, _cards: GroupPlanDraft(groups=[])
