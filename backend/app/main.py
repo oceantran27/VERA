@@ -23,7 +23,9 @@ report_store = SQLiteReportStore(settings.report_db_path)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    app.state.pipeline_factory = lambda runtime_settings=None: ResearchPipeline(runtime_settings or settings)
+    app.state.pipeline_factory = lambda runtime_settings=None: ResearchPipeline(
+        runtime_settings or settings, report_store=report_store
+    )
     yield
 
 

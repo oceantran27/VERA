@@ -321,7 +321,7 @@ def _store_cached(path: Optional[str], key: str, model: str, draft: EdgesDraft) 
 
 def edge_planner(
     papers: list[Paper],
-    outline: Outline,
+    outline: Optional[Outline],
     settings: Settings,
     extractor: Optional[EdgeExtractor] = None,
     cache_path: Optional[str] = None,
@@ -332,6 +332,14 @@ def edge_planner(
     (`build_unit_cards(..., outline)`); every section with at least 2 papers gets one edge call, retried once when the
     answer is not readable, cached by model, prompt version and prompt; an unreadable answer after the attempts raises.
     `log` receives one record per cluster: section, papers, edges kept and the warnings."""
+
+    if outline is None:
+        def fallback_plan(question: str, cards: list[dict]) -> GroupPlanDraft:
+            if log is not None:
+                log.append({"section": None, "papers": [], "edges": 0, "warnings": ["Outline unavailable; skipping edge discovery."]})
+            return GroupPlanDraft(groups=[])
+
+        return fallback_plan
 
     label_of = {paper.id: f"R{index}" for index, paper in enumerate(papers, start=1)}
     paper_of_label = {label: paper_id for paper_id, label in label_of.items()}

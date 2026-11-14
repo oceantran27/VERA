@@ -17,6 +17,7 @@ from app.embeddings import EmbeddingService
 from app.llm import complete_text, dspy_context, parse_json_payload
 from app.models import (
     GROUP_PLAN_SINGLE,
+    GroupPlanDraft,
     Outline,
     Paper,
     RelatedWorkDraft,
@@ -45,6 +46,7 @@ from app.services.outline import OutlineBuilder, build_cluster_outline
 from app.services.pipeline_logger import PipelineExecutionLogger
 from app.services.search import PAPER_LIMIT, SearchAgent
 from app.services.sentence_units import sentences_as_units
+from app.store import SQLiteReportStore
 from app.utils.sentence_tokenizer import extract_citation_labels
 from app.vector_store import QdrantArtifactStore
 
@@ -85,7 +87,7 @@ def order_papers_in_section(
 def assemble_sectioned_draft(
     plan: list[dict],
     output: WriterOutputSchema,
-    outline: Outline,
+    outline: Optional[Outline],
     papers: list[Paper],
     units: list[SentenceUnit],
     open_gaps: Optional[list[Any]] = None,
@@ -96,7 +98,7 @@ def assemble_sectioned_draft(
     """Deterministic post-processing of the writer answer: assembles the markdown, records the sidecar and counts leakage."""
     label_to_paper_id = {f"R{index}": paper.id for index, paper in enumerate(papers, start=1)}
     papers_by_id = {paper.id: paper for paper in papers}
-    members_of = {section.name: set(section.paper_ids) for section in outline.sections}
+    members_of = {section.name: set(section.paper_ids) for section in (outline.sections if outline else [])}
     unit_ids_by_paper: dict[str, set[str]] = {}
     for unit in units:
         unit_ids_by_paper.setdefault(unit.paper_id, set()).add(unit.unit_id)
@@ -137,7 +139,7 @@ def assemble_sectioned_draft(
                 if paper_id in members_of.get(name, set()):
                     continue
                 counters["leaked"] += 1
-                homes = [section.name for section in outline.sections if paper_id in section.paper_ids]
+                homes = [section.name for section in (outline.sections if outline else []) if paper_id in section.paper_ids]
                 flags.append(
                     f"Leakage: [{label}] is cited in section '{name}' but belongs to "
                     f"{', '.join(repr(home) for home in homes) if homes else 'no section'}."
@@ -205,7 +207,7 @@ def assemble_sectioned_draft(
 
 def write_group_plan_draft(
     question: str,
-    outline: Outline,
+    outline: Optional[Outline],
     papers: list[Paper],
     units: list[SentenceUnit],
     concepts: Optional[Any] = None,
@@ -223,8 +225,11 @@ def write_group_plan_draft(
     if edge_log is None:
         edge_log = []
     if settings.group_plan_source == "edges" and planner is None:
-        plan_settings = settings.model_copy(update={"group_plan_cache_path": None})
-        planner = edge_planner(papers, outline, settings, cache_path=settings.edge_plan_cache_path, log=edge_log)
+        if outline is not None:
+            plan_settings = settings.model_copy(update={"group_plan_cache_path": None})
+            planner = edge_planner(papers, outline, settings, cache_path=settings.edge_plan_cache_path, log=edge_log)
+        else:
+            planner = lambda _question, _cards: GroupPlanDraft(groups=[])
     items, cards, int_map, paper_of_number, plan_warnings = plan_group_items(
         question, papers, units, plan_settings, settings.writer_sentences_per_paper, paper_rank, planner, outline, concepts
     )
@@ -285,6 +290,7 @@ class ResearchPipeline:
         artifact_store: Optional[QdrantArtifactStore] = None,
         outline_builder: Optional[OutlineBuilder] = None,
         group_plan_writer: Optional[GroupPlanWriter] = None,
+        report_store: Optional[SQLiteReportStore] = None,
     ) -> None:
         self.settings = settings
         self.group_plan_writer = group_plan_writer or write_group_plan_draft
@@ -296,6 +302,7 @@ class ResearchPipeline:
             settings.semantic_scholar_api_key, settings=settings, embedder=self.embedder
         )
         self.artifact_store = artifact_store or QdrantArtifactStore(settings.qdrant_url, embedder=self.embedder)
+        self.report_store = report_store or SQLiteReportStore(settings.report_db_path)
 
     async def run(
         self,
@@ -415,7 +422,13 @@ class ResearchPipeline:
                             report_id=report_id,
                         )
                     )
-                    outline = await self.outline_builder(question, papers, units, self.settings)
+                    try:
+                        outline = await self.outline_builder(question, papers, units, self.settings)
+                    except Exception as exc:
+                        outline_fail_msg = f"OutlineAgent failed ({exc}); proceeding with default section."
+                        warnings.append(outline_fail_msg)
+                        logger.log_warning("OutlineAgent", outline_fail_msg)
+                        outline = None
                     if outline is not None:
                         for outline_warning in outline.warnings:
                             warnings.append(outline_warning)
@@ -586,6 +599,13 @@ class ResearchPipeline:
                             data={"warning": True},
                         )
                     )
+
+                if self.report_store is not None:
+                    try:
+                        self.report_store.save(report)
+                    except Exception as exc:
+                        logger.log_error("SQLiteReportStore", exc)
+                        raise
 
                 await status(
                     StatusEvent(

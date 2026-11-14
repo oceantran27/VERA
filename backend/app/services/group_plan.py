@@ -1029,8 +1029,11 @@ def plan_group_items(
         warnings.append(f"Group plan cache unreadable, regenerating: {exc}")
     cached = draft is not None
     if planner is None:
-        from app.services.edge_plan import edge_planner
-        planner = edge_planner(papers, outline, settings, cache_path=settings.edge_plan_cache_path)
+        if outline is not None:
+            from app.services.edge_plan import edge_planner
+            planner = edge_planner(papers, outline, settings, cache_path=settings.edge_plan_cache_path)
+        else:
+            planner = lambda _question, _cards: GroupPlanDraft(groups=[])
     last_error: Optional[Exception] = None
     items: list[GroupPlanItem] = []
     repair_warnings: list[str] = []
@@ -1063,16 +1066,17 @@ def plan_group_items(
 
 
 def assign_sections(
-    items: list[GroupPlanItem], outline: Outline, paper_rank: dict[str, int]
+    items: list[GroupPlanItem], outline: Optional[Outline], paper_rank: dict[str, int]
 ) -> list[tuple[str, GroupPlanItem]]:
     """Heading of each planned sentence: the outline section that holds most of its papers (a paper counts for every
     section it belongs to; ties go to the earlier section; papers in no section count for "General context", which
     comes last). Items follow the section order, then the reading order of their first paper."""
 
-    section_index = {section.name: index for index, section in enumerate(outline.sections)}
-    section_index[GENERAL_CONTEXT_HEADING] = len(outline.sections)
+    sections = outline.sections if outline else []
+    section_index = {section.name: index for index, section in enumerate(sections)}
+    section_index[GENERAL_CONTEXT_HEADING] = len(sections)
     homes: dict[str, list[str]] = {}
-    for section in outline.sections:
+    for section in sections:
         for paper_id in section.paper_ids:
             homes.setdefault(paper_id, []).append(section.name)
 
