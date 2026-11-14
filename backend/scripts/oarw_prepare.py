@@ -8,6 +8,8 @@ target is converted to the report format of the harness (`[Rn]` labels + `## Ref
 `human` arm so the same deterministic metrics can be computed on it.
 
 Outputs in --out-dir: questions.json (benchmark format), papers.json ({question: [Paper dicts]}), human.db.
+`--include DIR` copies the targets of an earlier sample (its questions.json, papers.json and human.db) first, keeps their
+ids, excludes them from the draw and numbers the new targets after them, so a bigger sample extends a smaller one.
 Run from backend/:  python scripts/oarw_prepare.py --n 10 --seed 1
 """
 
@@ -98,6 +100,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--out-dir", default="data/oarw/sample")
     parser.add_argument("--exclude-questions", help="questions.json whose oarw_id targets are removed before drawing (keeps a test sample disjoint from dev)")
+    parser.add_argument("--include", help="directory of an earlier sample whose targets are kept and extended by the new draw")
     args = parser.parse_args()
 
     columns = ["id", "title", "abstract", "related_work", "referenced", "bibliography", "fields_of_study", "year"]
@@ -106,11 +109,12 @@ def main() -> None:
         (r for r in rows if MIN_REFERENCED <= len(r["referenced"]) <= MAX_REFERENCED and r["title"] and abstract_text({"hierarchy": r["abstract"]})),
         key=lambda r: r["id"],
     )
-    if args.exclude_questions:
-        excluded = {str(item["oarw_id"]) for item in json.loads(Path(args.exclude_questions).read_text(encoding="utf-8"))}
+    excluded_files = [path for path in (args.exclude_questions, f"{args.include}/questions.json" if args.include else None) if path]
+    if excluded_files:
+        excluded = {str(item["oarw_id"]) for path in excluded_files for item in json.loads(Path(path).read_text(encoding="utf-8"))}
         before = len(eligible)
         eligible = [r for r in eligible if str(r["id"]) not in excluded]
-        print(f"Excluded {before - len(eligible)} targets listed in {args.exclude_questions}")
+        print(f"Excluded {before - len(eligible)} targets listed in {', '.join(excluded_files)}")
     sample = random.Random(args.seed).sample(eligible, args.n)
     print(f"Eligible: {len(eligible)} of {len(rows)} (cited papers {MIN_REFERENCED}-{MAX_REFERENCED}); drew {len(sample)} with seed {args.seed}")
 
@@ -121,7 +125,16 @@ def main() -> None:
     store = SQLiteReportStore(str(human_db))
     questions: list[dict[str, str]] = []
     papers_by_question: dict[str, list[dict[str, Any]]] = {}
-    for index, row in enumerate(sample, start=1):
+    if args.include:
+        base = Path(args.include)
+        questions = json.loads((base / "questions.json").read_text(encoding="utf-8"))
+        papers_by_question = json.loads((base / "papers.json").read_text(encoding="utf-8"))
+        base_store = SQLiteReportStore(str(base / "human.db"))
+        base_reports = {summary.question: base_store.get(summary.id) for summary in base_store.list_reports(100000)}
+        for item in questions:
+            store.save(base_reports[item["question"]])
+        print(f"Kept {len(questions)} targets of {base}")
+    for index, row in enumerate(sample, start=len(questions) + 1):
         papers = [to_paper(document) for document in row["referenced"]]
         question = QUESTION_TEMPLATE.format(title=row["title"].strip(), abstract=abstract_text({"hierarchy": row["abstract"]}))
         field = (row["fields_of_study"] or ["general"])[0].lower()

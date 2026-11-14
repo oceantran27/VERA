@@ -76,3 +76,24 @@ def test_exclude_questions_keeps_the_test_sample_disjoint_from_dev(tmp_path) -> 
 
     assert len(dev) == 10 and len(test) == 20
     assert not dev & test
+
+
+def test_include_extends_an_earlier_sample_and_keeps_its_targets_and_reports(tmp_path) -> None:
+    import subprocess
+
+    from app.store import SQLiteReportStore
+
+    base_dir, bigger_dir = tmp_path / "base", tmp_path / "bigger"
+    run = lambda *args: subprocess.run([sys.executable, str(BACKEND / "scripts" / "oarw_prepare.py"), *args], cwd=BACKEND, check=True, capture_output=True, text=True)  # noqa: E731
+    run("--n", "5", "--seed", "1", "--out-dir", str(base_dir))
+    run("--n", "7", "--seed", "42", "--include", str(base_dir), "--out-dir", str(bigger_dir))
+    base = json.loads((base_dir / "questions.json").read_text(encoding="utf-8"))
+    bigger = json.loads((bigger_dir / "questions.json").read_text(encoding="utf-8"))
+    papers = json.loads((bigger_dir / "papers.json").read_text(encoding="utf-8"))
+
+    assert bigger[:5] == base and len(bigger) == 12
+    assert [q["id"] for q in bigger] == [f"O{index:02d}" for index in range(1, 13)]
+    assert len({q["oarw_id"] for q in bigger}) == 12  # the new targets are drawn outside the kept ones
+    assert all(q["question"] in papers for q in bigger)
+    store = SQLiteReportStore(str(bigger_dir / "human.db"))
+    assert {summary.question for summary in store.list_reports(100)} == {q["question"] for q in bigger}

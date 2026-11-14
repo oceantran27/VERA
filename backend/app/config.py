@@ -48,8 +48,8 @@ class Settings(BaseSettings):
     edge_plan_cache_path: Optional[str] = Field(default="data/edge_plans.json", alias="EDGE_PLAN_CACHE_PATH")
     # P3 prompt and output (DEC-ARCH-36): "5l-a" (default) = conflict / builds_on / support / alternative with the evidence
     # sentence of each edge; "5l-b" = the same relations without evidence sentences (the writer then gets every sentence of
-    # the group's papers); "v2" = the four-relation baseline.
-    edge_mode: Literal["v2", "5l-a", "5l-b"] = Field(default="5l-a", alias="EDGE_MODE")
+    # the group's papers).
+    edge_mode: Literal["5l-a", "5l-b"] = Field(default="5l-a", alias="EDGE_MODE")
     group_plan_rationale: Literal["before", "none", "after"] = Field(default="before", alias="GROUP_PLAN_RATIONALE")
     writer_sentences_per_paper: int = Field(default=2, alias="WRITER_SENTENCES_PER_PAPER")
     qdrant_url: str = Field(default="http://localhost:6333", alias="QDRANT_URL")

@@ -73,7 +73,7 @@ def _stub_draft(cards: list[dict]) -> GroupPlanDraft:
     second = 1 if len(cards[0]["units"]) > 1 else 0
     return GroupPlanDraft(
         groups=[
-            GroupPlanItemDraft(kind="common_approach", point="A shared point.", unit_ids=[first(0), first(1)]),
+            GroupPlanItemDraft(kind="support", point="A shared point.", unit_ids=[first(0), first(1)]),
             GroupPlanItemDraft(kind="Contrast", point="Another point.", unit_ids=[first(0, second), first(2)]),
             GroupPlanItemDraft(kind="made_up", point="Third point.", unit_ids=[first(3), first(4), first(1, len(cards[1]["units"]) - 1)]),
         ]
@@ -112,9 +112,9 @@ def test_repair_drops_unknown_duplicates_and_weak_groups(report):
     a, b = cards[0]["units"][0]["id"], cards[1]["units"][0]["id"]
     draft = GroupPlanDraft(
         groups=[
-            GroupPlanItemDraft(kind="contrast", point="p1", unit_ids=[a, b, 99999]),
-            GroupPlanItemDraft(kind="contrast", point="p2", unit_ids=[a, cards[2]["units"][0]["id"]]),  # a already used
-            GroupPlanItemDraft(kind="contrast", point="", unit_ids=[cards[3]["units"][0]["id"], cards[4]["units"][0]["id"]]),
+            GroupPlanItemDraft(kind="conflict", point="p1", unit_ids=[a, b, 99999]),
+            GroupPlanItemDraft(kind="conflict", point="p2", unit_ids=[a, cards[2]["units"][0]["id"]]),  # a already used
+            GroupPlanItemDraft(kind="conflict", point="", unit_ids=[cards[3]["units"][0]["id"], cards[4]["units"][0]["id"]]),
         ]
     )
     items, warnings = repair_group_plan(draft, paper_of_number, _rank(report), groups_per_paper=2)
@@ -129,7 +129,7 @@ def test_repair_normalizes_kind_and_caps_groups_per_paper(report):
     cards, int_map, paper_of_number = build_unit_cards(report.papers, report.units)
     items, warnings = repair_group_plan(_stub_draft(cards), paper_of_number, _rank(report), groups_per_paper=1)
     assert all(item.kind in GROUP_PLAN_KINDS for item in items)
-    assert [item.kind for item in items][:1] == ["common_approach"]
+    assert [item.kind for item in items][:1] == ["support"]
     # paper 0 may be in one group only: the second group loses its units and is dissolved
     first_papers = set(items[0].paper_ids)
     assert all(not (first_papers & set(item.paper_ids)) for item in items[1:])
@@ -150,7 +150,7 @@ def test_repair_keeps_multi_membership_through_different_units(report):
 def test_large_group_is_kept_with_a_warning(report):
     cards, int_map, paper_of_number = build_unit_cards(report.papers, report.units)
     ids = [card["units"][0]["id"] for card in cards[: MAX_PAPERS_PER_GROUP + 1]]
-    draft = GroupPlanDraft(groups=[GroupPlanItemDraft(kind="common_approach", point="Big.", unit_ids=ids)])
+    draft = GroupPlanDraft(groups=[GroupPlanItemDraft(kind="support", point="Big.", unit_ids=ids)])
     items, warnings = repair_group_plan(draft, paper_of_number, _rank(report), groups_per_paper=2)
     assert len(items[0].paper_ids) == MAX_PAPERS_PER_GROUP + 1
     assert any("above" in w for w in warnings)
@@ -187,7 +187,7 @@ def test_plan_is_cached_and_retried_then_raises(report, tmp_path):
         """Proposes a group, but one that repair dissolves (no point): an answer that cannot be used."""
         unusable_calls.append(1)
         return GroupPlanDraft(
-            groups=[GroupPlanItemDraft(kind="contrast", point="", unit_ids=[cards[0]["units"][0]["id"], cards[1]["units"][0]["id"]])]
+            groups=[GroupPlanItemDraft(kind="conflict", point="", unit_ids=[cards[0]["units"][0]["id"], cards[1]["units"][0]["id"]])]
         )
 
     with pytest.raises(ValueError, match="no group of at least 2 papers"):
@@ -256,11 +256,11 @@ def test_planner_examples_obey_the_planner_rules():
         items, warnings = repair_group_plan(GroupPlanDraft.model_validate(groups), paper_of_number, rank, cap)
         # nothing dropped, dissolved or capped: the example is already a valid plan
         assert warnings == [] and len(items) == len(groups)
-        assert [item.kind for item in items] == [group["kind"] for group in groups]
+        assert all(item.kind == "other" for item in items)  # the retired planner kinds are not relations: the repair reads them as "other" (DEC-ARCH-36)
         assert [item.rationale for item in items] == [group["rationale"] for group in groups]
         assert all(item.rationale for item in items)  # the rationale comes before kind and point
         assert [list(group)[:3] for group in groups] == [["rationale", "kind", "point"]] * len(groups)
-    assert {group["kind"] for _, groups in blocks for group in groups} >= {"same_problem", "extension", "contrast"}
+    assert {group["kind"] for _, groups in blocks for group in groups} >= {"same_problem", "extension", "contrast"}  # the retired planner prompt keeps its own kind names
 
 
 def test_rationale_variants_differ_only_in_the_rationale():
@@ -317,7 +317,7 @@ def test_rationale_mode_reaches_the_planner_prompt_and_the_cache_key(report, mon
 
 def test_writer_examples_obey_the_writer_rules():
     blocks = _example_blocks(GROUP_WRITER_PROMPT)
-    assert len(blocks) == 7
+    assert len(blocks) == 8
     omitted_seen = 0
     splits_seen = 0
     for plan, answer in blocks:
@@ -344,8 +344,8 @@ def test_writer_examples_obey_the_writer_rules():
                 assert all(len(set(extract_citation_labels(s["text"]))) == 1 for s in sentences)
             for sentence in sentences:
                 assert sentence["unit_ids"] and set(sentence["unit_ids"]) <= unit_numbers
-                if re.search(r"\[R\d+(?:,\s*R\d+)+\]", sentence["text"]):  # a joint citation only for common_approach
-                    assert entry["kind"] == "common_approach"
+                if re.search(r"\[R\d+(?:,\s*R\d+)+\]", sentence["text"]):  # a joint citation only for support
+                    assert entry["kind"] == "support"
     assert omitted_seen == 1  # exactly one example shows the escape hatch
     assert splits_seen == 1  # exactly one example shows the split
 
@@ -447,7 +447,7 @@ def test_split_item_keeps_every_sentence_and_is_flagged(report, tmp_path):
     assert any("Group member not cited" in f for f in fold_group_output(partial, ordered, report.papers)[2])
 
 
-def test_rationale_and_same_problem_survive_the_repair(report):
+def test_rationale_and_alternative_survive_the_repair(report):
     cards, _, paper_of_number = build_unit_cards(report.papers, report.units)
     draft = GroupPlanDraft(
         groups=[
@@ -460,7 +460,7 @@ def test_rationale_and_same_problem_survive_the_repair(report):
         ]
     )
     items, warnings = repair_group_plan(draft, paper_of_number, _rank(report), groups_per_paper=2)
-    assert warnings == [] and items[0].kind == "same_problem" and "same_problem" in GROUP_PLAN_KINDS
+    assert warnings == [] and items[0].kind == "alternative" and "alternative" in GROUP_PLAN_KINDS
     assert items[0].rationale == "Both units name the same task."
 
 

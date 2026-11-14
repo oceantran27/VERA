@@ -125,7 +125,8 @@ class RuntimeSettings(BaseModel):
     semantic_scholar_api_key: Optional[str] = None
 
 
-GROUP_PLAN_KINDS = ("common_approach", "contrast", "extension", "same_problem", "other")  # relation kinds a planned group may carry
+RELATIONS = ("conflict", "builds_on", "support", "alternative")  # P3 relations in priority order (DEC-ARCH-36); also the kind of a planned group
+GROUP_PLAN_KINDS = RELATIONS + ("other",)  # kinds a planned group may carry; "other" only catches an unknown kind of a legacy planner answer
 GROUP_PLAN_SINGLE = "single"  # kind of a planned sentence about one paper that fits no group
 
 
