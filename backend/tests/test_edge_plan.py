@@ -263,7 +263,7 @@ def test_the_planner_makes_one_call_per_cluster_and_feeds_plan_group_items(cases
     for case in cases:
         calls: list[str] = []
         log: list[dict] = []
-        settings = Settings().model_copy(update={"group_plan_cache_path": None})
+        settings = Settings().model_copy(update={"group_plan_cache_path": None, "edge_mode": "v2"})
         planner = edge_planner(case.papers, case.outline, settings, extractor=_scripted(case, calls), log=log)
         rank = {paper.id: position for position, paper in enumerate(case.papers)}
         items, cards, _, paper_of_number, warnings = plan_group_items(
@@ -312,7 +312,7 @@ def test_an_unreadable_answer_is_asked_again_once_and_then_raises(cases) -> None
 
 def test_a_cached_answer_is_not_asked_again(cases, tmp_path) -> None:
     case = cases[0]
-    settings = Settings().model_copy(update={"group_plan_cache_path": None})
+    settings = Settings().model_copy(update={"group_plan_cache_path": None, "edge_mode": "v2"})
     cache = str(tmp_path / "edges.json")
     calls: list[str] = []
     first = edge_planner(case.papers, case.outline, settings, extractor=_scripted(case, calls), cache_path=cache)(
@@ -337,6 +337,7 @@ def test_the_group_plan_writer_uses_the_edge_planner_when_the_setting_says_so(ca
     settings = Settings().model_copy(
         update={
             "writer_mode": "groups",
+            "edge_mode": "v2",
             "group_plan_source": "edges",
             "edge_plan_cache_path": str(tmp_path / "edges.json"),
             "group_plan_cache_path": str(tmp_path / "plans.json"),
@@ -373,7 +374,7 @@ def test_a_draft_computed_ahead_gives_the_writer_the_same_plan_as_the_inline_pla
     from app.services.pipeline import write_group_plan_draft
 
     case = cases[0]
-    settings = Settings().model_copy(update={"group_plan_source": "edges", "group_plan_cache_path": None})
+    settings = Settings().model_copy(update={"group_plan_source": "edges", "group_plan_cache_path": None, "edge_mode": "v2"})
     calls: list[str] = []
     planner = edge_planner(case.papers, case.outline, settings, extractor=_scripted(case, calls))
     cards, _, _ = build_unit_cards(case.papers, case.units, case.outline, None)

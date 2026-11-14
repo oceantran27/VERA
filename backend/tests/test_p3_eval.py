@@ -45,7 +45,8 @@ def test_the_labelled_sheet_joins_its_key(rows, reports) -> None:
 
 def test_a_plan_only_run_counts_the_calls_and_leaves_the_cache_alone(reports) -> None:
     before = CACHE.stat().st_mtime if CACHE.exists() else None
-    predictions, positions, stats = run_planner(reports[:3], "5l-a", str(CACHE), run=False)
+    predictions, positions, stats = run_planner(reports[:3], "5l-a", None, run=False)  # no cache: every cluster needs a call
+    run_planner(reports[:3], "5l-a", str(CACHE), run=False)  # the real cache is only read, never written
 
     assert stats["clusters"] == stats["calls"] > 0 and stats["cached"] == 0 and stats["prompt_chars"] > 0
     assert all(not found for found in predictions.values())
@@ -147,9 +148,9 @@ def test_rare_label_pairs_are_exported_blind_and_only_from_a_complete_cache(repo
     assert len(sheet) == len(pooled) and all(row["label"] == "" for row in sheet)
     assert "support" not in " ".join(" ".join(row.values()) for row in sheet if row["label"]) and "stratum" not in sheet[0]
 
-    argv = ["p3_eval.py", "--db", str(DB), "--sheet", str(SHEET), "--key", str(KEY), "--mode", "5l-a", "--export-rare", str(tmp_path / "rare")]
+    argv = ["p3_eval.py", "--db", str(DB), "--sheet", str(SHEET), "--key", str(KEY), "--mode", "5l-a", "--export-rare", str(tmp_path / "rare"), "--cache", str(tmp_path / "empty_cache.json")]
     monkeypatch.setattr(sys, "argv", argv)
-    with pytest.raises(SystemExit, match="cache does not answer"):  # nothing was run for 5l-a: the cache is incomplete
+    with pytest.raises(SystemExit, match="cache does not answer"):  # an empty cache answers no cluster
         p3_eval.main()
     monkeypatch.setattr(sys, "argv", argv + ["--run"])
     with pytest.raises(SystemExit):  # --export-rare never makes calls
