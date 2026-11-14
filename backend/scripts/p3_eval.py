@@ -119,7 +119,7 @@ def run_planner(
     report and the call statistics. Without `run` the calls are counted and answered with an empty edge list, and the
     cache is a temporary copy, so nothing is asked and nothing is stored."""
     stats = {"clusters": 0, "calls": 0, "cached": 0, "prompt_chars": 0}
-    settings = Settings().model_copy(update={"edge_mode": mode, "group_plan_cache_path": None})
+    settings = Settings().model_copy(update={"edge_mode": mode})
     temporary = tempfile.TemporaryDirectory()
     cache = cache_path
     if not run:

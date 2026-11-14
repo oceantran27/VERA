@@ -222,9 +222,8 @@ class PlanEdge(BaseModel):
 
 
 class GroupPlanItemDraft(BaseModel):
-    """One group of the raw LLM answer of the group planner: sentence units shown to the model as numbers 1..M."""
+    """One group of a planner answer (the edge planner builds it from the edges): sentence units as numbers 1..M."""
 
-    rationale: str = ""
     kind: str = ""
     point: str = ""
     unit_ids: list[int] = Field(default_factory=list)
@@ -250,7 +249,6 @@ class GroupPlanItem(BaseModel):
     item_id: str  # "G1".. for groups, "S1".. for single-paper sentences
     kind: str  # one of GROUP_PLAN_KINDS, or "single"
     point: str = ""
-    rationale: str = ""  # the planner's own reasoning for the group; a trace, never evidence
     paper_ids: list[str]
     unit_numbers: list[int]  # unit numbers of this run's cards (unit ids repeat across papers, so they cannot key a unit)
 

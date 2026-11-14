@@ -24,22 +24,15 @@ from app.models import (
     WriterOutputSchema,
 )
 
-RHETORICAL_ROLES = {"BACKGROUND", "OBJECTIVE", "METHOD", "RESULT", "OTHER"}
 from app.services.group_plan import (
-    GROUP_PLAN_ATTEMPTS,
-    GROUP_PLAN_PROMPT,
     GROUP_WRITER_PROMPT,
     MAX_PAPERS_PER_GROUP,
-    _build_group_plan_prompt,
-    _cache_key,
-    _llm_group_planner,
     add_single_items,
     assign_sections,
     build_unit_cards,
     fold_group_output,
     group_writer_plan,
     plan_group_items,
-    render_group_plan_prompt,
     repair_group_plan,
 )
 from app.services.pipeline import ResearchPipeline, order_papers_in_section, write_group_plan_draft
@@ -64,7 +57,7 @@ def _rank(report: ResearchReport) -> dict[str, int]:
 
 
 def _settings(tmp_path, **extra) -> Settings:
-    return Settings(llm_api_key="test-key", group_plan_cache_path=str(tmp_path / "group_plans.json"), **extra)
+    return Settings(llm_api_key="test-key", **extra)
 
 
 def _stub_draft(cards: list[dict]) -> GroupPlanDraft:
@@ -74,7 +67,7 @@ def _stub_draft(cards: list[dict]) -> GroupPlanDraft:
     return GroupPlanDraft(
         groups=[
             GroupPlanItemDraft(kind="support", point="A shared point.", unit_ids=[first(0), first(1)]),
-            GroupPlanItemDraft(kind="Contrast", point="Another point.", unit_ids=[first(0, second), first(2)]),
+            GroupPlanItemDraft(kind="Conflict", point="Another point.", unit_ids=[first(0, second), first(2)]),
             GroupPlanItemDraft(kind="made_up", point="Third point.", unit_ids=[first(3), first(4), first(1, len(cards[1]["units"]) - 1)]),
         ]
     )
@@ -168,7 +161,7 @@ def test_singles_cover_every_paper_left_out(report):
     assert [item.item_id for item in singles] == [f"S{n}" for n in range(1, len(singles) + 1)]
 
 
-def test_plan_is_cached_and_retried_then_raises(report, tmp_path):
+def test_plan_is_asked_once_and_raises_when_no_group_survives(report, tmp_path):
     settings = _settings(tmp_path)
     rank = _rank(report)
     calls: list[int] = []
@@ -177,9 +170,8 @@ def test_plan_is_cached_and_retried_then_raises(report, tmp_path):
         calls.append(1)
         return _stub_draft(cards)
 
-    first, *_ = plan_group_items(report.question, report.papers, report.units, settings, 2, rank, planner)
-    again, *_ = plan_group_items(report.question, report.papers, report.units, settings, 2, rank, planner)
-    assert len(calls) == 1 and [i.model_dump() for i in first] == [i.model_dump() for i in again]
+    items, *_ = plan_group_items(report.question, report.papers, report.units, settings, 2, rank, planner)
+    assert len(calls) == 1 and items
 
     unusable_calls: list[int] = []
 
@@ -192,7 +184,7 @@ def test_plan_is_cached_and_retried_then_raises(report, tmp_path):
 
     with pytest.raises(ValueError, match="no group of at least 2 papers"):
         plan_group_items(report.question + " ", report.papers, report.units, settings, 2, rank, unusable)
-    assert len(unusable_calls) == GROUP_PLAN_ATTEMPTS
+    assert len(unusable_calls) == 1
 
 
 def test_empty_plan_is_accepted_and_every_paper_gets_a_single(report, tmp_path):
@@ -211,22 +203,14 @@ def test_empty_plan_is_accepted_and_every_paper_gets_a_single(report, tmp_path):
     assert items and all(item.kind == GROUP_PLAN_SINGLE for item in items)
     assert {paper_id for item in items for paper_id in item.paper_ids} == set(paper_of_number.values())
     assert any("proposed no group" in w for w in warnings)
-    plan_group_items(report.question, report.papers, report.units, settings, 2, rank, empty)
-    assert len(calls) == 1  # the empty answer is cached like any other
 
 
-def test_prompts_use_the_pipeline_role_labels_and_the_group_cap(report):
+def test_writer_prompt_has_no_stale_labels_and_units_carry_one_role(report):
     cards, _, _ = build_unit_cards(report.papers, report.units)
-    roles = {entry.get("role") for card in cards for entry in card["units"] if "role" in entry}
-    assert roles <= RHETORICAL_ROLES
-    prompt = _build_group_plan_prompt(report.question, cards, groups_per_paper=3)
-    assert "<<" not in prompt.split("### INPUT", 1)[0] and "at most 3 groups" in prompt
-    for text in (GROUP_PLAN_PROMPT, GROUP_WRITER_PROMPT):
-        for stale in ('"Problem"', '"Dataset"', '"Method"', '"Result"', "verified factual", "max_sentences", "Verbatim Unit IDs"):
-            assert stale not in text
-        assert all(f'"{role}"' in text for role in RHETORICAL_ROLES)
-    key_a = _cache_key(report.question, "m", cards, 2)
-    assert key_a != _cache_key(report.question, "m", cards, 3)
+    assert {entry.get("role") for card in cards for entry in card["units"]} <= {"OTHER"}
+    for stale in ('"Problem"', '"Dataset"', '"Method"', '"Result"', "verified factual", "max_sentences", "Verbatim Unit IDs"):
+        assert stale not in GROUP_WRITER_PROMPT
+    assert re.findall(r'"role": "(\w+)"', GROUP_WRITER_PROMPT) and set(re.findall(r'"role": "(\w+)"', GROUP_WRITER_PROMPT)) == {"OTHER"}
 
 
 def _example_blocks(prompt: str) -> list[tuple]:
@@ -241,78 +225,6 @@ def _example_blocks(prompt: str) -> list[tuple]:
         data_out, _ = decoder.raw_decode(rest[end:].split("Output:\n", 1)[1])
         pairs.append((data_in, data_out))
     return pairs
-
-
-def test_planner_examples_obey_the_planner_rules():
-    blocks = _example_blocks(GROUP_PLAN_PROMPT)
-    assert len(blocks) == 6
-    cap = Settings(llm_api_key="k").writer_sentences_per_paper
-    for data_in, groups in blocks:
-        units = [(card["label"], unit) for card in data_in["papers"] for unit in card["units"]]
-        paper_of_number = {unit["id"]: label for label, unit in units}
-        assert len(paper_of_number) == len(units)  # unit numbers are unique inside one example
-        assert {unit["role"] for _, unit in units} <= RHETORICAL_ROLES
-        rank = {card["label"]: position for position, card in enumerate(data_in["papers"])}
-        items, warnings = repair_group_plan(GroupPlanDraft.model_validate(groups), paper_of_number, rank, cap)
-        # nothing dropped, dissolved or capped: the example is already a valid plan
-        assert warnings == [] and len(items) == len(groups)
-        assert all(item.kind == "other" for item in items)  # the retired planner kinds are not relations: the repair reads them as "other" (DEC-ARCH-36)
-        assert [item.rationale for item in items] == [group["rationale"] for group in groups]
-        assert all(item.rationale for item in items)  # the rationale comes before kind and point
-        assert [list(group)[:3] for group in groups] == [["rationale", "kind", "point"]] * len(groups)
-    assert {group["kind"] for _, groups in blocks for group in groups} >= {"same_problem", "extension", "contrast"}  # the retired planner prompt keeps its own kind names
-
-
-def test_rationale_variants_differ_only_in_the_rationale():
-    before = render_group_plan_prompt("before")
-    assert before == GROUP_PLAN_PROMPT  # the shipped prompt is the "before" condition, byte for byte
-    assert "rationale" not in render_group_plan_prompt("none").lower()
-    assert render_group_plan_prompt("after").lower().count("rationale") == before.lower().count("rationale")
-    for mode in ("none", "after"):
-        text = render_group_plan_prompt(mode)
-        diff = difflib.unified_diff(before.splitlines(), text.splitlines(), lineterm="", n=0)
-        changed = [line[1:].strip() for line in diff if line[:1] in "+-" and not line.startswith(("+++", "---"))]
-        assert changed
-        for line in changed:  # only the rationale rule, key and heading, the comma moved to unit_ids, the plain checklist
-            assert "ationale" in line or line.startswith('"unit_ids"') or "CHECKLIST" in line or line.startswith("Write nothing outside the JSON"), line
-    with pytest.raises(ValueError):
-        render_group_plan_prompt("sideways")
-
-
-def test_rationale_variants_keep_the_examples_valid():
-    cap = Settings(llm_api_key="k").writer_sentences_per_paper
-    for mode, order in (
-        ("before", ["rationale", "kind", "point", "unit_ids"]),
-        ("none", ["kind", "point", "unit_ids"]),
-        ("after", ["kind", "point", "unit_ids", "rationale"]),
-    ):
-        blocks = _example_blocks(render_group_plan_prompt(mode))
-        assert len(blocks) == 6
-        for data_in, groups in blocks:
-            paper_of_number = {unit["id"]: card["label"] for card in data_in["papers"] for unit in card["units"]}
-            rank = {card["label"]: position for position, card in enumerate(data_in["papers"])}
-            items, warnings = repair_group_plan(GroupPlanDraft.model_validate(groups), paper_of_number, rank, cap)
-            assert warnings == [] and len(items) == len(groups)
-            assert all(list(group) == order for group in groups)
-            assert all(bool(item.rationale) == ("rationale" in order) for item in items)
-
-
-def test_rationale_mode_reaches_the_planner_prompt_and_the_cache_key(report, monkeypatch):
-    assert Settings(llm_api_key="k").group_plan_rationale == "before"
-    with pytest.raises(ValueError):
-        Settings(llm_api_key="k", group_plan_rationale="sideways")
-    cards, _, _ = build_unit_cards(report.papers, report.units, report.outline, report.concepts)
-    keys = {mode: _cache_key(report.question, "m", cards, 2, mode) for mode in ("before", "none", "after")}
-    assert len(set(keys.values())) == 3 and keys["before"] == _cache_key(report.question, "m", cards, 2)
-    seen: list[tuple[str, float]] = []
-    monkeypatch.setattr("app.services.group_plan.complete_text", lambda settings, prompt: "[]")
-    for mode in ("none", "after"):
-        planner = _llm_group_planner(
-            Settings(llm_api_key="k", group_plan_rationale=mode), lambda prompt, raw, seconds: seen.append((prompt, seconds))
-        )
-        assert planner(report.question, cards).groups == []
-    assert "rationale" not in seen[0][0].split("### INPUT", 1)[0].lower() and '"rationale"' in seen[1][0]
-    assert all(seconds >= 0 for _, seconds in seen)
 
 
 def test_writer_examples_obey_the_writer_rules():
@@ -447,21 +359,19 @@ def test_split_item_keeps_every_sentence_and_is_flagged(report, tmp_path):
     assert any("Group member not cited" in f for f in fold_group_output(partial, ordered, report.papers)[2])
 
 
-def test_rationale_and_alternative_survive_the_repair(report):
+def test_kind_names_are_normalized_by_the_repair(report):
     cards, _, paper_of_number = build_unit_cards(report.papers, report.units)
     draft = GroupPlanDraft(
         groups=[
             GroupPlanItemDraft(
-                rationale="  Both units name\nthe same task. ",
-                kind="Same Problem",
+                kind="Builds On",
                 point="A shared problem.",
                 unit_ids=[cards[0]["units"][0]["id"], cards[1]["units"][0]["id"]],
             )
         ]
     )
     items, warnings = repair_group_plan(draft, paper_of_number, _rank(report), groups_per_paper=2)
-    assert warnings == [] and items[0].kind == "alternative" and "alternative" in GROUP_PLAN_KINDS
-    assert items[0].rationale == "Both units name the same task."
+    assert warnings == [] and items[0].kind == "builds_on" and "builds_on" in GROUP_PLAN_KINDS
 
 
 def test_cards_carry_year_section_and_concept_hints(report):

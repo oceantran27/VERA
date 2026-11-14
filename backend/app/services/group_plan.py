@@ -1,21 +1,14 @@
-"""P4 WriterAgent steps (DEC-EVAL-21): one LLM call proposes groups of sentence units from at least two
-papers that share one point; code repairs the answer, adds a single-paper sentence for every paper left out, orders
+"""P4 WriterAgent steps (DEC-EVAL-21): the groups of sentence units from at least two papers that share one point come
+from the P3 edges (`edge_plan.py`); code repairs the plan, adds a single-paper sentence for every paper left out, orders
 the planned sentences under the outline sections and folds the writer's answer back into sections. The writer call and
 the assembly of the markdown live in `pipeline.py` (`write_group_plan_draft`)."""
 
 from __future__ import annotations
 
-import hashlib
-import json
-import os
-import re
-import time
 from collections import Counter
-from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from app.config import Settings
-from app.llm import complete_text, parse_json_payload
 from app.models import (
     GROUP_PLAN_KINDS,
     GROUP_PLAN_SINGLE,
@@ -28,340 +21,12 @@ from app.models import (
 )
 from app.utils.sentence_tokenizer import extract_citation_labels
 
-GROUP_PLAN_PROMPT_VERSION = "v9"
-GROUP_WRITER_PROMPT_VERSION = "v7"  # v7 (DRAFT, DEC-ARCH-36): the kinds are the P3 relations, one sentence pattern each; the author tunes it before any paid run
+GROUP_WRITER_PROMPT_VERSION = "v7"  # v7 (DEC-ARCH-36): the kinds are the P3 relations, one sentence pattern each
 GENERAL_CONTEXT_HEADING = "General context"  # heading of a planned sentence whose papers belong to no outline section
 GENERAL_CONTEXT_DEFINITION = "Papers that fit no thematic section."
 MAX_PAPERS_PER_GROUP = 5  # DEC-EVAL-21: 90th percentile of papers per multi-cited sentence in the human text (dev targets)
-GROUP_PLAN_ATTEMPTS = 2
 
 GroupPlanner = Callable[[str, list[dict]], GroupPlanDraft]
-
-GROUP_PLAN_PROMPT = """### 1. ROLE
-You are an Academic Research Synthesizer specializing in cross-document scientific literature analysis and multi-paper proposition grouping.
-
-### 2. TASK
-Analyze the candidate scientific papers provided under INPUT and propose multi-paper sentence groups that synthesize shared technical mechanisms, a shared stated problem, empirical contrasts, or conceptual extensions across at least two distinct papers.
-
-### 3. CONTEXT
-- Input: A single JSON object under `### INPUT` with two keys:
-  1. `question`: The central research question governing the literature synthesis (string).
-  2. `papers`: A list of candidate papers. Each paper object contains:
-     - `label`: Citation identifier (string, e.g., "R1", "R2"). Labels follow the search ranking, NOT the publication order.
-     - `title`: Paper title (string).
-     - `year`: (optional) Publication year (integer).
-     - `section`: (optional) The paper's primary section in the outline of the review ("General context" means it fits no thematic section).
-     - `methods`, `tasks`: (optional) Method and Task concept names that an automatic extraction found in the paper (lists of strings).
-     - `related`: (optional) Relations to other papers found by that extraction: a list of `{"paper": label, "kind": "alternative" | "same_method", "concept": name}`; "alternative" means the same task with a different method, "same_method" means the same method applied to another task.
-     - `units`: A list of sentence units from the paper's abstract. Each unit is a proposition rewritten by an LLM from exactly one abstract sentence, so it can be imperfect; what a paper asserts is only what its unit `text` says. Each unit contains:
-       - `id`: Global unit number assigned by code (integer, 1 to M).
-       - `role`: Rhetorical category (string, exactly one of "BACKGROUND", "OBJECTIVE", "METHOD", "RESULT", "OTHER").
-       - `text`: Proposition statement (string).
-- Hints: `year`, `section`, `methods`, `tasks` and `related` only help you find candidate groups. They come from automatic steps and can be wrong, they are never evidence, and every group must be justified by the `text` of its units.
-- Scope & Cardinality:
-  * Select specific proposition units, not entire papers.
-  * Each group MUST synthesize units from at least 2 and at most <<MAX_PAPERS>> distinct papers.
-  * A paper that no group covers still receives its own single-paper sentence from code, so leave a paper out only when its units share no specific mechanism, stated problem, contrast or extension with another paper; do not force an invalid group, and do not leave a paper out when such a relation exists.
-
-### 4. INSTRUCTIONS (Do's & Don'ts)
-DO:
-1. [Rhetorical Role-Compatible Pairing]: Ensure units paired across papers share compatible rhetorical functions:
-   - `common_approach`: Synthesize units that both describe core METHOD mechanisms (e.g., shared architectural design, similar loss formulation) or identical OBJECTIVE targets.
-   - `contrast`: Compare opposing METHOD paradigms tackling a shared problem (e.g., sparse vs dense attention), or juxtapose RESULT units only when both units name the same dataset or task and the same metric.
-   - `extension`: Link a foundational METHOD unit from an earlier paper with an adaptive, specialized, or mitigating METHOD unit from a subsequent paper.
-   - `same_problem`: Link units that address the same specific problem or task, named in the units themselves, with mechanisms that are neither shared nor set against each other.
-2. [Compositional Entailment]: Ensure the group's `point` is strictly an inferential intersection or valid logical consequence of the selected units. If unit 1 states fact A and unit 2 states fact B, the `point` must state only what logically holds across A and B without introducing external unasserted claims.
-3. [Sharp Group Point]: Formulate `point` as exactly one concise, academically rigorous sentence stating what the papers share, how their methods/results contrast, or how one work generalizes another.
-4. [Standard Relation Kind]: Assign `kind` strictly as one of:
-   - `common_approach`: The papers converge on a shared algorithmic mechanism, formulation, or architectural paradigm.
-   - `contrast`: The papers propose alternative, competing solutions to the same challenge, or demonstrate contrasting empirical trade-offs; the units themselves set the two against each other.
-   - `extension`: A subsequent work directly builds upon, adapts, improves, or resolves a bottleneck of an earlier framework. Use it only when the later paper's own unit says so (e.g., "we extend", "building on"), or when the `year` values show the order and the later unit states the build-on relation. Never infer the order from the labels, the titles or prior knowledge.
-   - `same_problem`: The papers address the same specific problem or task that their units name, in parallel ways; use it instead of `contrast` when no unit opposes the mechanisms. A shared application domain or benchmark alone is not a shared problem.
-   - `other`: An authentic, well-grounded multi-paper technical relation (e.g., complementary pipeline components) not captured by the above.
-5. [Multi-Paper Cardinality]: Ensure every group contains units from at least 2 and at most <<MAX_PAPERS>> distinct papers.
-6. [Disjoint Unit Usage]: Assign each unit `id` to at most ONE group across the entire plan. (A paper may participate in at most <<MAX_GROUPS_PER_PAPER>> groups, each time through different units).
-7. [Valid Unit IDs]: Populate `unit_ids` strictly using the integer unit `id`s from the input.
-8. [Section Preference]: Prefer groups whose papers share the same `section`. Combine papers of different sections only when their units clearly share the same mechanism or problem.
-9. [Use of Hints]: Use `methods`, `tasks` and `related` to find candidates: papers with an "alternative" relation are candidates for `contrast` or `same_problem`; papers with a "same_method" relation are candidates for `common_approach`. Confirm each candidate against the unit text, and drop it when the units do not support it.
-10. [Rationale]: Before `kind` and `point`, write `rationale`: one or two sentences naming, for each selected unit, the proposition it contributes and why the units belong together.
-
-DON'T:
-1. [NO Over-Attribution]: NEVER ascribe an attribute, capability, or technical mechanism from one paper to all papers in the group. If Paper A proposes offline optimization and Paper B proposes online retrieval, do NOT assert that "both methods optimize models without additional resources" unless every paper's units explicitly assert that claim.
-2. [NO Connective-Only Pseudo-Synthesis]: NEVER group papers simply because their independent assertions can be joined by a grammatical connective ("while", "and", "whereas"). A valid group requires an authentic conceptual or methodological intersection, not syntactic juxtaposition of unrelated facts.
-3. [NO Superficial / Metadata Grouping]: NEVER group papers solely based on general application domain, shared evaluation benchmarks, or common baseline models. The synthesis must be grounded in primary methodological mechanisms, a specifically named problem, or empirical findings.
-4. [NO Conceptual Granularity Mismatch]: NEVER group a broad architectural paradigm with a minor low-level implementation heuristic as peer siblings. Group units at comparable levels of abstraction.
-5. [NO Single-Paper Silos]: NEVER output a group containing units from only one paper.
-6. [NO Unit Hallucination]: NEVER invent unit IDs or reference unit IDs not present in the input.
-7. [NO Speculative Editorializing]: Do not inject editorial praise, ungrounded critique, or future research gap claims into `point`.
-8. [NO Cross-Benchmark Comparison]: NEVER contrast numbers or results that the units report on different datasets or metrics.
-
-### 5. CHAIN OF THOUGHT (the `rationale` field)
-The `rationale` of each group is the only reasoning you write; write nothing else outside the JSON. While writing it, check that:
-1. Every selected unit supports the `point`, and every paper of the group is represented by at least one selected unit.
-2. No property of one paper is attributed to another, and no connective-only juxtaposition is formed.
-3. The group has 2 to <<MAX_PAPERS>> distinct papers, no unit `id` is used in another group, and no paper exceeds <<MAX_GROUPS_PER_PAPER>> groups.
-4. The `kind` fits its definition; for `extension` the build-on relation is stated in a unit or follows the years plus a unit.
-
-### 6. OUTPUT FORMAT
-Output exactly ONE valid JSON list conforming to this schema, without markdown code fences or surrounding text:
-[
-  {
-    "rationale": "<one or two sentences naming what each selected unit contributes>",
-    "kind": "<common_approach | contrast | extension | same_problem | other>",
-    "point": "<concise one-sentence synthesis statement>",
-    "unit_ids": [<integer unit id>, <integer unit id>]
-  }
-]
-If no group meets the rules above, output exactly `[]`.
-
-### 7. EXAMPLES
-Example 1: Three-Paper Convergence with a Same-Benchmark Near-Miss Omitted (common_approach)
-Input:
-{
-  "question": "How do parameter-efficient adaptation methods modify transformer weights?",
-  "papers": [
-    {
-      "label": "R1",
-      "title": "Low-Rank Adaptation for Pretrained Language Models",
-      "section": "Adaptation by weight updates",
-      "units": [
-        {"id": 1, "role": "METHOD", "text": "We freeze the pre-trained weights and represent the weight updates of transformer attention layers as trainable low-rank matrices."},
-        {"id": 2, "role": "RESULT", "text": "The method matches full fine-tuning accuracy on language understanding tasks."}
-      ]
-    },
-    {
-      "label": "R2",
-      "title": "Factorized Parameter Updates for Efficient Tuning",
-      "section": "Adaptation by weight updates",
-      "units": [
-        {"id": 3, "role": "METHOD", "text": "We decompose the weight updates of transformer attention layers into products of low-rank matrices to reduce trainable parameters."}
-      ]
-    },
-    {
-      "label": "R3",
-      "title": "Low-Rank Updates for Vision Transformers",
-      "section": "Adaptation by weight updates",
-      "units": [
-        {"id": 4, "role": "METHOD", "text": "We express the weight updates of vision transformer attention layers as low-rank matrices and train only these matrices."}
-      ]
-    },
-    {
-      "label": "R4",
-      "title": "A Training Cost Study on Language Understanding Benchmarks",
-      "section": "General context",
-      "units": [
-        {"id": 5, "role": "RESULT", "text": "We report training time and memory use of several models on a language understanding benchmark."}
-      ]
-    }
-  ]
-}
-Output:
-[
-  {
-    "rationale": "Units 1, 3 and 4 each represent the weight updates of transformer attention layers as low-rank matrices, and the three papers share one section; unit 5 only reports training cost on a benchmark.",
-    "kind": "common_approach",
-    "point": "All three methods represent the weight updates of transformer attention layers as low-rank matrices.",
-    "unit_ids": [1, 3, 4]
-  }
-]
-Note: R1, R2 and R3 state the same mechanism in their own units, so one group holds three papers. R4 shares only the language understanding benchmark with R1, which is not a methodological synthesis point, so it is omitted.
-
-Example 2: Methodological Contrast on a Shared Axis (contrast)
-Input:
-{
-  "question": "How do neural sequence models mitigate quadratic complexity for long-document processing?",
-  "papers": [
-    {
-      "label": "R1",
-      "title": "Block-Sparse Local Multi-Head Self-Attention",
-      "units": [
-        {"id": 6, "role": "METHOD", "text": "We restrict self-attention computation to fixed-size local context blocks to achieve sub-quadratic memory complexity while retaining attention patterns."}
-      ]
-    },
-    {
-      "label": "R2",
-      "title": "Linear Recurrent State-Space Models for Long Sequences",
-      "units": [
-        {"id": 7, "role": "METHOD", "text": "Rather than modifying self-attention, we replace attention matrices entirely with continuous recurrent state-space ODEs to achieve linear scaling."}
-      ]
-    }
-  ]
-}
-Output:
-[
-  {
-    "rationale": "Unit 6 restricts self-attention to local blocks, while unit 7 explicitly replaces attention matrices with state-space ODEs instead of modifying self-attention; both address attention complexity.",
-    "kind": "contrast",
-    "point": "To lower attention complexity, one method restricts self-attention to fixed-size local context blocks, while the other replaces attention matrices entirely with continuous recurrent state-space ODEs.",
-    "unit_ids": [6, 7]
-  }
-]
-Note: Contrast groups set two competing mechanisms against each other on an axis (here, attention complexity) that both units address.
-
-Example 3: Sequential Extension and One Paper in Two Groups Through Different Units (contrast & extension)
-Input:
-{
-  "question": "How do dense retrieval frameworks optimize representation learning and negative sampling?",
-  "papers": [
-    {
-      "label": "R1",
-      "title": "Dense Passage Retrieval for Open-Domain QA",
-      "year": 2020,
-      "units": [
-        {"id": 8, "role": "METHOD", "text": "We train dual-encoders using in-batch negative passages mined randomly from the corpus batch."},
-        {"id": 9, "role": "RESULT", "text": "Random in-batch negatives cause false negative collisions in dense vector spaces."}
-      ]
-    },
-    {
-      "label": "R2",
-      "title": "Iterative Hard Negative Mining for Dense Retrieval",
-      "year": 2021,
-      "units": [
-        {"id": 10, "role": "METHOD", "text": "Rather than random in-batch negatives, we mine hard negative passages iteratively using the updated dual-encoder checkpoint."},
-        {"id": 11, "role": "METHOD", "text": "We store the mined hard negative passages as embeddings and refresh them as the encoder is updated."}
-      ]
-    },
-    {
-      "label": "R3",
-      "title": "Dynamic Cross-Batch Memory Queues for Contrastive Retrieval",
-      "year": 2022,
-      "units": [
-        {"id": 12, "role": "METHOD", "text": "We extend the hard negative sampling framework by maintaining a dynamic cross-batch memory queue of negative embeddings across training steps."}
-      ]
-    }
-  ]
-}
-Output:
-[
-  {
-    "rationale": "Unit 8 trains with randomly mined in-batch negatives, and unit 10 says it mines hard negatives instead, using the updated checkpoint.",
-    "kind": "contrast",
-    "point": "One method trains dual-encoders with randomly mined in-batch negative passages, while the other mines hard negative passages iteratively with the updated dual-encoder checkpoint.",
-    "unit_ids": [8, 10]
-  },
-  {
-    "rationale": "Unit 12 states that it extends the hard negative sampling framework, and unit 11 describes hard negatives kept as embeddings, which the negative embedding queue of unit 12 also keeps; the later year of R3 agrees with the extension.",
-    "kind": "extension",
-    "point": "One method stores mined hard negative passages as embeddings refreshed with the encoder, and the other extends hard negative sampling with a dynamic cross-batch memory queue of negative embeddings.",
-    "unit_ids": [11, 12]
-  }
-]
-Note: Paper R2 appears in two groups, each time through a different unit (10 and 11); no unit id appears twice. The extension relation is stated in R3's own unit ("We extend the hard negative sampling framework") and agrees with the years.
-
-Example 4: Conflicting Constraints and Anti-Over-Attribution Trap (common_approach)
-Input:
-{
-  "question": "How do neural machine translation systems optimize inference efficiency?",
-  "papers": [
-    {
-      "label": "R1",
-      "title": "Offline Knowledge Distillation for Compact Translation",
-      "units": [
-        {"id": 13, "role": "METHOD", "text": "We distill translation models into shallow student networks offline, requiring no additional memory or external storage during inference."}
-      ]
-    },
-    {
-      "label": "R2",
-      "title": "Nearest Neighbor Translation with Dynamic Datastores",
-      "units": [
-        {"id": 14, "role": "METHOD", "text": "We augment translation decoders by querying a massive external kNN vector datastore of bilingual tokens at inference time."}
-      ]
-    },
-    {
-      "label": "R3",
-      "title": "Structured Weight Pruning for Low-Resource Translation",
-      "units": [
-        {"id": 15, "role": "METHOD", "text": "We prune redundant attention heads offline to speed up inference without requiring external datastores or hardware caches."}
-      ]
-    }
-  ]
-}
-Output:
-[
-  {
-    "rationale": "Unit 13 distills offline and unit 15 prunes offline, and both state that no external storage or datastore is needed; unit 14 queries an external datastore, so its paper is excluded.",
-    "kind": "common_approach",
-    "point": "Both methods change the translation model offline, by distillation into shallow student networks and by pruning attention heads, and neither requires external storage or datastores.",
-    "unit_ids": [13, 15]
-  }
-]
-Note: Paper R2 is excluded. Claiming that all three methods avoid external resources, or joining R1 and R2 with 'while', would be an over-attribution error, because R2 requires an external datastore whereas R1 and R3 avoid one.
-
-Example 5: Same Domain and Benchmark, Different Problems (no valid group)
-Input:
-{
-  "question": "How do dialogue systems ground their responses in external knowledge?",
-  "papers": [
-    {
-      "label": "R1",
-      "title": "Distilling Dialogue Models",
-      "units": [
-        {"id": 16, "role": "METHOD", "text": "We distill a large dialogue model into a smaller one using synthetic conversations."},
-        {"id": 17, "role": "RESULT", "text": "The distilled model is evaluated on a knowledge-grounded dialogue benchmark."}
-      ]
-    },
-    {
-      "label": "R2",
-      "title": "Retrieval for Grounded Responses",
-      "units": [
-        {"id": 18, "role": "METHOD", "text": "We retrieve Wikipedia passages and condition the response generator on them."},
-        {"id": 19, "role": "RESULT", "text": "The system is evaluated on a knowledge-grounded dialogue benchmark."}
-      ]
-    }
-  ]
-}
-Output:
-[]
-Note: R1 and R2 share only the dialogue domain and the evaluation benchmark, and their methods address different problems (model size versus grounding), so no valid group exists and the correct output is an empty list.
-
-Example 6: Same Named Problem, Parallel Mechanisms (same_problem, with concept hints)
-Input:
-{
-  "question": "How do systems detect false claims on social media?",
-  "papers": [
-    {
-      "label": "R1",
-      "title": "Stance Signals for Claim Verification",
-      "year": 2019,
-      "section": "Detection from social signals",
-      "methods": ["reply stance classification"],
-      "tasks": ["false claim detection"],
-      "related": [{"paper": "R2", "kind": "alternative", "concept": "false claim detection"}],
-      "units": [
-        {"id": 20, "role": "METHOD", "text": "We detect false claims in tweets by classifying the stance of replies toward the original post."}
-      ]
-    },
-    {
-      "label": "R2",
-      "title": "Propagation Graphs for Claim Verification",
-      "year": 2020,
-      "section": "Detection from social signals",
-      "methods": ["propagation graph modeling"],
-      "tasks": ["false claim detection"],
-      "related": [{"paper": "R1", "kind": "alternative", "concept": "false claim detection"}],
-      "units": [
-        {"id": 21, "role": "METHOD", "text": "We detect false claims in tweets by modeling how a post spreads through the network of retweets."}
-      ]
-    }
-  ]
-}
-Output:
-[
-  {
-    "rationale": "Units 20 and 21 both name the same task, detecting false claims in tweets, and use different signals (reply stance, retweet spread); neither unit opposes the other mechanism, so the kind is same_problem rather than contrast.",
-    "kind": "same_problem",
-    "point": "Both methods detect false claims in tweets, one from the stance of replies toward the post and the other from how the post spreads through retweets.",
-    "unit_ids": [20, 21]
-  }
-]
-Note: The "alternative" relation and the shared section only suggested the candidate; the group is justified by the two unit texts.
-
-### 8. STOP CONDITION
-Output ONLY the valid JSON list (an empty list `[]` when no group qualifies) starting with `[` and ending with `]`. Stop generation immediately after the closing `]` bracket. Do not include markdown commentary, explanations, or notes outside the JSON list.
-
-### INPUT
-<<INPUT>>
-"""
 
 GROUP_WRITER_PROMPT = """### 1. ROLE
 You are a Senior Scientific Synthesizer & Meta-Analytic Survey Author specialized in systematic related work composition, comparative multi-document synthesis, and rigorous clause-level evidentiary citation grounding.
@@ -811,54 +476,6 @@ Plan:
 """
 
 
-RATIONALE_MODES = ("before", "none", "after")  # where the planner writes `rationale`; "before" is GROUP_PLAN_PROMPT as shipped
-_RATIONALE_RULE_BEFORE = (
-    "10. [Rationale]: Before `kind` and `point`, write `rationale`: one or two sentences naming, for each selected unit, "
-    "the proposition it contributes and why the units belong together."
-)
-_RATIONALE_RULE_AFTER = _RATIONALE_RULE_BEFORE.replace("Before `kind` and `point`", "After `unit_ids`")
-_SECTION5_BEFORE = (
-    "### 5. CHAIN OF THOUGHT (the `rationale` field)\n"
-    "The `rationale` of each group is the only reasoning you write; write nothing else outside the JSON. While writing it, check that:"
-)
-_SECTION5_NONE = "### 5. CHECKLIST\nWrite nothing outside the JSON. Before answering, check that:"
-_SECTION5_AFTER = _SECTION5_BEFORE.replace("While writing it, check that:", "Write it after `unit_ids`, and use it to check that:")
-# One group in the output schema or in an example: `rationale` first, then kind, point and unit_ids.
-_RATIONALE_GROUP = re.compile(r'(?m)^( +)"rationale": (".*"),\n( +"kind": .*\n +"point": .*\n +"unit_ids": \[[^\]]*\])$')
-
-
-def render_group_plan_prompt(rationale: str = "before") -> str:
-    """The planner prompt for one condition of the rationale ablation. "before" is `GROUP_PLAN_PROMPT` itself; "none"
-    drops the rationale rule, the key in the schema and in every example and turns the reasoning heading into a plain
-    checklist; "after" keeps the same words but asks for the rationale after `unit_ids`, in the schema and in every
-    example. The variants are derived from the one prompt so that nothing else differs; an edit of the prompt that
-    breaks a derivation raises instead of silently changing a condition."""
-
-    if rationale not in RATIONALE_MODES:
-        raise ValueError(f"unknown rationale mode {rationale!r}; use one of {RATIONALE_MODES}")
-    text = GROUP_PLAN_PROMPT
-    if rationale == "before":
-        return text
-
-    def swap(old: str, new: str) -> None:
-        nonlocal text
-        if text.count(old) != 1:
-            raise ValueError(f"the planner prompt no longer contains exactly one {old[:50]!r}")
-        text = text.replace(old, new)
-
-    if rationale == "none":
-        swap(_RATIONALE_RULE_BEFORE + "\n", "")
-        swap(_SECTION5_BEFORE, _SECTION5_NONE)
-        text, changed = _RATIONALE_GROUP.subn(r"\3", text)
-    else:
-        swap(_RATIONALE_RULE_BEFORE, _RATIONALE_RULE_AFTER)
-        swap(_SECTION5_BEFORE, _SECTION5_AFTER)
-        text, changed = _RATIONALE_GROUP.subn(r'\3,\n\1"rationale": \2', text)
-    if not changed:
-        raise ValueError("the planner prompt no longer has a group with a rationale key")
-    return text
-
-
 def build_unit_cards(
     papers: list[Paper],
     units: list[SentenceUnit],
@@ -899,36 +516,8 @@ def build_unit_cards(
     return cards, int_map, paper_of_number
 
 
-def _build_group_plan_prompt(question: str, cards: list[dict], groups_per_paper: int, rationale: str = "before") -> str:
-    input_payload = {
-        "question": question,
-        "papers": cards,
-    }
-    return (
-        render_group_plan_prompt(rationale).replace("<<MAX_PAPERS>>", str(MAX_PAPERS_PER_GROUP))
-        .replace("<<MAX_GROUPS_PER_PAPER>>", str(groups_per_paper))
-        .replace("<<INPUT>>", json.dumps(input_payload, ensure_ascii=False, indent=2))
-    )
-
-
 def _group_plan_settings(settings: Settings) -> Settings:
     return settings.model_copy(update={"llm_model": settings.group_plan_model or settings.llm_model, "llm_temperature": 0.0})
-
-
-def _llm_group_planner(settings: Settings, on_call: Optional[Callable[[str, str, float], None]] = None) -> GroupPlanner:
-    """The LLM planner. `on_call(prompt, raw_answer, seconds)` lets the rationale ablation record every call."""
-
-    plan_settings = _group_plan_settings(settings)
-
-    def plan(question: str, cards: list[dict]) -> GroupPlanDraft:
-        prompt = _build_group_plan_prompt(question, cards, settings.writer_sentences_per_paper, settings.group_plan_rationale)
-        started = time.monotonic()
-        raw = complete_text(plan_settings, prompt)
-        if on_call is not None:
-            on_call(prompt, raw, time.monotonic() - started)
-        return parse_json_payload(raw, GroupPlanDraft)
-
-    return plan
 
 
 def repair_group_plan(
@@ -978,7 +567,6 @@ def repair_group_plan(
                 item_id=f"G{len(items) + 1}",
                 kind=kind if kind in GROUP_PLAN_KINDS else "other",
                 point=point,
-                rationale=" ".join(raw.rationale.split()),
                 paper_ids=sorted(paper_ids, key=lambda paper_id: paper_rank[paper_id]),
                 unit_numbers=kept,
             )
@@ -1004,44 +592,6 @@ def add_single_items(
     return items + singles
 
 
-def _cache_key(question: str, model: str, cards: list[dict], groups_per_paper: int, rationale: str = "before") -> str:
-    digest = hashlib.sha1(json.dumps(cards, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
-    raw = f"groupplan-{GROUP_PLAN_PROMPT_VERSION}|{model}|{question}|{groups_per_paper}|{digest}"
-    if rationale != "before":  # the shipped prompt keeps its old key
-        raw += f"|rationale-{rationale}"
-    return hashlib.sha1(raw.encode("utf-8")).hexdigest()
-
-
-def _load_cached_draft(path: Optional[str], key: str) -> Optional[GroupPlanDraft]:
-    if not path or not os.path.exists(path):
-        return None
-    with open(path, "r", encoding="utf-8") as handle:
-        record = json.load(handle).get(key)
-    return GroupPlanDraft.model_validate(record["draft"]) if record else None
-
-
-def _store_cached_draft(path: Optional[str], key: str, question: str, model: str, draft: GroupPlanDraft) -> None:
-    if not path:
-        return
-    target = Path(path)
-    cache: dict = {}
-    if target.exists():
-        try:
-            cache = json.loads(target.read_text(encoding="utf-8"))
-        except ValueError:  # corrupt cache file: start a fresh one
-            cache = {}
-    cache[key] = {
-        "question": question,
-        "model": model,
-        "prompt_version": GROUP_PLAN_PROMPT_VERSION,
-        "draft": draft.model_dump(),
-    }
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(target.suffix + ".tmp")
-    temporary.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(target)
-
-
 def plan_group_items(
     question: str,
     papers: list[Paper],
@@ -1053,59 +603,30 @@ def plan_group_items(
     outline: Optional[Outline] = None,
     concepts: Optional[Any] = None,
 ) -> tuple[list[GroupPlanItem], list[dict], dict[str, str], dict[int, str], list[str]]:
-    """The planned sentences: groups from one LLM call (retried once, cached by model, prompt version, question,
-    groups per paper and cards, which hold the year, section and concept hints) plus a single-paper sentence for each paper no group covers. Returns (items, cards,
+    """The planned sentences: the groups of the planner (the edge planner when none is given; it caches and retries its
+    own calls), repaired by code, plus a single-paper sentence for each paper no group covers. Returns (items, cards,
     unit number map, paper of each unit number, warnings). An answer that is a valid empty list is accepted (every paper
     then gets a single-paper sentence, with a warning); raises when the answer proposes groups but none survives the
-    repair, or stays unreadable after the attempts."""
+    repair."""
 
     cards, int_map, paper_of_number = build_unit_cards(papers, units, outline, concepts)
     if len(cards) < 2:
         raise ValueError("the group plan needs at least 2 papers with sentence units")
-    model = settings.group_plan_model or settings.llm_model
-    warnings: list[str] = []
-    key = _cache_key(question, model, cards, groups_per_paper, settings.group_plan_rationale)
-    try:
-        draft = _load_cached_draft(settings.group_plan_cache_path, key)
-    except (OSError, ValueError) as exc:  # unreadable or corrupt cache: treat as a miss
-        draft = None
-        warnings.append(f"Group plan cache unreadable, regenerating: {exc}")
-    cached = draft is not None
     if planner is None:
         if outline is not None:
             from app.services.edge_plan import edge_planner
             planner = edge_planner(papers, outline, settings, cache_path=settings.edge_plan_cache_path)
         else:
             planner = lambda _question, _cards: GroupPlanDraft(groups=[])
-    last_error: Optional[Exception] = None
-    items: list[GroupPlanItem] = []
-    repair_warnings: list[str] = []
-    accepted = False
-    for _ in range(1 if cached else GROUP_PLAN_ATTEMPTS):
-        try:
-            if draft is None:
-                draft = planner(question, cards)
-            items, repair_warnings = repair_group_plan(
-                draft, paper_of_number, paper_rank, groups_per_paper, share_units=settings.edge_mode == "5l-b"
-            )
-            if not items and draft.groups:
-                raise ValueError("the group plan has no group of at least 2 papers")
-            accepted = True
-            break
-        except Exception as exc:  # bad JSON / schema / empty plan / transient LLM error: retry, then raise
-            last_error = exc
-            if not cached:
-                draft = None
-    if not accepted:
-        assert last_error is not None
-        raise last_error
+    draft = planner(question, cards)
+    items, repair_warnings = repair_group_plan(
+        draft, paper_of_number, paper_rank, groups_per_paper, share_units=settings.edge_mode == "5l-b"
+    )
+    if not items and draft.groups:
+        raise ValueError("the group plan has no group of at least 2 papers")
+    warnings: list[str] = []
     if not items:
         warnings.append("Group plan: the planner proposed no group; every paper gets a single-paper sentence.")
-    if not cached:
-        try:
-            _store_cached_draft(settings.group_plan_cache_path, key, question, model, draft)
-        except OSError as exc:
-            warnings.append(f"Group plan cache not written: {exc}")
     warnings.extend(repair_warnings)
     return add_single_items(items, paper_of_number, paper_rank), cards, int_map, paper_of_number, warnings
 

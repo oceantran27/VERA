@@ -32,7 +32,6 @@ from app.models import (
 )
 from app.services.edge_plan import edge_planner, edge_prompt_version
 from app.services.group_plan import (
-    GROUP_PLAN_PROMPT_VERSION,
     GROUP_WRITER_PROMPT,
     GROUP_WRITER_PROMPT_VERSION,
     GroupPlanner,
@@ -221,9 +220,6 @@ def write_group_plan_draft(
     papers_by_id = {paper.id: paper for paper in papers}
     order = order_papers_in_section([paper.id for paper in papers], papers_by_id)
     paper_rank = {paper_id: position for position, paper_id in enumerate(order)}
-    # The edge answers are cached by `edge_planner`; the group-plan cache belongs to the old LLM planner and its key holds
-    # neither the edges nor `EDGE_MODE`, so a draft computed ahead (the P3 step) must never be replaced by a cached plan.
-    plan_settings = settings.model_copy(update={"group_plan_cache_path": None}) if settings.group_plan_source == "edges" else settings
     if edge_log is None:
         edge_log = []
     if settings.group_plan_source == "edges" and planner is None:
@@ -232,7 +228,7 @@ def write_group_plan_draft(
         else:
             planner = lambda _question, _cards: GroupPlanDraft(groups=[])
     items, cards, int_map, paper_of_number, plan_warnings = plan_group_items(
-        question, papers, units, plan_settings, settings.writer_sentences_per_paper, paper_rank, planner, outline, concepts
+        question, papers, units, settings, settings.writer_sentences_per_paper, paper_rank, planner, outline, concepts
     )
     ordered = assign_sections(items, outline, paper_rank)
     writer_plan = group_writer_plan(ordered, papers, cards, paper_of_number, outline)
@@ -257,8 +253,6 @@ def write_group_plan_draft(
         draft.diagnostics.update(
             {
                 "writer_mode": "groups",
-                "group_plan_prompt_version": GROUP_PLAN_PROMPT_VERSION,
-                "group_plan_rationale": settings.group_plan_rationale,
                 "group_plan_source": settings.group_plan_source,
                 **(
                     {"edge_plan_prompt_version": edge_prompt_version(settings.edge_mode), "edge_mode": settings.edge_mode, "edge_plan": edge_log}
@@ -271,7 +265,6 @@ def write_group_plan_draft(
                         "item_id": item.item_id,
                         "kind": item.kind,
                         "point": item.point,
-                        "rationale": item.rationale,
                         "papers": [label_of[p] for p in item.paper_ids],
                     }
                     for _, item in ordered
@@ -474,8 +467,7 @@ class ResearchPipeline:
                 edge_log: list[dict] = []
                 planner: Optional[GroupPlanner] = None
                 if self.settings.group_plan_source == "edges" and outline is not None:
-                    plan_settings = self.settings.model_copy(update={"group_plan_cache_path": None})
-                    edge_plan = edge_planner(papers, outline, plan_settings, cache_path=self.settings.edge_plan_cache_path, log=edge_log)
+                    edge_plan = edge_planner(papers, outline, self.settings, cache_path=self.settings.edge_plan_cache_path, log=edge_log)
                     # The edge calls run here, not inside the writer step. The cards are built exactly as the writer step builds them
                     # (same papers, units, outline, no concepts), so the draft is the one the writer step would have asked for.
                     cards, _, _ = build_unit_cards(papers, units, outline, None)

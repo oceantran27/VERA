@@ -42,7 +42,6 @@ class Settings(BaseSettings):
     # DEC-ARCH-36: group writer writes one sentence per relation-linked group or per paper.
     writer_mode: Literal["groups"] = Field(default="groups", alias="WRITER_MODE")
     group_plan_model: str = Field(default="", alias="GROUP_PLAN_MODEL")
-    group_plan_cache_path: Optional[str] = Field(default="data/group_plans.json", alias="GROUP_PLAN_CACHE_PATH")
     # Refactor plan Step 4b (arm lean-edge): "edges" builds the groups from relation edges inside each cluster.
     group_plan_source: Literal["edges"] = Field(default="edges", alias="GROUP_PLAN_SOURCE")
     edge_plan_cache_path: Optional[str] = Field(default="data/edge_plans.json", alias="EDGE_PLAN_CACHE_PATH")
@@ -50,7 +49,6 @@ class Settings(BaseSettings):
     # sentence of each edge; "5l-b" = the same relations without evidence sentences (the writer then gets every sentence of
     # the group's papers).
     edge_mode: Literal["5l-a", "5l-b"] = Field(default="5l-a", alias="EDGE_MODE")
-    group_plan_rationale: Literal["before", "none", "after"] = Field(default="before", alias="GROUP_PLAN_RATIONALE")
     writer_sentences_per_paper: int = Field(default=2, alias="WRITER_SENTENCES_PER_PAPER")
     qdrant_url: str = Field(default="http://localhost:6333", alias="QDRANT_URL")
     report_db_path: str = Field(default="data/researchpilot.db", alias="REPORT_DB_PATH")

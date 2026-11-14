@@ -262,7 +262,7 @@ def test_the_planner_makes_one_call_per_cluster_and_feeds_plan_group_items(cases
     for case in cases:
         calls: list[str] = []
         log: list[dict] = []
-        settings = Settings().model_copy(update={"group_plan_cache_path": None})
+        settings = Settings()
         planner = edge_planner(case.papers, case.outline, settings, extractor=_scripted(case, calls), log=log)
         rank = {paper.id: position for position, paper in enumerate(case.papers)}
         items, cards, _, paper_of_number, warnings = plan_group_items(
@@ -278,7 +278,7 @@ def test_the_planner_makes_one_call_per_cluster_and_feeds_plan_group_items(cases
 
 def test_the_planner_needs_the_outline_section_on_the_cards(cases) -> None:
     case = cases[0]
-    settings = Settings().model_copy(update={"group_plan_cache_path": None})
+    settings = Settings()
     planner = edge_planner(case.papers, case.outline, settings, extractor=lambda prompt: EdgesDraft(edges=[]))
     plain_cards, _, _ = build_unit_cards(case.papers, case.units)
     with pytest.raises(ValueError, match="outline section"):
@@ -287,7 +287,7 @@ def test_the_planner_needs_the_outline_section_on_the_cards(cases) -> None:
 
 def test_an_unreadable_answer_is_asked_again_once_and_then_raises(cases) -> None:
     case = cases[0]
-    settings = Settings().model_copy(update={"group_plan_cache_path": None})
+    settings = Settings()
     calls: list[str] = []
 
     def flaky(prompt: str) -> EdgesDraft:
@@ -311,7 +311,7 @@ def test_an_unreadable_answer_is_asked_again_once_and_then_raises(cases) -> None
 
 def test_a_cached_answer_is_not_asked_again(cases, tmp_path) -> None:
     case = cases[0]
-    settings = Settings().model_copy(update={"group_plan_cache_path": None})
+    settings = Settings()
     cache = str(tmp_path / "edges.json")
     calls: list[str] = []
     first = edge_planner(case.papers, case.outline, settings, extractor=_scripted(case, calls), cache_path=cache)(
@@ -338,7 +338,6 @@ def test_the_group_plan_writer_uses_the_edge_planner_when_the_setting_says_so(ca
             "writer_mode": "groups",
             "group_plan_source": "edges",
             "edge_plan_cache_path": str(tmp_path / "edges.json"),
-            "group_plan_cache_path": str(tmp_path / "plans.json"),
         }
     )
     model = settings.group_plan_model or settings.llm_model
@@ -360,7 +359,6 @@ def test_the_group_plan_writer_uses_the_edge_planner_when_the_setting_says_so(ca
         draft = None  # an empty writer answer may be unusable; the plan the writer received is what is checked below
     assert written, "the writer was never called"
     assert '"kind": "support"' in written[0]
-    assert not Path(settings.group_plan_cache_path).exists()  # the LLM-plan cache is not used for edge plans
     if draft is not None:
         assert draft.diagnostics["group_plan_source"] == "edges"
         assert draft.diagnostics["edge_plan_prompt_version"] == edge_prompt_version(settings.edge_mode)
@@ -372,7 +370,7 @@ def test_a_draft_computed_ahead_gives_the_writer_the_same_plan_as_the_inline_pla
     from app.services.pipeline import write_group_plan_draft
 
     case = cases[0]
-    settings = Settings().model_copy(update={"group_plan_source": "edges", "group_plan_cache_path": None})
+    settings = Settings().model_copy(update={"group_plan_source": "edges"})
     calls: list[str] = []
     planner = edge_planner(case.papers, case.outline, settings, extractor=_scripted(case, calls))
     cards, _, _ = build_unit_cards(case.papers, case.units, case.outline, None)
@@ -395,34 +393,6 @@ def test_a_draft_computed_ahead_gives_the_writer_the_same_plan_as_the_inline_pla
     from_draft = writer_prompt(lambda _question, _cards: ahead)
     assert len(calls) == asked  # the writer step asked nothing more
     assert from_draft == writer_prompt(planner)
-
-
-def test_a_cached_group_plan_never_replaces_the_edge_draft_the_writer_is_given(cases, tmp_path) -> None:
-    """The group-plan cache key holds neither the edges nor `EDGE_MODE`: with the cache on, a stale plan of the old LLM
-    planner used to win over the draft the P3 step computed (every five-label run then wrote the same sentences)."""
-    from app.models import GroupPlanDraft, GroupPlanItemDraft
-    from app.services.group_plan import _cache_key, _store_cached_draft
-    from app.services.pipeline import write_group_plan_draft
-
-    case, section = _cluster_with(cases, 2)
-    cache = str(tmp_path / "group_plans.json")
-    settings = Settings().model_copy(update={"group_plan_source": "edges", "group_plan_cache_path": cache, "edge_mode": "5l-b"})
-    cards, _, _ = build_unit_cards(case.papers, case.units, case.outline, None)
-    a, b = section.paper_ids[:2]
-    stale = GroupPlanDraft(groups=[GroupPlanItemDraft(kind="conflict", point="STALE CACHED PLAN", unit_ids=[case.first_unit(a), case.first_unit(b)])])
-    _store_cached_draft(cache, _cache_key(QUESTION, settings.group_plan_model or settings.llm_model, cards, 2, "before"), QUESTION, "m", stale)
-    fresh = GroupPlanDraft(groups=[GroupPlanItemDraft(kind="alternative", point="FRESH EDGE PLAN", unit_ids=[case.first_unit(a), case.first_unit(b)])])
-    prompts: list[str] = []
-
-    def writer(prompt: str) -> str:
-        prompts.append(prompt)
-        return json.dumps({"sections": []})
-
-    try:
-        write_group_plan_draft(QUESTION, case.outline, case.papers, case.units, [], [], settings, planner=lambda _q, _c: fresh, writer=writer)
-    except ValueError:
-        pass  # an empty writer answer may be unusable; the plan the writer received is what is checked
-    assert "FRESH EDGE PLAN" in prompts[0] and "STALE CACHED PLAN" not in prompts[0]
 
 
 # --- the five-label modes (`edge_mode` 5l-a and 5l-b) -------------------------------------------------------------------
@@ -554,7 +524,7 @@ def test_5l_b_groups_hand_the_writer_every_unit_of_their_papers_and_papers_may_r
 
 def test_the_planner_in_5l_b_mode_asks_for_relations_only_and_feeds_the_writer_whole_abstracts(cases) -> None:
     case, section = _cluster_with(cases, 2)
-    settings = Settings().model_copy(update={"group_plan_cache_path": None, "edge_mode": "5l-b"})
+    settings = Settings().model_copy(update={"edge_mode": "5l-b"})
     a, b = section.paper_ids[:2]
     calls: list[str] = []
     topic = f"{section.name} - {section.definition}"

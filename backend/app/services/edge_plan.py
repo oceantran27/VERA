@@ -15,8 +15,8 @@ from app.services.group_plan import GENERAL_CONTEXT_HEADING, MAX_PAPERS_PER_GROU
 # Cluster-scoped relation edges for P3 EdgeAgent (DEC-ARCH-36). One LLM call per outline section (a cluster of the
 # paper-similarity graph) returns edges between its papers; code validates them and turns the connected papers into the
 # groups of the group writer. The model returns paper labels, unit numbers (`5l-a`) and a relation name only, so no model
-# text is ever cited. A relation is also the kind of the group it makes (`RELATIONS`, no mapping). DRAFT prompt: the author
-# tunes it before any paid run; a changed text invalidates the cache.
+# text is ever cited. A relation is also the kind of the group it makes (`RELATIONS`, no mapping). The prompt was run once
+# (DEC-EVAL-26): a changed text invalidates the cache and starts a new comparison.
 EDGE_PLAN_ATTEMPTS = 2  # the first answer plus one repeat when the answer is not readable JSON
 EDGE_MAX_PER_PAPER = 2  # edges kept per cluster = this x the papers of the cluster (unsourced heuristic)
 
