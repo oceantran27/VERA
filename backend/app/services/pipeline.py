@@ -222,7 +222,7 @@ def write_group_plan_draft(
     paper_rank = {paper_id: position for position, paper_id in enumerate(order)}
     if edge_log is None:
         edge_log = []
-    if settings.group_plan_source == "edges" and planner is None:
+    if planner is None:
         if outline is not None:
             planner = edge_planner(papers, outline, settings, cache_path=settings.edge_plan_cache_path, log=edge_log)
         else:
@@ -252,8 +252,6 @@ def write_group_plan_draft(
         label_of = {paper.id: f"R{index}" for index, paper in enumerate(papers, start=1)}
         draft.diagnostics.update(
             {
-                "writer_mode": "groups",
-                "group_plan_source": settings.group_plan_source,
                 **(
                     {"edge_plan_prompt_version": edge_prompt_version(settings.edge_mode), "edge_mode": settings.edge_mode, "edge_plan": edge_log}
                     if edge_log
@@ -466,7 +464,7 @@ class ResearchPipeline:
                 )
                 edge_log: list[dict] = []
                 planner: Optional[GroupPlanner] = None
-                if self.settings.group_plan_source == "edges" and outline is not None:
+                if outline is not None:
                     edge_plan = edge_planner(papers, outline, self.settings, cache_path=self.settings.edge_plan_cache_path, log=edge_log)
                     # The edge calls run here, not inside the writer step. The cards are built exactly as the writer step builds them
                     # (same papers, units, outline, no concepts), so the draft is the one the writer step would have asked for.

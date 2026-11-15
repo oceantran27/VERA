@@ -38,12 +38,8 @@ class Settings(BaseSettings):
     outline_enabled: bool = Field(default=True, alias="OUTLINE_ENABLED")
     outline_model: str = Field(default="", alias="OUTLINE_MODEL")
     outline_cache_path: Optional[str] = Field(default="data/outlines.json", alias="OUTLINE_CACHE_PATH")
-    outline_mode: Literal["cluster"] = Field(default="cluster", alias="OUTLINE_MODE")
     # DEC-ARCH-36: group writer writes one sentence per relation-linked group or per paper.
-    writer_mode: Literal["groups"] = Field(default="groups", alias="WRITER_MODE")
     group_plan_model: str = Field(default="", alias="GROUP_PLAN_MODEL")
-    # Refactor plan Step 4b (arm lean-edge): "edges" builds the groups from relation edges inside each cluster.
-    group_plan_source: Literal["edges"] = Field(default="edges", alias="GROUP_PLAN_SOURCE")
     edge_plan_cache_path: Optional[str] = Field(default="data/edge_plans.json", alias="EDGE_PLAN_CACHE_PATH")
     # P3 prompt and output (DEC-ARCH-36): "5l-a" (default) = conflict / builds_on / support / alternative with the evidence
     # sentence of each edge; "5l-b" = the same relations without evidence sentences (the writer then gets every sentence of

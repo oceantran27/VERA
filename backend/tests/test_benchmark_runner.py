@@ -18,12 +18,7 @@ def _questions(tmp_path) -> str:
     return str(path)
 
 
-def test_lean_edge_arm_settings() -> None:
-    settings = Settings(llm_api_key="test-key")
-    arm = runner.settings_for_arm(settings, "vera")
-    assert (arm.outline_mode, arm.writer_mode, arm.group_plan_source) == ("cluster", "groups", "edges")
-    arm_edge = runner.settings_for_arm(settings, "lean-edge")
-    assert (arm_edge.outline_mode, arm_edge.writer_mode, arm_edge.group_plan_source) == ("cluster", "groups", "edges")
+def test_arm_names() -> None:
     assert "vera" in runner.ARMS and "lean-edge" in runner.ARMS
     assert set(runner.LEAN_ARMS) == {"lean-sent", "lean-edge"}
 
@@ -132,17 +127,9 @@ def test_load_saved_extraction_reads_units_of_a_real_run() -> None:
     assert runner.load_saved_extraction(store, "a question that was never run") is None
 
 
-def test_lean_edge_arm_is_lean_sent_with_the_group_writer_on_edge_groups() -> None:
-    settings = Settings(llm_api_key="test-key")
-    arm = runner.settings_for_arm(settings, "lean-edge")
-
-    assert (arm.outline_mode, arm.writer_mode, arm.group_plan_source) == ("cluster", "groups", "edges")
+def test_lean_edge_arm_is_a_lean_arm() -> None:
     assert "lean-edge" in runner.ARMS and set(runner.LEAN_ARMS) == {"lean-sent", "lean-edge"}
 
 
-def test_lean_arm_uses_the_cluster_outline_and_needs_the_given_papers() -> None:
-    settings = Settings(llm_api_key="test-key")
-    arm = runner.settings_for_arm(settings, "lean-sent")
-
-    assert arm.outline_mode == "cluster"
+def test_lean_sent_arm_needs_the_given_papers() -> None:
     assert "lean-sent" in runner.ARMS

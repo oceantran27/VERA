@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Optional
 from uuid import uuid4
 
-from app.config import Settings, get_settings
+from app.config import get_settings
 from app.embeddings import EmbeddingService
 from app.llm import dspy_context
 from app.models import Paper, ResearchReport, SearchResults, StatusEvent
@@ -34,14 +34,6 @@ ARMS = ("vera", "vera-noedges", "lean-edge", "lean-sent")
 LEAN_ARMS = ("lean-edge", "lean-sent")  # evidence = original sentences of the given papers (needs --papers-file)
 SEARCH_CHECK_PATH = "app/evaluation/data/benchmark_search_check.json"
 MIN_PAPERS = 10  # design section 7: a question needs at least this many papers with an abstract
-
-
-def settings_for_arm(settings: Settings, arm: str) -> Settings:
-    if arm in ("vera", "lean-edge"):
-        return settings.model_copy(update={"outline_mode": "cluster", "writer_mode": "groups", "group_plan_source": "edges"})
-    if arm in ("vera-noedges", "lean-sent"):
-        return settings.model_copy(update={"outline_mode": "cluster"})
-    return settings
 
 
 class GivenPapersSearch:
@@ -240,7 +232,7 @@ async def run_benchmark_batch(
     print(f"Skip existing:      {skip_existing}")
     print("=" * 75)
 
-    settings = settings_for_arm(get_settings(), arm)
+    settings = get_settings()
     given_papers = GivenPapersSearch(papers_file) if papers_file else None
     if arm in LEAN_ARMS and given_papers is None:
         raise SystemExit(f"--arm {arm} needs --papers-file (the original sentences of the given papers are the evidence).")

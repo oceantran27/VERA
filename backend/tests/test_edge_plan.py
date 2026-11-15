@@ -335,8 +335,6 @@ def test_the_group_plan_writer_uses_the_edge_planner_when_the_setting_says_so(ca
     case = cases[0]
     settings = Settings().model_copy(
         update={
-            "writer_mode": "groups",
-            "group_plan_source": "edges",
             "edge_plan_cache_path": str(tmp_path / "edges.json"),
         }
     )
@@ -360,7 +358,6 @@ def test_the_group_plan_writer_uses_the_edge_planner_when_the_setting_says_so(ca
     assert written, "the writer was never called"
     assert '"kind": "support"' in written[0]
     if draft is not None:
-        assert draft.diagnostics["group_plan_source"] == "edges"
         assert draft.diagnostics["edge_plan_prompt_version"] == edge_prompt_version(settings.edge_mode)
         assert len(draft.diagnostics["edge_plan"]) == len(case.clusters())
 
@@ -370,7 +367,7 @@ def test_a_draft_computed_ahead_gives_the_writer_the_same_plan_as_the_inline_pla
     from app.services.pipeline import write_group_plan_draft
 
     case = cases[0]
-    settings = Settings().model_copy(update={"group_plan_source": "edges"})
+    settings = Settings()
     calls: list[str] = []
     planner = edge_planner(case.papers, case.outline, settings, extractor=_scripted(case, calls))
     cards, _, _ = build_unit_cards(case.papers, case.units, case.outline, None)

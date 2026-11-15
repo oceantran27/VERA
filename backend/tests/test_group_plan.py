@@ -421,7 +421,6 @@ def test_end_to_end_draft_cites_groups_and_records_relations(report, tmp_path):
         report.question, report.outline, report.papers, report.units, report.concepts,
         report.synthesis.open_gaps, settings, planner=lambda q, c: _stub_draft(c), writer=_stub_writer,
     )
-    assert draft.diagnostics["writer_mode"] == "groups"
     assert draft.diagnostics["groups"] == 3
     assert draft.diagnostics["groups"] + draft.diagnostics["single_sentences"] == draft.diagnostics["sentences"]
     assert not [f for f in draft.citation_flags if f.startswith(("Group leakage", "Group member"))]
@@ -433,8 +432,7 @@ def test_end_to_end_draft_cites_groups_and_records_relations(report, tmp_path):
     assert "## References" in draft.markdown
 
 
-def test_writer_mode_selects_the_group_writer():
+def test_pipeline_uses_the_group_writer():
     settings = Settings(llm_api_key="k")
-    assert settings.writer_mode == "groups"
     assert ResearchPipeline(settings=settings).group_plan_writer is write_group_plan_draft
     assert not {"vera-groupplan", "vera-partition", "vera-grouped"} & set(runner.ARMS)  # arms of the older outline
