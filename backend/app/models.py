@@ -225,6 +225,19 @@ class PlanEdge(BaseModel):
     b_unit: Optional[int] = None
 
 
+class ReportEdge(BaseModel):
+    """A validated P3 relation edge as stored in a report: the outline section (cluster) it was found in, the two papers,
+    the relation and the unit of each paper (`SentenceUnit.unit_id`, unique only together with its paper) that carries
+    it. For `builds_on`, `a` is the later work. Built by code from validated edges, never from model text."""
+
+    section: str
+    relation: str
+    a_paper_id: str
+    b_paper_id: str
+    a_unit_id: str
+    b_unit_id: str
+
+
 class GroupPlanItemDraft(BaseModel):
     """One group of a planner answer (the edge planner builds it from the edges): sentence units as numbers 1..M."""
 
@@ -286,6 +299,7 @@ class ResearchReport(BaseModel):
     papers: list[Paper]
     units: list[SentenceUnit] = Field(default_factory=list)
     outline: Optional[Outline] = None
+    edges: list[ReportEdge] = Field(default_factory=list)  # P3 edges kept by code; empty for `vera-noedges` and older reports
     synthesis: SynthesisOutput = Field(default_factory=SynthesisOutput)
     related_work_markdown: str
     # Sidecar: every sentence of the group writer with the unit ids it used, plus its diagnostics.

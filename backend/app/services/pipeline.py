@@ -21,6 +21,7 @@ from app.models import (
     Outline,
     Paper,
     RelatedWorkDraft,
+    ReportEdge,
     ReportReference,
     ResearchReport,
     SearchResults,
@@ -30,7 +31,7 @@ from app.models import (
     WriterOutputSchema,
     WriterSentence,
 )
-from app.services.edge_plan import EDGE_PROMPT_VERSION, cluster_planner, edge_planner
+from app.services.edge_plan import EDGE_PROMPT_VERSION, cluster_planner, edge_planner, report_edges
 from app.services.group_plan import (
     GROUP_WRITER_PROMPT,
     GROUP_WRITER_PROMPT_VERSION,
@@ -454,17 +455,19 @@ class ResearchPipeline:
                     )
                 )
                 edge_log: list[dict] = []
+                edges: list[ReportEdge] = []
                 planner: Optional[GroupPlanner] = None
                 if outline is not None and not self.use_edges:
                     planner = cluster_planner()  # no LLM call: the writer step builds the groups from the clusters
                 elif outline is not None:
                     edge_plan = edge_planner(papers, outline, self.settings, cache_path=self.settings.edge_plan_cache_path, log=edge_log)
                     # The edge calls run here, not inside the writer step. The cards are built exactly as the writer step builds them
-                    # (same papers, units, outline, no concepts), so the draft is the one the writer step would have asked for.
-                    cards, _, _ = build_unit_cards(papers, units, outline, None)
+                    # (same papers, units and outline), so the draft is the one the writer step would have asked for.
+                    cards, int_map, _ = build_unit_cards(papers, units, outline)
                     if len(cards) >= 2:  # with fewer, the writer step raises its own error
                         edge_draft = await asyncio.to_thread(edge_plan, question, cards)
                         planner = lambda _question, _cards: edge_draft  # noqa: E731
+                        edges = report_edges(edge_log, int_map)
                 edges_found = sum(record["edges"] for record in edge_log if record["section"] is not None)
                 clusters_called = sum(record["section"] is not None for record in edge_log)
                 logger.end_agent(
@@ -563,6 +566,7 @@ class ResearchPipeline:
                     papers=papers,
                     units=units,
                     outline=outline,
+                    edges=edges,
                     synthesis=SynthesisOutput(open_gaps=[]),  # always empty by design, see SynthesisOutput in models.py
                     related_work_markdown=draft.markdown,
                     writer_trace=draft.sentences,

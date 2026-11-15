@@ -8,7 +8,7 @@ from typing import Callable, Optional
 
 from app.config import Settings
 from app.llm import complete_text, parse_json_payload
-from app.models import RELATIONS, EdgesDraft, GroupPlanDraft, GroupPlanItemDraft, Outline, Paper, PlanEdge
+from app.models import RELATIONS, EdgesDraft, GroupPlanDraft, GroupPlanItemDraft, Outline, Paper, PlanEdge, ReportEdge
 from app.services.group_plan import GENERAL_CONTEXT_HEADING, MAX_PAPERS_PER_GROUP, _group_plan_settings
 
 # Cluster-scoped relation edges for P3 EdgeAgent (DEC-ARCH-36). One LLM call per outline section (a cluster of the
@@ -399,6 +399,25 @@ def _store_cached(path: Optional[str], key: str, model: str, draft: EdgesDraft, 
     temporary = target.with_suffix(target.suffix + ".tmp")
     temporary.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
     temporary.replace(target)
+
+
+def report_edges(edge_log: list[dict], int_map: dict[str, str]) -> list[ReportEdge]:
+    """The validated edges of an `edge_planner` log as report edges: unit numbers of this run's cards mapped back to unit ids
+    by `int_map` (`build_unit_cards`), in cluster order. Records without edges (no outline, group warnings) add nothing."""
+
+    return [
+        ReportEdge(
+            section=record["section"],
+            relation=pair["relation"],
+            a_paper_id=pair["a_paper_id"],
+            b_paper_id=pair["b_paper_id"],
+            a_unit_id=int_map[str(pair["a_unit"])],
+            b_unit_id=int_map[str(pair["b_unit"])],
+        )
+        for record in edge_log
+        if record.get("section") is not None
+        for pair in record.get("pairs", [])
+    ]
 
 
 CLUSTER_POINT = "The papers belong to the same outline section."  # a hint with no content claim, like EDGE_POINT

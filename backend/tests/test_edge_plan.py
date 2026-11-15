@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from app.config import Settings
-from app.models import RELATIONS, EdgeDraft, EdgesDraft, GroupPlanDraft, Outline, Paper
+from app.models import RELATIONS, EdgeDraft, EdgesDraft, GroupPlanDraft, Outline, Paper, ResearchReport
 from app.services.edge_plan import (
     EDGE_MAX_PER_PAPER,
     EDGE_PLAN_ATTEMPTS,
@@ -16,6 +16,7 @@ from app.services.edge_plan import (
     edge_planner,
     edges_to_group_draft,
     render_edge_prompt,
+    report_edges,
     validate_edges,
 )
 from app.services.group_plan import MAX_PAPERS_PER_GROUP, build_unit_cards, plan_group_items, repair_group_plan
@@ -590,3 +591,88 @@ def test_the_noedges_pipeline_makes_no_edge_call_and_marks_the_report(cases, mon
     report = asyncio.run(pipeline.run("id", QUESTION, status, console_log=False))
     assert seen["edge_log"] == [] and set(seen["kinds"]) == {"other"}
     assert report.writer_diagnostics["planner"] == "cluster-groups"
+    assert report.edges == []
+
+
+# --- the edges stored in the report -------------------------------------------------------------------------------------
+def test_report_edges_map_unit_numbers_back_to_the_unit_ids_of_their_papers(cases) -> None:
+    for case in cases:
+        log: list[dict] = []
+        edge_planner(case.papers, case.outline, Settings(), extractor=_scripted(case, []), log=log)(QUESTION, case.cards)
+        edges = report_edges(log, case.int_map)
+        assert len(edges) == sum(entry["edges"] for entry in log if entry["section"] is not None) == len(case.clusters())
+        unit_ids = {(unit.paper_id, unit.unit_id) for unit in case.units}
+        sections = {section.name for section in case.outline.sections}
+        for edge in edges:
+            assert edge.relation in RELATIONS and edge.section in sections
+            assert (edge.a_paper_id, edge.a_unit_id) in unit_ids and (edge.b_paper_id, edge.b_unit_id) in unit_ids
+            assert edge.a_paper_id != edge.b_paper_id
+
+
+def test_report_edges_ignore_records_without_edges(cases) -> None:
+    case = cases[0]
+    log = [{"section": None, "papers": [], "edges": 3, "warnings": ["x"]}, {"section": "S", "papers": [], "edges": 0, "pairs": []}]
+    assert report_edges(log, case.int_map) == []
+
+
+def test_a_report_keeps_its_edges_and_an_older_report_without_edges_still_loads(cases) -> None:
+    case = cases[0]
+    log: list[dict] = []
+    edge_planner(case.papers, case.outline, Settings(), extractor=_scripted(case, []), log=log)(QUESTION, case.cards)
+    edges = report_edges(log, case.int_map)
+    report = ResearchReport(question=QUESTION, papers=case.papers, units=case.units, related_work_markdown="x", edges=edges)
+    loaded = ResearchReport.model_validate_json(report.model_dump_json())
+    assert loaded.edges == edges and edges
+    old = json.loads(report.model_dump_json())
+    del old["edges"]
+    assert ResearchReport.model_validate(old).edges == []
+
+
+def test_the_pipeline_stores_the_validated_edges_in_the_report(cases, monkeypatch) -> None:
+    import app.services.pipeline as pipeline_module
+    from app.models import RelatedWorkDraft
+    from app.services.pipeline import ResearchPipeline
+
+    case = next(c for c in cases if c.clusters())
+    real_edge_planner = pipeline_module.edge_planner
+
+    def scripted_edge_planner(papers, outline, settings, cache_path=None, log=None):
+        return real_edge_planner(papers, outline, settings, extractor=_scripted(case, []), log=log)
+
+    monkeypatch.setattr(pipeline_module, "edge_planner", scripted_edge_planner)
+
+    class Search:
+        async def run(self, question, limit):
+            from app.models import SearchResults
+
+            return SearchResults(papers=case.papers, warnings=[])
+
+    class Artifacts:
+        async def store_papers(self, report_id, papers):
+            pass
+
+        async def store_report(self, report):
+            pass
+
+    class Store:
+        def save(self, report):
+            self.report = report
+
+    def writer(question, outline, papers, units, settings=None, planner=None, edge_log=None):
+        return RelatedWorkDraft(markdown="x")
+
+    async def outline_builder(question, papers, units, settings):
+        return case.outline
+
+    async def status(event):
+        pass
+
+    store = Store()
+    pipeline = ResearchPipeline(
+        Settings(), search_agent=Search(), artifact_store=Artifacts(), outline_builder=outline_builder,
+        group_plan_writer=writer, report_store=store,
+    )
+    report = asyncio.run(pipeline.run("id", QUESTION, status, console_log=False))
+    assert len(report.edges) == len(case.clusters())
+    assert store.report.edges == report.edges
+    assert all(edge.relation == "support" for edge in report.edges)
