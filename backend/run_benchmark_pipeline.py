@@ -236,7 +236,7 @@ async def run_benchmark_batch(
     given_papers = GivenPapersSearch(papers_file) if papers_file else None
     if arm in LEAN_ARMS and given_papers is None:
         raise SystemExit(f"--arm {arm} needs --papers-file (the original sentences of the given papers are the evidence).")
-    pipeline = ResearchPipeline(settings, search_agent=given_papers)
+    pipeline = ResearchPipeline(settings, search_agent=given_papers, use_edges=arm != "vera-noedges")
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     store = SQLiteReportStore(db_path)
     extraction_store = SQLiteReportStore(extraction_db) if extraction_db else None

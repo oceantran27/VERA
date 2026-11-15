@@ -42,6 +42,18 @@ def test_build_hides_arm_and_links_repeats(tmp_path):
     assert (tmp_path / "sheet.csv").read_text(encoding="utf-8") == (tmp_path / "again" / "sheet.csv").read_text(encoding="utf-8")
 
 
+@needs_reports
+def test_build_samples_per_arm_with_a_cap_per_target(tmp_path):
+    info = build({"v7": str(V7), "v9": str(V9)}, str(QUESTIONS), retest=5, seed=3, out_dir=str(tmp_path), per_arm=20, per_target=2)
+    assert info["arms"] == {"v7": 20, "v9": 20} and info["repeats"] == 5 and info["rows"] == 45
+    key = list(csv.DictReader(open(tmp_path / "key.csv", encoding="utf-8-sig", newline="")))
+    from collections import Counter
+
+    assert max(Counter((k["arm"], k["target"]) for k in key if not k["repeat_of"]).values()) <= 2
+    build({"v7": str(V7), "v9": str(V9)}, str(QUESTIONS), retest=5, seed=3, out_dir=str(tmp_path / "again"), per_arm=20, per_target=2)
+    assert (tmp_path / "sheet.csv").read_bytes() == (tmp_path / "again" / "sheet.csv").read_bytes()
+
+
 @needs_labels
 def test_analyse_on_the_authors_labelled_sheet():
     res = analyse(str(LABELLED), "v9", "v7", str(QUESTIONS))

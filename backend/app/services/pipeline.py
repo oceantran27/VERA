@@ -30,7 +30,7 @@ from app.models import (
     WriterOutputSchema,
     WriterSentence,
 )
-from app.services.edge_plan import EDGE_PROMPT_VERSION, edge_planner
+from app.services.edge_plan import EDGE_PROMPT_VERSION, cluster_planner, edge_planner
 from app.services.group_plan import (
     GROUP_WRITER_PROMPT,
     GROUP_WRITER_PROMPT_VERSION,
@@ -276,8 +276,10 @@ class ResearchPipeline:
         outline_builder: Optional[OutlineBuilder] = None,
         group_plan_writer: Optional[GroupPlanWriter] = None,
         report_store: Optional[SQLiteReportStore] = None,
+        use_edges: bool = True,  # False = arm vera-noedges: each cluster is one group, no edge call
     ) -> None:
         self.settings = settings
+        self.use_edges = use_edges
         self.group_plan_writer = group_plan_writer or write_group_plan_draft
         self.outline_builder = outline_builder or (
             build_cluster_outline if settings.outline_enabled else None
@@ -453,7 +455,9 @@ class ResearchPipeline:
                 )
                 edge_log: list[dict] = []
                 planner: Optional[GroupPlanner] = None
-                if outline is not None:
+                if outline is not None and not self.use_edges:
+                    planner = cluster_planner()  # no LLM call: the writer step builds the groups from the clusters
+                elif outline is not None:
                     edge_plan = edge_planner(papers, outline, self.settings, cache_path=self.settings.edge_plan_cache_path, log=edge_log)
                     # The edge calls run here, not inside the writer step. The cards are built exactly as the writer step builds them
                     # (same papers, units, outline, no concepts), so the draft is the one the writer step would have asked for.
@@ -468,13 +472,13 @@ class ResearchPipeline:
                     4,
                     5,
                     outputs={"edge_log": edge_log},
-                    summary_msg=f"{edges_found} edges kept over {clusters_called} clusters",
+                    summary_msg=f"{edges_found} edges kept over {clusters_called} clusters" if self.use_edges else "Edge discovery skipped (vera-noedges)",
                 )
                 await status(
                     StatusEvent(
                         event="agent_completed",
                         agent="EdgeAgent",
-                        message=f"Relation edges: {edges_found} kept over {clusters_called} clusters.",
+                        message=f"Relation edges: {edges_found} kept over {clusters_called} clusters." if self.use_edges else "Edge discovery skipped: each cluster is one group.",
                         report_id=report_id,
                         data={"edge_plan": edge_log},
                     )
@@ -506,6 +510,8 @@ class ResearchPipeline:
                     planner=planner,
                     edge_log=edge_log,
                 )
+                if not self.use_edges:
+                    draft.diagnostics["planner"] = "cluster-groups"  # marks the vera-noedges arm in the saved report
                 for flag in draft.citation_flags:
                     warnings.append(flag)
                     logger.log_warning("WriterAgent", flag)

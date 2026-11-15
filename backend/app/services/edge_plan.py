@@ -401,6 +401,39 @@ def _store_cached(path: Optional[str], key: str, model: str, draft: EdgesDraft, 
     temporary.replace(target)
 
 
+CLUSTER_POINT = "The papers belong to the same outline section."  # a hint with no content claim, like EDGE_POINT
+
+
+def cluster_planner() -> Callable[[str, list[dict]], GroupPlanDraft]:
+    """Group planner of the `vera-noedges` arm (ablation of P3): no edge call and no LLM. Each outline section with at
+    least 2 papers is one group of kind "other"; a section above `MAX_PAPERS_PER_GROUP` papers is cut into the fewest
+    consecutive chunks of near-equal size (card order) that respect the bound. Nothing chooses a sentence without edges,
+    so a group carries every unit of its papers. Papers in no section, or alone in one, get a single-paper sentence from
+    `plan_group_items`. The cards must carry the outline section of each paper."""
+
+    def plan(question: str, cards: list[dict]) -> GroupPlanDraft:
+        if any("section" not in card for card in cards):
+            raise ValueError("the cluster planner needs unit cards that carry the outline section of each paper")
+        by_section: dict[str, list[dict]] = {}
+        for card in cards:
+            by_section.setdefault(card["section"], []).append(card)
+        items: list[GroupPlanItemDraft] = []
+        for section, section_cards in by_section.items():
+            if section == GENERAL_CONTEXT_HEADING or len(section_cards) < 2:
+                continue
+            chunks = -(-len(section_cards) // MAX_PAPERS_PER_GROUP)
+            size, extra = divmod(len(section_cards), chunks)
+            start = 0
+            for index in range(chunks):
+                end = start + size + (1 if index < extra else 0)
+                numbers = [unit["id"] for card in section_cards[start:end] for unit in card["units"]]
+                items.append(GroupPlanItemDraft(kind="other", point=CLUSTER_POINT, unit_ids=numbers))
+                start = end
+        return GroupPlanDraft(groups=items)
+
+    return plan
+
+
 def edge_planner(
     papers: list[Paper],
     outline: Optional[Outline],

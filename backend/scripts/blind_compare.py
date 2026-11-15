@@ -83,7 +83,7 @@ def cohen_kappa(pairs: list[tuple[str, str]]) -> float:
     return (po - pe) / (1 - pe) if pe < 1 else float("nan")
 
 
-def build(arms: dict[str, str], questions_file: str, retest: int, seed: int, out_dir: str) -> dict:
+def build(arms: dict[str, str], questions_file: str, retest: int, seed: int, out_dir: str, per_arm: int | None = None, per_target: int = 2) -> dict:
     from app.store import SQLiteReportStore
 
     wanted = {q["question"] for q in json.load(open(questions_file, encoding="utf-8"))}
@@ -109,6 +109,23 @@ def build(arms: dict[str, str], questions_file: str, retest: int, seed: int, out
                     trace=traced_sources(report, sentence, labels),
                 )
     base = list(items.values())
+    if per_arm is not None:  # a seeded random sample of `per_arm` sentences of each arm, at most `per_target` from one target
+        by_arm_items: dict[str, list[dict]] = defaultdict(list)
+        for item in base:
+            by_arm_items[item["arm"]].append(item)
+        base = []
+        for arm in sorted(by_arm_items):
+            pool = by_arm_items[arm]
+            rng.shuffle(pool)
+            taken: Counter = Counter()
+            chosen = 0
+            for item in pool:
+                if chosen >= per_arm:
+                    break
+                if taken[item["target"]] < per_target:
+                    taken[item["target"]] += 1
+                    base.append(item)
+                    chosen += 1
     repeats = rng.sample(base, min(retest, len(base)))
     rows = [(r, None) for r in base] + [(r, True) for r in repeats]
     rng.shuffle(rows)
@@ -201,6 +218,8 @@ def main() -> None:
     b.add_argument("--retest", type=int, default=30)
     b.add_argument("--seed", type=int, default=1)
     b.add_argument("--out-dir", required=True)
+    b.add_argument("--per-arm", type=int, default=None, help="sample this many sentences per arm (default: all)")
+    b.add_argument("--per-target", type=int, default=2, help="with --per-arm: at most this many sentences from one target")
     a = sub.add_parser("analyse")
     a.add_argument("--dir", required=True)
     a.add_argument("--a", required=True, help="arm name of the tested arm")
@@ -210,7 +229,7 @@ def main() -> None:
     args = ap.parse_args()
     if args.mode == "build":
         arms = dict(spec.split("=", 1) for spec in args.arm)
-        print(build(arms, args.questions_file, args.retest, args.seed, args.out_dir))
+        print(build(arms, args.questions_file, args.retest, args.seed, args.out_dir, args.per_arm, args.per_target))
     else:
         print(json.dumps(analyse(args.dir, args.a, args.b, args.questions_file, args.earlier), indent=2, default=list))
 

@@ -12,12 +12,13 @@ from app.services.edge_plan import (
     EDGE_MAX_PER_PAPER,
     EDGE_PLAN_ATTEMPTS,
     build_edge_cards,
+    cluster_planner,
     edge_planner,
     edges_to_group_draft,
     render_edge_prompt,
     validate_edges,
 )
-from app.services.group_plan import build_unit_cards, plan_group_items, repair_group_plan
+from app.services.group_plan import MAX_PAPERS_PER_GROUP, build_unit_cards, plan_group_items, repair_group_plan
 from app.services.outline import build_cluster_outline
 from app.services.sentence_units import sentences_as_units
 
@@ -478,3 +479,114 @@ def test_an_alternative_group_stops_at_its_own_paper_bound(cases, monkeypatch) -
     monkeypatch.setitem(edge_plan.EDGE_MAX_GROUP, "alternative", 2)
     draft, warnings = edges_to_group_draft(kept)
     assert len(draft.groups) == 1 and "one edge skipped" in warnings[0]
+
+
+# --- the vera-noedges arm: each cluster is one group, no edge call -----------------------------------------------------
+def test_the_cluster_planner_makes_one_group_per_cluster_without_any_call(cases) -> None:
+    for case in cases:
+        draft = cluster_planner()(QUESTION, case.cards)
+        expected = sum(-(-len(section.paper_ids) // MAX_PAPERS_PER_GROUP) for section in case.clusters())
+        assert len(draft.groups) == expected
+        assert all(group.kind == "other" and group.point for group in draft.groups)
+        rank = {paper.id: position for position, paper in enumerate(case.papers)}
+        items, warnings = repair_group_plan(draft, case.paper_of_number, rank, groups_per_paper=2)
+        assert warnings == [] and len(items) == len(draft.groups)
+        assert all(2 <= len(item.paper_ids) <= MAX_PAPERS_PER_GROUP for item in items)
+        grouped = [paper_id for item in items for paper_id in item.paper_ids]
+        assert len(grouped) == len(set(grouped))  # a paper is in one group
+        in_clusters = {paper_id for section in case.clusters() for paper_id in section.paper_ids}
+        assert set(grouped) <= in_clusters
+        # every unit of a grouped paper is given to the writer (nothing selects a sentence without edges)
+        owner_units = {n for n, owner in case.paper_of_number.items() if owner in set(grouped)}
+        assert {n for item in items for n in item.unit_numbers} == owner_units
+
+
+def test_the_cluster_planner_feeds_plan_group_items_and_leaves_the_rest_single(cases) -> None:
+    for case in cases:
+        rank = {paper.id: position for position, paper in enumerate(case.papers)}
+        items, cards, _, _, _ = plan_group_items(
+            QUESTION, case.papers, case.units, Settings(), 2, rank, planner=cluster_planner(), outline=case.outline
+        )
+        covered = [paper_id for item in items for paper_id in item.paper_ids]
+        assert sorted(covered) == sorted({case.paper_of_label[card["label"]] for card in cards})  # each paper once
+        assert all(item.kind in ("other", "single") for item in items)
+
+
+def test_a_cluster_above_the_bound_is_cut_into_near_equal_chunks(cases) -> None:
+    found = False
+    for case in cases:
+        for section in case.clusters():
+            n = len(section.paper_ids)
+            if n <= MAX_PAPERS_PER_GROUP:
+                continue
+            found = True
+            cluster_papers = set(section.paper_ids)
+            draft = cluster_planner()(QUESTION, case.cards)
+            sizes = sorted(
+                len({case.paper_of_number[u] for u in group.unit_ids})
+                for group in draft.groups
+                if {case.paper_of_number[u] for u in group.unit_ids} <= cluster_papers
+            )
+            assert max(sizes) - min(sizes) <= 1 and max(sizes) <= MAX_PAPERS_PER_GROUP and min(sizes) >= 2
+    if not found:
+        pytest.skip("no real cluster above the paper bound in this dataset")
+
+
+def test_the_cluster_planner_needs_the_outline_section_on_the_cards(cases) -> None:
+    cards = [{k: v for k, v in card.items() if k != "section"} for card in cases[0].cards]
+    with pytest.raises(ValueError):
+        cluster_planner()(QUESTION, cards)
+
+
+def test_the_noedges_pipeline_makes_no_edge_call_and_marks_the_report(cases, monkeypatch) -> None:
+    import app.services.pipeline as pipeline_module
+    from app.models import RelatedWorkDraft
+    from app.services.pipeline import ResearchPipeline
+
+    case = next(c for c in cases if c.clusters())
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("the edge planner must not be built in the vera-noedges arm")
+
+    monkeypatch.setattr(pipeline_module, "edge_planner", forbidden)
+
+    class Search:
+        async def run(self, question, limit):
+            from app.models import SearchResults
+
+            return SearchResults(papers=case.papers, warnings=[])
+
+    class Artifacts:
+        async def store_papers(self, report_id, papers):
+            pass
+
+        async def store_report(self, report):
+            pass
+
+    class Store:
+        def save(self, report):
+            self.report = report
+
+    seen: dict = {}
+
+    def writer(question, outline, papers, units, settings=None, planner=None, edge_log=None):
+        seen["planner"] = planner
+        seen["edge_log"] = edge_log
+        draft = planner(question, build_unit_cards(papers, units, outline)[0])
+        seen["kinds"] = [group.kind for group in draft.groups]
+        return RelatedWorkDraft(markdown="x")
+
+    async def outline_builder(question, papers, units, settings):
+        return case.outline
+
+    async def status(event):
+        pass
+
+    store = Store()
+    pipeline = ResearchPipeline(
+        Settings(), search_agent=Search(), artifact_store=Artifacts(), outline_builder=outline_builder,
+        group_plan_writer=writer, report_store=store, use_edges=False,
+    )
+    report = asyncio.run(pipeline.run("id", QUESTION, status, console_log=False))
+    assert seen["edge_log"] == [] and set(seen["kinds"]) == {"other"}
+    assert report.writer_diagnostics["planner"] == "cluster-groups"
