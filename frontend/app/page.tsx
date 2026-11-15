@@ -240,7 +240,7 @@ export default function Home() {
   return (
     <main className="mx-auto flex min-h-screen max-w-7xl flex-col gap-8 px-6 py-10 md:px-10">
       <section className="rounded-[2rem] border border-[var(--border)] bg-[var(--surface)] p-8 shadow-[0_24px_80px_rgba(24,38,31,0.08)] backdrop-blur">
-        <p className="mb-3 text-sm uppercase tracking-[0.3em] text-[var(--accent)]">ResearchPilot</p>
+        <p className="mb-3 text-sm uppercase tracking-[0.3em] text-[var(--accent)]">VERA</p>
         <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
           <div>
             <h1 className="max-w-3xl text-4xl font-semibold leading-tight md:text-6xl">
@@ -464,6 +464,7 @@ export default function Home() {
                 </div>
               ) : null}
 
+              {/* open_gaps is always empty since the gap-detection pipeline was removed; kept so old reports render (see SynthesisOutput in models.py) */}
               {(report.synthesis?.open_gaps?.length ?? 0) > 0 ? (
                 <div className="rounded-2xl border border-[var(--border)] px-4 py-3">
                   <p className="text-sm font-semibold uppercase tracking-[0.2em] text-[var(--accent)]">Open Gaps</p>

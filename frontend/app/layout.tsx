@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { ReactNode } from "react";
 
 export const metadata: Metadata = {
-  title: "ResearchPilot",
+  title: "VERA",
   description: "Multi-agent research co-pilot for literature review drafting.",
 };
 
