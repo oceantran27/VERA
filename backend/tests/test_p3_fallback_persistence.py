@@ -145,12 +145,8 @@ async def test_pipeline_recovers_gracefully_when_outline_builder_fails():
         )
 
     def group_plan_writer(*args, **kwargs):
-        arg_list = list(args)
-        if len(arg_list) > 8:
-            arg_list[8] = mock_writer
-        else:
-            kwargs["writer"] = mock_writer
-        return write_group_plan_draft(*arg_list, **kwargs)
+        kwargs["writer"] = mock_writer
+        return write_group_plan_draft(*args, **kwargs)
 
     in_memory_store = InMemoryReportStore()
 
@@ -210,12 +206,8 @@ async def test_persistence_precedes_done_event():
         )
 
     def group_plan_writer(*args, **kwargs):
-        arg_list = list(args)
-        if len(arg_list) > 8:
-            arg_list[8] = mock_writer
-        else:
-            kwargs["writer"] = mock_writer
-        return write_group_plan_draft(*arg_list, **kwargs)
+        kwargs["writer"] = mock_writer
+        return write_group_plan_draft(*args, **kwargs)
 
     in_memory_store = InMemoryReportStore()
 

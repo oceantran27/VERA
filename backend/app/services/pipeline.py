@@ -30,7 +30,7 @@ from app.models import (
     WriterOutputSchema,
     WriterSentence,
 )
-from app.services.edge_plan import edge_planner, edge_prompt_version
+from app.services.edge_plan import EDGE_PROMPT_VERSION, edge_planner
 from app.services.group_plan import (
     GROUP_WRITER_PROMPT,
     GROUP_WRITER_PROMPT_VERSION,
@@ -70,12 +70,7 @@ def _flag_untraceable_citations(markdown: str, label_to_paper_id: dict[str, str]
     return flags
 
 
-def order_papers_in_section(
-    paper_ids: list[str],
-    papers_by_id: dict[str, Paper],
-    units: Optional[list[SentenceUnit]] = None,
-    concepts: Optional[Any] = None,
-) -> list[str]:
+def order_papers_in_section(paper_ids: list[str], papers_by_id: dict[str, Paper]) -> list[str]:
     def key(paper_id: str) -> tuple[int, str]:
         year = papers_by_id[paper_id].year
         return (year if year is not None else 10**9, paper_id)
@@ -89,7 +84,6 @@ def assemble_sectioned_draft(
     outline: Optional[Outline],
     papers: list[Paper],
     units: list[SentenceUnit],
-    open_gaps: Optional[list[Any]] = None,
     evidence: str = "units",
     left_out: Optional[list[str]] = None,
     unit_int_map: Optional[dict[str, str]] = None,
@@ -166,9 +160,6 @@ def assemble_sectioned_draft(
         if texts:
             blocks.append(f"## {name}\n\n" + " ".join(texts))
 
-    gap_texts = [gap.text.strip() for gap in (open_gaps or []) if hasattr(gap, "text") and gap.text.strip()]
-    if gap_texts:
-        blocks.append("## Research gaps\n\n" + " ".join(gap_texts))
     body = "\n\n".join(blocks)
 
     reference_lines = []
@@ -209,8 +200,6 @@ def write_group_plan_draft(
     outline: Optional[Outline],
     papers: list[Paper],
     units: list[SentenceUnit],
-    concepts: Optional[Any] = None,
-    open_gaps: Optional[list[Any]] = None,
     settings: Optional[Settings] = None,
     planner: Optional[GroupPlanner] = None,
     writer: Optional[Callable[[str], str]] = None,
@@ -228,7 +217,7 @@ def write_group_plan_draft(
         else:
             planner = lambda _question, _cards: GroupPlanDraft(groups=[])
     items, cards, int_map, paper_of_number, plan_warnings = plan_group_items(
-        question, papers, units, settings, settings.writer_sentences_per_paper, paper_rank, planner, outline, concepts
+        question, papers, units, settings, settings.writer_sentences_per_paper, paper_rank, planner, outline
     )
     ordered = assign_sections(items, outline, paper_rank)
     writer_plan = group_writer_plan(ordered, papers, cards, paper_of_number, outline)
@@ -246,14 +235,14 @@ def write_group_plan_draft(
             continue
         folded, section_plan, group_flags = fold_group_output(output, ordered, papers)
         draft = assemble_sectioned_draft(
-            section_plan, folded, outline, papers, units, open_gaps or [], "units", left_out, int_map
+            section_plan, folded, outline, papers, units, "units", left_out, int_map
         )
         draft.citation_flags.extend(plan_warnings + group_flags)
         label_of = {paper.id: f"R{index}" for index, paper in enumerate(papers, start=1)}
         draft.diagnostics.update(
             {
                 **(
-                    {"edge_plan_prompt_version": edge_prompt_version(settings.edge_mode), "edge_mode": settings.edge_mode, "edge_plan": edge_log}
+                    {"edge_plan_prompt_version": EDGE_PROMPT_VERSION, "edge_plan": edge_log}
                     if edge_log
                     else {}
                 ),
@@ -306,7 +295,7 @@ class ResearchPipeline:
         question: str,
         status: StatusCallback,
         console_log: bool = True,
-        saved_extraction: Optional[tuple[list[SentenceUnit], Any]] = None,
+        saved_extraction: Optional[tuple[list[SentenceUnit], Any]] = None,  # used by run_benchmark_pipeline.py (arms on saved units)
     ) -> ResearchReport:
         logger = PipelineExecutionLogger(
             report_id=report_id,
@@ -513,12 +502,9 @@ class ResearchPipeline:
                     outline,
                     papers,
                     units,
-                    None,
-                    [],
-                    self.settings,
-                    planner,
-                    None,
-                    edge_log,
+                    settings=self.settings,
+                    planner=planner,
+                    edge_log=edge_log,
                 )
                 for flag in draft.citation_flags:
                     warnings.append(flag)
@@ -571,7 +557,7 @@ class ResearchPipeline:
                     papers=papers,
                     units=units,
                     outline=outline,
-                    synthesis=SynthesisOutput(open_gaps=[]),
+                    synthesis=SynthesisOutput(open_gaps=[]),  # always empty by design, see SynthesisOutput in models.py
                     related_work_markdown=draft.markdown,
                     writer_trace=draft.sentences,
                     writer_diagnostics=draft.diagnostics,

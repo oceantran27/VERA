@@ -78,8 +78,7 @@ async def run_research(request: ResearchQuestionRequest) -> StreamingResponse:
                 else settings
             )
             pipeline = app.state.pipeline_factory(runtime_settings)
-            report = await pipeline.run(report_id, request.question, push_status)
-            report_store.save(report)
+            await pipeline.run(report_id, request.question, push_status)  # the pipeline saves its report itself
         except Exception as exc:
             await queue.put(
                 StatusEvent(

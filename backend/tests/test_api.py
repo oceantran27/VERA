@@ -36,6 +36,7 @@ class FakePipeline:
             warnings=[],
             references=[],
         )
+        main_module.report_store.save(report)  # the real pipeline saves its report itself
         await status(
             StatusEvent(
                 event="done",

@@ -7,10 +7,10 @@ the prompt size, and calls no model (the dry run writes to a temporary copy of t
 approval first, and the prompt must be frozen.
 
     PYTHONPATH=. python scripts/p3_eval.py --db data/oarw/test/lean-edge-r1.db --sheet data/oarw/test/pair_sample/sheet.csv \
-        --key data/oarw/test/pair_sample/key.csv --mode 5l-a
-    PYTHONPATH=. python scripts/p3_eval.py ... --mode 5l-a --run --out results_5l-a.json
-    PYTHONPATH=. python scripts/p3_eval.py --compare results_5l-a.json results_5l-b.json
-    PYTHONPATH=. python scripts/p3_eval.py ... --mode 5l-a --export-rare data/oarw/test/rare_pairs
+        --key data/oarw/test/pair_sample/key.csv
+    PYTHONPATH=. python scripts/p3_eval.py ... --run --out results_a.json
+    PYTHONPATH=. python scripts/p3_eval.py --compare results_a.json results_b.json
+    PYTHONPATH=. python scripts/p3_eval.py ... --export-rare data/oarw/test/rare_pairs
 
 `--export-rare DIR` (after `--run`, 0 model calls) builds a blind sheet of every pair that P3 labelled `conflict`,
 `builds_on` or `support` on every cluster of the reports, in the format of `sample_pairs.py` (same labelling rules; pairs
@@ -21,7 +21,7 @@ rows give the precision of each rare label (pooled sampling: the pool is what P3
 Metrics (all on the labelled pairs): accuracy with a Wilson 95% interval against the baselines "always the commonest gold
 label", "always alternative" and "always neutral"; the confusion matrix (gold rows, predicted columns); precision and
 recall per label with their counts (a label with fewer than 5 gold pairs is not interpretable); the same on "related or
-not" (any edge against `neutral`); the direction of `builds_on` hits; and, for `5l-a`, whether the predicted evidence
+not" (any edge against `neutral`); the direction of `builds_on` hits; and whether the predicted evidence
 sentences equal the sentences the author marked. The predicted label shares over every pair inside the clusters are
 printed too (the share of `alternative` shows whether it becomes a dump). `--compare` pairs two result files by row:
 accuracy of each, rows only one gets right and a two-sided sign test.
@@ -41,7 +41,7 @@ from typing import Callable, Optional
 
 from app.config import Settings
 from app.models import EdgesDraft, ResearchReport
-from app.services.edge_plan import EDGE_MODES, _llm_extractor, edge_planner, edge_prompt_version
+from app.services.edge_plan import EDGE_PROMPT_VERSION, _llm_extractor, edge_planner
 from app.services.group_plan import build_unit_cards
 from app.store import SQLiteReportStore
 from scripts.sample_pairs import EXCLUDE_KEYWORDS, section_pairs, touches_excluded, write_sheets
@@ -110,7 +110,6 @@ def unit_positions(report: ResearchReport, int_map: dict[str, str], paper_of_num
 
 def run_planner(
     reports: list[ResearchReport],
-    mode: str,
     cache_path: Optional[str],
     run: bool,
     extractor: Optional[Callable[[str], EdgesDraft]] = None,
@@ -119,7 +118,7 @@ def run_planner(
     report and the call statistics. Without `run` the calls are counted and answered with an empty edge list, and the
     cache is a temporary copy, so nothing is asked and nothing is stored."""
     stats = {"clusters": 0, "calls": 0, "cached": 0, "prompt_chars": 0}
-    settings = Settings().model_copy(update={"edge_mode": mode})
+    settings = Settings()
     temporary = tempfile.TemporaryDirectory()
     cache = cache_path
     if not run:
@@ -138,7 +137,7 @@ def run_planner(
     for report in reports:
         if report.outline is None:
             continue
-        cards, int_map, paper_of_number = build_unit_cards(report.papers, report.units, report.outline, None)
+        cards, int_map, paper_of_number = build_unit_cards(report.papers, report.units, report.outline)
         if len(cards) < 2:
             continue
         log: list[dict] = []
@@ -297,8 +296,8 @@ def compare(first: dict, second: dict) -> dict:
         "both_wrong": len(shared) - len(a_right | b_right),
         "sign_test_p": sign_test(only_a, only_b),
         "label_changed": sum(a_rows[n]["pred"] != b_rows[n]["pred"] for n in shared),
-        "mode_a": first["meta"]["mode"],
-        "mode_b": second["meta"]["mode"],
+        "prompt_version_a": first["meta"].get("prompt_version"),
+        "prompt_version_b": second["meta"].get("prompt_version"),
     }
 
 
@@ -323,7 +322,6 @@ def main() -> None:
     parser.add_argument("--db", help="saved reports with a P2 outline")
     parser.add_argument("--sheet")
     parser.add_argument("--key")
-    parser.add_argument("--mode", choices=EDGE_MODES, default="5l-a")
     parser.add_argument("--cache", default=Settings().edge_plan_cache_path)
     parser.add_argument("--run", action="store_true", help="make the paid calls (approval first, prompt frozen)")
     parser.add_argument("--out")
@@ -345,7 +343,7 @@ def main() -> None:
     reports = [store.get(summary.id) for summary in sorted(store.list_reports(1000), key=lambda s: s.question)]
     reports = [report for report in reports if report is not None]
     rows = read_rows(Path(args.sheet), Path(args.key))
-    predictions, positions, stats = run_planner(reports, args.mode, args.cache, args.run)
+    predictions, positions, stats = run_planner(reports, args.cache, args.run)
     if args.export_rare:
         if stats["calls"]:
             raise SystemExit(f"the cache does not answer {stats['calls']} of {stats['clusters']} clusters: run with --run first (without --export-rare)")
@@ -353,7 +351,7 @@ def main() -> None:
         write_sheets(pooled, {report.id: report for report in reports}, Path(args.export_rare), random.Random(args.seed))
         print(f"wrote {len(pooled)} rare-label pairs to {args.export_rare}:", dict(Counter(row["stratum"] for row in pooled)))
         return
-    print(f"mode {args.mode} ({edge_prompt_version(args.mode)}): {stats['clusters']} clusters, {stats['calls']} calls "
+    print(f"prompt {EDGE_PROMPT_VERSION}: {stats['clusters']} clusters, {stats['calls']} calls "
           f"{'made' if args.run else 'needed (not made)'}, {stats['cached']} answered by the cache, prompt {stats['prompt_chars']} chars")
     if not args.run:
         print("plan only: no model was called; add --run (after approval) to score")
@@ -365,7 +363,7 @@ def main() -> None:
     print("predicted labels over every pair inside the clusters:", pool["counts"], pool["shares"])
     if args.out:
         settings = Settings()
-        meta = {"mode": args.mode, "prompt_version": edge_prompt_version(args.mode),
+        meta = {"prompt_version": EDGE_PROMPT_VERSION,
                 "model": settings.group_plan_model or settings.llm_model, **stats}
         Path(args.out).write_text(
             json.dumps({"meta": meta, "metrics": result, "pool": pool, "rows": scored}, ensure_ascii=False, indent=2), encoding="utf-8"

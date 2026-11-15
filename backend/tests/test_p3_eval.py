@@ -45,8 +45,8 @@ def test_the_labelled_sheet_joins_its_key(rows, reports) -> None:
 
 def test_a_plan_only_run_counts_the_calls_and_leaves_the_cache_alone(reports) -> None:
     before = CACHE.stat().st_mtime if CACHE.exists() else None
-    predictions, positions, stats = run_planner(reports[:3], "5l-a", None, run=False)  # no cache: every cluster needs a call
-    run_planner(reports[:3], "5l-a", str(CACHE), run=False)  # the real cache is only read, never written
+    predictions, positions, stats = run_planner(reports[:3], None, run=False)  # no cache: every cluster needs a call
+    run_planner(reports[:3], str(CACHE), run=False)  # the real cache is only read, never written
 
     assert stats["clusters"] == stats["calls"] > 0 and stats["cached"] == 0 and stats["prompt_chars"] > 0
     assert all(not found for found in predictions.values())
@@ -58,13 +58,19 @@ def test_a_plan_only_run_counts_the_calls_and_leaves_the_cache_alone(reports) ->
         assert all(sorted(found) == list(range(1, len(found) + 1)) for found in per_paper.values())
 
 
+def _scripted_edge(prompt: str, relation: str) -> EdgesDraft:
+    """One edge between the first two papers of the cluster in the prompt, with the first sentence of each as its evidence."""
+    cards = re.findall(r'"label": "(R\d+)".*?"id": (\d+)', prompt.split("### INPUT")[1], re.S)
+    (a, a_sentence), (b, b_sentence) = cards[0], cards[1]
+    return EdgesDraft(edges=[EdgeDraft(a=a, b=b, relation=relation, a_sentence=int(a_sentence), b_sentence=int(b_sentence))])
+
+
 def test_a_scripted_answer_becomes_the_predicted_label_of_its_pair(reports, rows) -> None:
     def extract(prompt: str) -> EdgesDraft:
-        labels = re.findall(r'"label": "(R\d+)"', prompt.split("### INPUT")[1])
-        return EdgesDraft(edges=[EdgeDraft(a=labels[0], b=labels[1], relation="alternative")])
+        return _scripted_edge(prompt, "alternative")
 
     used = reports[:4]
-    predictions, positions, stats = run_planner(used, "5l-b", None, run=False, extractor=extract)
+    predictions, positions, stats = run_planner(used, None, run=False, extractor=extract)
 
     expected: dict[str, set[frozenset]] = {}
     for report in used:
@@ -126,11 +132,10 @@ def test_rare_label_pairs_are_exported_blind_and_only_from_a_complete_cache(repo
     from scripts.sample_pairs import EXCLUDE_KEYWORDS, touches_excluded, write_sheets
 
     def extract(prompt: str) -> EdgesDraft:
-        labels = re.findall(r'"label": "(R\d+)"', prompt.split("### INPUT")[1])
-        return EdgesDraft(edges=[EdgeDraft(a=labels[0], b=labels[1], relation="support")])
+        return _scripted_edge(prompt, "support")
 
     used = reports[:3]
-    predictions, _, _ = run_planner(used, "5l-b", None, run=False, extractor=extract)
+    predictions, _, _ = run_planner(used, None, run=False, extractor=extract)
     pooled = p3_eval.rare_rows(used, predictions)
     kept = {(row["report_id"], frozenset((row["paper_a_id"], row["paper_b_id"]))) for row in pooled}
     papers = {report.id: {paper.id: paper for paper in report.papers} for report in used}
@@ -148,7 +153,7 @@ def test_rare_label_pairs_are_exported_blind_and_only_from_a_complete_cache(repo
     assert len(sheet) == len(pooled) and all(row["label"] == "" for row in sheet)
     assert "support" not in " ".join(" ".join(row.values()) for row in sheet if row["label"]) and "stratum" not in sheet[0]
 
-    argv = ["p3_eval.py", "--db", str(DB), "--sheet", str(SHEET), "--key", str(KEY), "--mode", "5l-a", "--export-rare", str(tmp_path / "rare"), "--cache", str(tmp_path / "empty_cache.json")]
+    argv = ["p3_eval.py", "--db", str(DB), "--sheet", str(SHEET), "--key", str(KEY), "--export-rare", str(tmp_path / "rare"), "--cache", str(tmp_path / "empty_cache.json")]
     monkeypatch.setattr(sys, "argv", argv)
     with pytest.raises(SystemExit, match="cache does not answer"):  # an empty cache answers no cluster
         p3_eval.main()

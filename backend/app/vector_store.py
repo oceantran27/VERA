@@ -37,7 +37,7 @@ class QdrantArtifactStore:
             text = "\n\n".join(
                 [
                     report.question,
-                    "\n".join(gap.text for gap in report.synthesis.open_gaps),
+                    "\n".join(report.synthesis.open_gaps),
                     report.related_work_markdown,
                 ]
             )

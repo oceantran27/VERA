@@ -1,4 +1,4 @@
-"""Group-plan writer (DEC-EVAL-21, arm A3-g). Papers, units, concepts and outline are the saved output of a real
+"""Group-plan writer (DEC-EVAL-21, arm A3-g). Papers, units and outline are the saved output of a real
 VERA-Core run on the OARelatedWork dev targets (`data/oarw/sample`, not in git); only the two LLM calls are replaced by
 stubs that read the real cards and plan they are given."""
 
@@ -52,7 +52,7 @@ def report() -> ResearchReport:
 
 def _rank(report: ResearchReport) -> dict[str, int]:
     by_id = {paper.id: paper for paper in report.papers}
-    order = order_papers_in_section([paper.id for paper in report.papers], by_id, report.units, report.concepts)
+    order = order_papers_in_section([paper.id for paper in report.papers], by_id)
     return {paper_id: position for position, paper_id in enumerate(order)}
 
 
@@ -266,7 +266,7 @@ def test_sections_follow_the_outline_and_writer_plan_lists_only_chosen_units(rep
     rank = _rank(report)
     items, cards, int_map, paper_of_number, _ = plan_group_items(
         report.question, report.papers, report.units, _settings(tmp_path), 2, rank, lambda q, c: _stub_draft(c),
-        report.outline, report.concepts,
+        report.outline,
     )
     ordered = assign_sections(items, report.outline, rank)
     section_names = [section.name for section in report.outline.sections] + ["General context"]
@@ -374,29 +374,21 @@ def test_kind_names_are_normalized_by_the_repair(report):
     assert warnings == [] and items[0].kind == "builds_on" and "builds_on" in GROUP_PLAN_KINDS
 
 
-def test_cards_carry_year_section_and_concept_hints(report):
-    cards, _, _ = build_unit_cards(report.papers, report.units, report.outline, report.concepts)
+def test_cards_carry_year_and_section(report):
+    cards, _, _ = build_unit_cards(report.papers, report.units, report.outline)
     paper_of = {f"R{i}": paper for i, paper in enumerate(report.papers, start=1)}
     first_section: dict[str, str] = {}
     for section in report.outline.sections:
         for paper_id in section.paper_ids:
             first_section.setdefault(paper_id, section.name)
-    concept_names = {m.text for concept in report.concepts for m in concept.member_mentions}
-    assert any("methods" in card or "tasks" in card for card in cards)
-    labels = {card["label"] for card in cards}
     for card in cards:
         paper = paper_of[card["label"]]
         assert card.get("year") == paper.year
         assert card["section"] == first_section.get(paper.id, "General context")
-        assert set(card.get("methods", []) + card.get("tasks", [])) <= concept_names
-        for relation in card.get("related", []):
-            assert relation["paper"] in labels and relation["kind"] in ("alternative", "same_method")
-            partner = next(c for c in cards if c["label"] == relation["paper"])
-            assert {"paper": card["label"], "kind": relation["kind"], "concept": relation["concept"]} in partner["related"]
         assert list(card)[-1] == "units"
-    # without the outline and the concepts a card keeps only what it had before
+    # without the outline a card keeps no section
     plain, _, _ = build_unit_cards(report.papers, report.units)
-    assert all(not ({"section", "methods", "tasks", "related"} & set(card)) for card in plain)
+    assert all("section" not in card for card in plain)
 
 
 def test_planner_receives_the_hints_in_its_cards(report, tmp_path):
@@ -408,7 +400,7 @@ def test_planner_receives_the_hints_in_its_cards(report, tmp_path):
 
     plan_group_items(
         report.question, report.papers, report.units, _settings(tmp_path), 2, _rank(report), planner,
-        report.outline, report.concepts,
+        report.outline,
     )
     assert seen and all("section" in card for card in seen[0])
     prompt = _build_group_plan_prompt(report.question, seen[0], 2)
@@ -418,8 +410,8 @@ def test_planner_receives_the_hints_in_its_cards(report, tmp_path):
 def test_end_to_end_draft_cites_groups_and_records_relations(report, tmp_path):
     settings = _settings(tmp_path)
     draft = write_group_plan_draft(
-        report.question, report.outline, report.papers, report.units, report.concepts,
-        report.synthesis.open_gaps, settings, planner=lambda q, c: _stub_draft(c), writer=_stub_writer,
+        report.question, report.outline, report.papers, report.units, settings,
+        planner=lambda q, c: _stub_draft(c), writer=_stub_writer,
     )
     assert draft.diagnostics["groups"] == 3
     assert draft.diagnostics["groups"] + draft.diagnostics["single_sentences"] == draft.diagnostics["sentences"]

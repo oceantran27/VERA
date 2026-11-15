@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import time
 from pathlib import Path
 from typing import Callable, Optional
@@ -22,11 +21,9 @@ EDGE_MAX_PER_PAPER = 2  # edges kept per cluster = this x the papers of the clus
 
 EdgeExtractor = Callable[[str], EdgesDraft]  # finished prompt -> parsed answer; synchronous
 
-# Modes of the P3 step (`Settings.edge_mode`). Both share one prompt text; only the OUTPUT FORMAT and the answers of the
-# examples differ: "5l-a" asks for the evidence sentence of each end, "5l-b" asks for the relation only and the group then
-# gets every sentence of its papers (the writer chooses its `unit_ids`).
-EDGE_MODES = ("5l-a", "5l-b")
-EDGE_PROMPT_VERSIONS = {"5l-a": "5l-a", "5l-b": "5l-b"}
+# Version of the P3 prompt and output (part of the cache key, so it must not change with the prompt text): the model gives
+# the evidence sentence of each end of an edge. The relation-only variant (`5l-b`) was measured and retired (evidence.md 11.7).
+EDGE_PROMPT_VERSION = "5l-a"
 # The writer needs a non-empty `point`; an edge carries none, so a group gets a generic hint without any content claim
 # (the writer treats `point` as a hint and states only what the units assert).
 EDGE_POINT = {
@@ -39,10 +36,6 @@ EDGE_PAIR_RELATIONS = ("conflict", "builds_on")  # not transitive: every edge is
 EDGE_MAX_GROUP = {"alternative": 6}  # papers in one group; the other relations use MAX_PAPERS_PER_GROUP
 
 
-def edge_prompt_version(mode: str) -> str:
-    return EDGE_PROMPT_VERSIONS[mode]
-
-
 OUTPUT_FORMAT_A = """Also give for each pair "a_sentence" and "b_sentence": the number of one sentence of paper "a" and one sentence of paper "b" that best show the relation. A sentence number belongs to exactly one paper. For "alternative" give the sentence in which each paper states its own approach.
 Output exactly ONE valid JSON object with this schema:
 {
@@ -50,13 +43,6 @@ Output exactly ONE valid JSON object with this schema:
     {"a": "<label>", "b": "<label>", "relation": "conflict" | "builds_on" | "support" | "alternative", "a_sentence": <number>, "b_sentence": <number>}
   ]
 }"""
-OUTPUT_FORMAT_B = """Output exactly ONE valid JSON object with this schema:
-{
-  "edges": [
-    {"a": "<label>", "b": "<label>", "relation": "conflict" | "builds_on" | "support" | "alternative"}
-  ]
-}"""
-_EVIDENCE_FIELDS = re.compile(r', "a_sentence": \d+, "b_sentence": \d+')  # strips the evidence of the example answers for 5l-b
 
 # The prompt (author's draft approved 2026-11-14; DEC-ARCH-36). The examples are constructed, like
 # those of the earlier prompt, and must not share a topic with the papers of the hand-labelled pair sample (`scripts/sample_pairs.py`).
@@ -247,16 +233,10 @@ def build_edge_cards(cluster_cards: list[dict]) -> list[dict]:
     return cards
 
 
-def render_edge_prompt(question: str, topic: str, cards: list[dict], max_edges: int, mode: str = "5l-a") -> str:
-    # One prompt text for both modes: only the output format and the example answers differ.
-    if mode == "5l-a":
-        template = EDGE_PLAN_PROMPT.replace("<<OUTPUT_FORMAT>>", OUTPUT_FORMAT_A)
-    elif mode == "5l-b":
-        template = _EVIDENCE_FIELDS.sub("", EDGE_PLAN_PROMPT).replace("<<OUTPUT_FORMAT>>", OUTPUT_FORMAT_B)
-    else:
-        raise ValueError(f"unknown edge mode {mode!r}")
+def render_edge_prompt(question: str, topic: str, cards: list[dict], max_edges: int) -> str:
     return (
-        template.replace("<<MAX_EDGES>>", str(max_edges))
+        EDGE_PLAN_PROMPT.replace("<<OUTPUT_FORMAT>>", OUTPUT_FORMAT_A)
+        .replace("<<MAX_EDGES>>", str(max_edges))
         .replace("<<QUESTION>>", question)
         .replace("<<TOPIC>>", topic)
         .replace("<<PAPERS>>", json.dumps(cards, ensure_ascii=False, indent=2))
@@ -269,17 +249,14 @@ def validate_edges(
     owner_of_number: dict[int, str],
     years: dict[str, Optional[int]],
     max_edges: int,
-    mode: str = "5l-a",
 ) -> tuple[list[PlanEdge], list[str]]:
     """Keep the edges of a cluster that hold up; every other edge is dropped with a warning (`none` silently).
     `paper_of_label` holds the labels of THIS cluster only. An edge stays when: its relation is one of `RELATIONS`;
-    both labels are papers of the cluster and differ; each sentence number exists and belongs to its paper (not asked in
-    `5l-b`, where the edge keeps no unit); a `builds_on` edge does not point to a later paper; the pair has not been given
+    both labels are papers of the cluster and differ; each sentence number exists and belongs to its paper; a `builds_on` edge does not point to a later paper; the pair has not been given
     before (for a pair given twice the relation of highest priority wins). Papers of a symmetric relation are put in
     label order; the edges beyond `max_edges` are dropped."""
 
     priority = {relation: rank for rank, relation in enumerate(RELATIONS)}
-    needs_evidence = mode != "5l-b"
     label_rank = {label: position for position, label in enumerate(paper_of_label)}
     warnings: list[str] = []
     kept: list[PlanEdge] = []
@@ -299,13 +276,10 @@ def validate_edges(
             warnings.append(f"Edge {position}: both ends are {a_label}; dropped.")
             continue
         a_paper, b_paper = paper_of_label[a_label], paper_of_label[b_label]
-        a_unit: Optional[int] = None
-        b_unit: Optional[int] = None
-        if needs_evidence:
-            if owner_of_number.get(raw.a_sentence) != a_paper or owner_of_number.get(raw.b_sentence) != b_paper:
-                warnings.append(f"Edge {position}: a sentence number is unknown or not from its paper; dropped.")
-                continue
-            a_unit, b_unit = raw.a_sentence, raw.b_sentence
+        if owner_of_number.get(raw.a_sentence) != a_paper or owner_of_number.get(raw.b_sentence) != b_paper:
+            warnings.append(f"Edge {position}: a sentence number is unknown or not from its paper; dropped.")
+            continue
+        a_unit, b_unit = raw.a_sentence, raw.b_sentence
         if relation == "builds_on":
             if years.get(a_paper) is not None and years.get(b_paper) is not None and years[a_paper] < years[b_paper]:
                 warnings.append(f"Edge {position}: builds_on points to a later paper; dropped.")
@@ -333,14 +307,11 @@ def validate_edges(
 def edges_to_group_draft(
     edges: list[PlanEdge],
     max_papers: int = MAX_PAPERS_PER_GROUP,
-    mode: str = "5l-a",
-    units_of_paper: Optional[dict[str, list[int]]] = None,
 ) -> tuple[GroupPlanDraft, list[str]]:
     """Groups from edges, by code, in the priority order of `RELATIONS`; a relation is the kind of its groups. `support`
     and `alternative` join papers connected by edges of that relation (union-find; a group never passes `EDGE_MAX_GROUP`
     or `max_papers` papers, the edge that would is skipped); `conflict` and `builds_on` are not transitive, so each edge
-    is its own group of two papers. The units of a group are the evidence units of its edges (`5l-a`) or, for an edge
-    without evidence (`5l-b`), every unit of its papers (`units_of_paper`). A paper may be in groups of different
+    is its own group of two papers. The units of a group are the evidence units of its edges. A paper may be in groups of different
     relations: nothing removes it from the later ones. The draft goes through `repair_group_plan` like a planner answer."""
 
     warnings: list[str] = []
@@ -349,13 +320,7 @@ def edges_to_group_draft(
     def group_units(group_edges: list[PlanEdge]) -> list[int]:
         numbers: set[int] = set()
         for edge in group_edges:
-            if edge.a_unit is not None and edge.b_unit is not None:
-                numbers.update((edge.a_unit, edge.b_unit))
-            else:
-                if units_of_paper is None:
-                    raise ValueError("edges without evidence need units_of_paper")
-                for paper_id in (edge.a_paper_id, edge.b_paper_id):
-                    numbers.update(units_of_paper.get(paper_id, []))
+            numbers.update((edge.a_unit, edge.b_unit))
         return sorted(numbers)
 
     for relation in RELATIONS:
@@ -464,14 +429,12 @@ def edge_planner(
     definition_of = {section.name: section.definition for section in outline.sections}
     extract = extractor or _llm_extractor(settings)
     model = settings.group_plan_model or settings.llm_model
-    mode = settings.edge_mode
-    version = edge_prompt_version(mode)
+    version = EDGE_PROMPT_VERSION
 
     def plan(question: str, cards: list[dict]) -> GroupPlanDraft:
         if any("section" not in card for card in cards):
             raise ValueError("the edge planner needs unit cards that carry the outline section of each paper")
         owner_of_number = {unit["id"]: paper_of_label[card["label"]] for card in cards for unit in card["units"]}
-        units_of_paper = {paper_of_label[card["label"]]: [unit["id"] for unit in card["units"]] for card in cards}
         by_section: dict[str, list[dict]] = {}
         for card in cards:
             by_section.setdefault(card["section"], []).append(card)
@@ -482,7 +445,7 @@ def edge_planner(
             labels = {card["label"]: paper_of_label[card["label"]] for card in section_cards}
             max_edges = EDGE_MAX_PER_PAPER * len(section_cards)
             topic = f"{section} - {definition_of[section]}" if definition_of.get(section) else section
-            prompt = render_edge_prompt(question, topic, build_edge_cards(section_cards), max_edges, mode)
+            prompt = render_edge_prompt(question, topic, build_edge_cards(section_cards), max_edges)
             key = _cache_key(model, prompt, version)
             draft = _load_cached(cache_path, key)
             cached = draft is not None
@@ -500,7 +463,7 @@ def edge_planner(
                 raise last_error
             if not cached:
                 _store_cached(cache_path, key, model, draft, version)
-            kept, warnings = validate_edges(draft, labels, owner_of_number, years, max_edges, mode)
+            kept, warnings = validate_edges(draft, labels, owner_of_number, years, max_edges)
             edges.extend(kept)
             if log is not None:
                 log.append(
@@ -512,7 +475,7 @@ def edge_planner(
                         "warnings": warnings,
                     }
                 )
-        draft, group_warnings = edges_to_group_draft(edges, mode=mode, units_of_paper=units_of_paper)
+        draft, group_warnings = edges_to_group_draft(edges)
         if log is not None and group_warnings:
             log.append({"section": None, "papers": [], "edges": len(edges), "warnings": group_warnings})
         return draft

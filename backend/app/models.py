@@ -39,6 +39,10 @@ class SentenceUnit(BaseModel):
 
 
 class SynthesisOutput(BaseModel):
+    """Kept on purpose, do not remove or report as dead code: `open_gaps` is always empty since the gap-detection pipeline
+    was removed (OQ-28), but stored reports, the evaluation and cost scripts, the tests and the frontend type still
+    read the field, so dropping it would break loading old reports."""
+
     model_config = {"extra": "ignore"}
     open_gaps: list[str] = Field(default_factory=list)
 
@@ -188,7 +192,7 @@ class EdgeDraft(BaseModel):
     a: str
     b: str
     relation: str = ""
-    a_sentence: Optional[int] = None  # required by the v2 and 5l-a modes (checked by `validate_edges`); absent in 5l-b
+    a_sentence: Optional[int] = None  # required (checked by `validate_edges`, which drops an edge without it)
     b_sentence: Optional[int] = None
 
     @field_validator("a", "b", mode="before")
@@ -217,7 +221,7 @@ class PlanEdge(BaseModel):
     a_paper_id: str
     b_paper_id: str
     relation: str
-    a_unit: Optional[int] = None  # None in 5l-b: the edge carries no evidence sentence, the group gets every unit
+    a_unit: Optional[int] = None  # always set on a validated edge (`validate_edges`)
     b_unit: Optional[int] = None
 
 

@@ -300,7 +300,6 @@ def build_unit_cards(
     papers: list[Paper],
     units: list[SentenceUnit],
     outline: Optional[Outline] = None,
-    concepts: Optional[Any] = None,
 ) -> tuple[list[dict], dict[str, str], dict[int, str]]:
     """Per-paper cards the planner and the writer both read. Unit numbers 1..M are global; they map back to the unit
     id (`int_map`, ids repeat across papers) and to the paper (`paper_of_number`). A paper without units has no card."""
@@ -345,11 +344,9 @@ def repair_group_plan(
     paper_of_number: dict[int, str],
     paper_rank: dict[str, int],
     groups_per_paper: int,
-    share_units: bool = False,
 ) -> tuple[list[GroupPlanItem], list[str]]:
     """Make the planner's answer valid by code. Unknown unit numbers are dropped; a unit already used by an earlier
-    group stays there (unless `share_units`, set when the edge step gives a group every unit of its papers, `5l-b`: the
-    writer then picks the units and a paper may sit in several groups); a paper keeps its units in at most
+    group stays there; a paper keeps its units in at most
     `groups_per_paper` groups (the earlier ones); a group without
     a point or with fewer than 2 papers is dissolved; an unknown kind becomes "other"; a group above
     MAX_PAPERS_PER_GROUP papers is kept with a warning. Papers inside an item follow `paper_rank`."""
@@ -363,7 +360,7 @@ def repair_group_plan(
         for number in raw.unit_ids:
             if number not in paper_of_number:
                 warnings.append(f"Group plan: unknown unit number {number} dropped.")
-            elif number in used_units and not share_units:
+            elif number in used_units:
                 warnings.append(f"Group plan: unit {number} was in two groups; kept the first.")
             elif number not in kept:
                 kept.append(number)
@@ -421,7 +418,6 @@ def plan_group_items(
     paper_rank: dict[str, int],
     planner: Optional[GroupPlanner] = None,
     outline: Optional[Outline] = None,
-    concepts: Optional[Any] = None,
 ) -> tuple[list[GroupPlanItem], list[dict], dict[str, str], dict[int, str], list[str]]:
     """The planned sentences: the groups of the planner (the edge planner when none is given; it caches and retries its
     own calls), repaired by code, plus a single-paper sentence for each paper no group covers. Returns (items, cards,
@@ -429,7 +425,7 @@ def plan_group_items(
     then gets a single-paper sentence, with a warning); raises when the answer proposes groups but none survives the
     repair."""
 
-    cards, int_map, paper_of_number = build_unit_cards(papers, units, outline, concepts)
+    cards, int_map, paper_of_number = build_unit_cards(papers, units, outline)
     if len(cards) < 2:
         raise ValueError("the group plan needs at least 2 papers with sentence units")
     if planner is None:
@@ -439,9 +435,7 @@ def plan_group_items(
         else:
             planner = lambda _question, _cards: GroupPlanDraft(groups=[])
     draft = planner(question, cards)
-    items, repair_warnings = repair_group_plan(
-        draft, paper_of_number, paper_rank, groups_per_paper, share_units=settings.edge_mode == "5l-b"
-    )
+    items, repair_warnings = repair_group_plan(draft, paper_of_number, paper_rank, groups_per_paper)
     if not items and draft.groups:
         raise ValueError("the group plan has no group of at least 2 papers")
     warnings: list[str] = []

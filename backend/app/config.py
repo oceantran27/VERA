@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Any, Literal, Optional
+from typing import Any, Optional
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -10,7 +10,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    app_name: str = "ResearchPilot API"
+    app_name: str = "VERA API"
     cors_origins_raw: str = Field(default="http://localhost:3000", alias="CORS_ORIGINS")
     llm_provider: str = Field(default="openai", alias="LLM_PROVIDER")
     llm_model: str = Field(default="gpt-4o-mini", alias="LLM_MODEL")
@@ -41,10 +41,6 @@ class Settings(BaseSettings):
     # DEC-ARCH-36: group writer writes one sentence per relation-linked group or per paper.
     group_plan_model: str = Field(default="", alias="GROUP_PLAN_MODEL")
     edge_plan_cache_path: Optional[str] = Field(default="data/edge_plans.json", alias="EDGE_PLAN_CACHE_PATH")
-    # P3 prompt and output (DEC-ARCH-36): "5l-a" (default) = conflict / builds_on / support / alternative with the evidence
-    # sentence of each edge; "5l-b" = the same relations without evidence sentences (the writer then gets every sentence of
-    # the group's papers).
-    edge_mode: Literal["5l-a", "5l-b"] = Field(default="5l-a", alias="EDGE_MODE")
     writer_sentences_per_paper: int = Field(default=2, alias="WRITER_SENTENCES_PER_PAPER")
     qdrant_url: str = Field(default="http://localhost:6333", alias="QDRANT_URL")
     report_db_path: str = Field(default="data/researchpilot.db", alias="REPORT_DB_PATH")

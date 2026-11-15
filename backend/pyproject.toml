@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "researchpilot-backend"
 version = "0.1.0"
-description = "FastAPI backend for the ResearchPilot multi-agent research copilot."
+description = "FastAPI backend of VERA, a literature-review writer with traceable citations."
 requires-python = ">=3.11"
 dependencies = [
   "dspy-ai>=2.5.0",
