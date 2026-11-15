@@ -21,7 +21,7 @@ from app.models import (
 )
 from app.utils.sentence_tokenizer import extract_citation_labels
 
-GROUP_WRITER_PROMPT_VERSION = "v7"  # v7 (DEC-ARCH-36): the kinds are the P3 relations, one sentence pattern each
+GROUP_WRITER_PROMPT_VERSION = "v9"  # v9: no sentence templates, no ban on contrastive connectives, four examples (support, alternative, split, single)
 GENERAL_CONTEXT_HEADING = "General context"  # heading of a planned sentence whose papers belong to no outline section
 GENERAL_CONTEXT_DEFINITION = "Papers that fit no thematic section."
 MAX_PAPERS_PER_GROUP = 5  # DEC-EVAL-21: 90th percentile of papers per multi-cited sentence in the human text (dev targets)
@@ -62,25 +62,15 @@ DO:
 3. [Clause-Level Citation Placement & Anti-Masking]:
    - Place each citation label (`[Rn]`) IMMEDIATELY after the specific clause or proposition that paper's units support (e.g., "While approach A optimizes memory footprint [R1], approach B yields higher precision [R2].").
    - Grouping multiple citations together (e.g., "[R1, R2]") is permitted ONLY for a `support` item, and only when the sentence states nothing beyond what every cited paper's units assert in the same terms. In every other case, place each label right after its own clause.
-4. [Syntactic Framing Templates by Relation Kind]:
-   Formulate sentences adhering to established academic synthesis conventions (CoRWA Multi_summ / Single_summ):
-   - `support`: Use unified convergent phrasing articulating the idea, finding or limitation that the units of both papers state:
-     * Template: "To address [Problem/Objective], both [R1] and [R2] formulate [Mechanism] via [Technique] [R1, R2]."
-     * Or: "Approaches in [R1, R2] converge on parameterizing [Mechanism] through [Technique] to achieve [Goal] [R1, R2]."
-   - `conflict`: Use clauses of opposing claims on one axis, each label right after its own clause; say "challenges", "contradicts" or "reports the opposite" only as far as the units do:
-     * Template: "While [R1] reports [Claim] [R1], [R2] finds [Opposing Claim] [R2]."
-     * Or: "[R2] challenges [Claim of R1] [R1] by showing [Limitation or Opposing Finding] [R2]."
-   - `builds_on`: Use evolutionary phrasing indicating that the later work builds upon or extends an earlier foundation, only as far as the units themselves say so:
-     * Template: "Building upon [Foundational Mechanism] [R1], [R2] adds [Enhancement] [R2]."
-     * Or: "Extending [Concept] [R1], [R2] incorporates [Addition] [R2]."
-   - `alternative`: State the shared problem or goal once, then list the approaches, each in its own clause with its own label, joined as parallel options and never as opposites:
-     * Template: "[Problem] is approached by [Mechanism 1] [R1], by [Mechanism 2] [R2], and by [Mechanism 3] [R3]."
-     * Or: "To address [Problem], [R1] [does X] [R1], and [R2] [does Y] [R2]."
-   - `other`: Articulate the authentic technical complementarity connecting the papers with clause-level labels.
-   - `single`: Formulate an authoritative single-work summary capturing the core contribution:
-     * Template: "[R1] introduces [Method], coupling [Component A] with [Component B] to perform [Task] [R1]."
+4. [Relation Semantics]: Write the sentence so that it states the relation of `kind`, only as far as the units themselves say so; the wording and the sentence structure are yours. In every clause, name the method and the task or scope of the paper that the clause cites, as its own units state them; never carry a task, setting or learning paradigm of one paper over to another.
+   - `support`: State the idea, finding or limitation that the units of every cited paper state in the same terms.
+   - `conflict`: State the opposing claims on one axis, each label right after its own clause; say "challenges", "contradicts" or "reports the opposite" only as far as the units do.
+   - `builds_on`: State that the later work builds upon or extends the earlier one, only as far as the units themselves say so.
+   - `alternative`: State the approaches as parallel options, each in its own clause with its own label. A connective such as "while", "whereas" or "in contrast" may mark where one paper's method or scope ends and the next begins. Open with one shared problem or goal only when the units of EVERY cited paper state it; otherwise let each clause carry its own task.
+   - `other`: State the authentic technical complementarity connecting the papers, with clause-level labels.
+   - `single`: Summarize the core contribution of the one paper.
 5. [Valid Unit IDs]: List in `unit_ids` the exact integer unit `id`s of all units directly used to construct the sentence.
-6. [Section Fit]: Choose which supported propositions to emphasize so the sentence fits the item's `section` and its definition. Do not restate the heading, and do not add facts that appear only in the section definition.
+6. [Section Fit]: Choose which supported propositions to emphasize so the sentence fits the item's `section` and its definition. The section is only the context of the paragraph in which the sentence will stand: never use its name or definition as the subject of the sentence or as the shared problem of the papers, and never add a fact that appears only in the section name or definition. Name a shared problem only if the units of every cited paper state it.
 7. [Chronology]: Use words such as "later" or "subsequent" only when the `year` values show the order or a unit says that one paper builds on another.
 8. [Omitting a Member]: If the units of a group member cannot support any clause of the sentence, do not cite that paper: list its label in the item's `omitted` list instead. Use this only when the units truly do not support the paper, never to avoid a hard clause; list only labels of this item, and keep at least one paper cited. Leave `omitted` empty or absent otherwise.
 9. [Split When the Units State No Relation]: A group is a suggestion from planning. Before you write it as one sentence, check the unit `text` of its papers: does at least one pair of cited papers assert the relationship that `kind` names, in the units themselves (`support`: the same method idea, finding or limitation; `conflict`: opposing claims on the same axis; `builds_on`: one extends the other; `alternative`: the same named problem with a different approach each)? If not, do NOT join the papers. Return one separate sentence per paper in `sentences`, in the order of the `papers` list, each citing ONLY its own paper, as for a `single` item. If only some papers are related, write one joint sentence for those and one separate sentence for each of the others. A split is a correct answer, not a failure: never write a connective ("while", "whereas", "although", "both", "similarly", "also") between papers whose units do not state a relationship. Every paper that is not in `omitted` must still be cited exactly once across the sentences of the item.
@@ -88,7 +78,7 @@ DO:
 DON'T:
 1. [NO Citation Masking]: NEVER place citations at the end of a multi-clause sentence (e.g. "... does X, whereas ... does Y [R1, R2]") when the clauses describe different papers. Placing `[R1, R2]` together is permitted ONLY for a `support` statement that every cited paper's units assert in the same terms.
 2. [NO Over-Attribution (Feature Universalization)]: NEVER ascribe a capability, mechanism, or finding from one paper's units to another paper in the group. Any shared property asserted for the group must strictly belong to the deductive intersection of all member papers' units.
-3. [NO Connective-Only Pseudo-Synthesis]: NEVER join two independent papers solely by a grammatical connective ("and", "while", "whereas") without articulating a substantive conceptual or methodological relationship that the unit texts state. When the units do not state one, split the item (rule 9). Exceptions: for a `conflict` item, the opposing templates ("While [R1] ... [R1], [R2] ... [R2]") are allowed only when both units address the same axis and state opposing claims on it; for an `alternative` item, the shared problem named in the sentence must itself appear in the units of every cited paper, and the approaches are listed without a connective of opposition ("whereas", "in contrast").
+3. [NO Connective-Only Pseudo-Synthesis]: NEVER join two independent papers solely by a grammatical connective ("and", "while", "whereas") without articulating a substantive conceptual or methodological relationship that the unit texts state. When the units do not state one, split the item (rule 9). Exceptions: for a `conflict` item, the opposing templates ("While [R1] ... [R1], [R2] ... [R2]") are allowed only when both units address the same axis and state opposing claims on it; for an `alternative` item, a shared problem named in the sentence must itself appear in the units of every cited paper, and "while", "whereas" or "in contrast" may mark where one paper's method or scope ends and the next begins.
 4. [NO Unsubstantiated Hallucination (Evidence Primacy)]: State ONLY what the listed units assert. The item's `point` is strictly a thematic hint from planning; truth resides solely in the `text` of the `units`. If a detail in `point` is not asserted in the units, omit it completely. Never extrapolate or add external ungrounded facts.
 5. [NO Citation Leakage]: NEVER cite a paper that is not explicitly listed in the current item's `papers` array, and never cite a paper you listed in `omitted`.
 6. [NO Speculative Additions]: Do NOT invent research gaps, future directions, limitations, subjective evaluations, or benchmark numbers that are absent from the units.
@@ -98,7 +88,7 @@ DON'T:
 Execute the following 5-step verification process internally for each planned item before producing the output:
 1. Scope & Member Audit: Inspect `name`, `kind`, `section` and `papers`. Confirm whether this is a multi-paper group or a single-paper item (`kind` is "single"), and note all required citation labels (`[Rn]`).
 2. Evidence Mapping & Deductive Intersection: Read the `text` of the units for each paper. Reconcile the thematic hint `point` against the units, discarding any unasserted details. Identify the exact deductive intersection or comparative contrast supported by the units, decide whether any member must be listed in `omitted`, and decide whether the units state the relationship of `kind`; if they do not, plan a split (rule 9) instead of a joint sentence.
-3. Sentence Drafting with Syntactic Framing: Select the appropriate syntactic template for `kind`. Formulate a single concise, academically rigorous sentence embodying the specified relation.
+3. Sentence Drafting: Formulate a single concise, academically rigorous sentence that states the relation of `kind` as far as the units say so.
 4. Anti-Masking & Unit Grounding Audit:
    - Check that all member papers except the omitted ones are cited (zero under-citation).
    - Check that no external or omitted papers are cited (zero leakage).
@@ -160,26 +150,26 @@ Output:
   }
 ]
 
-Example 2: Two Approaches to One Problem (alternative with separate clause-level citations)
+Example 2: Two Methods for One Task with Different Scopes (alternative, each clause names its own paper's method)
 Input:
 [
   {
     "item": 1,
     "name": "G1",
     "kind": "alternative",
-    "point": "Two methods lower attention complexity by different mechanisms: a fixed-size local context block and a continuous recurrent state-space ODE.",
-    "section": "Attention complexity",
-    "section_definition": "Mechanisms that reduce the cost of self-attention on long inputs.",
+    "point": "The papers take different approaches to the same problem.",
+    "section": "Summarization methods",
+    "section_definition": "Methods that condense a document into a short summary.",
     "papers": [
       {
         "label": "R3",
-        "title": "Block-Sparse Local Attention",
-        "units": [{"id": 7, "role": "OTHER", "text": "We restrict self-attention computation to fixed-size local context blocks to achieve sub-quadratic memory complexity."}]
+        "title": "Graph-Based Sentence Ranking",
+        "units": [{"id": 7, "role": "OTHER", "text": "We build an extractive summarization system that selects the most informative source sentences with a graph-based ranking model."}]
       },
       {
         "label": "R4",
-        "title": "Linear Recurrent State-Space Models",
-        "units": [{"id": 11, "role": "OTHER", "text": "Rather than modifying self-attention, we replace attention matrices entirely with continuous recurrent state-space ODEs to achieve linear scaling."}]
+        "title": "Encoder-Decoder Summary Generation",
+        "units": [{"id": 11, "role": "OTHER", "text": "We present an abstractive summarization model that generates new summary sentences with an encoder-decoder network."}]
       }
     ]
   }
@@ -190,79 +180,36 @@ Output:
     "name": "G1",
     "sentences": [
       {
-        "text": "To lower attention complexity, one approach restricts self-attention to fixed-size local context blocks [R3], and another replaces attention matrices entirely with continuous recurrent state-space ODEs [R4].",
+        "text": "While one system performs extractive summarization by selecting the most informative source sentences with a graph-based ranking model [R3], another performs abstractive summarization by generating new sentences with an encoder-decoder network [R4].",
         "unit_ids": [7, 11]
       }
     ]
   }
 ]
+Note: Both units state the same task (summarization), so the item is one sentence; each clause names the method and scope of its own paper, and "while" marks the boundary between them without carrying one paper's property over to the other.
 
-Example 3: Evidence Primacy over a Flawed Hint (alternative whose `point` over-claims)
+Example 3: Split When the Units State No Relation (conflict item whose units address different things)
 Input:
 [
   {
     "item": 1,
     "name": "G1",
-    "kind": "alternative",
-    "point": "Both methods shrink translation models without needing additional training data.",
-    "section": "Model compression",
-    "section_definition": "Ways to obtain smaller translation models.",
+    "kind": "conflict",
+    "point": "One paper challenges or contradicts the other.",
+    "section": "Retrieval and ranking",
+    "section_definition": "Methods that retrieve and rank documents.",
     "papers": [
       {
-        "label": "R5",
-        "title": "Structured Pruning for Compact Translation Models",
-        "units": [{"id": 14, "role": "OTHER", "text": "We prune redundant attention heads offline to obtain a smaller translation model, needing no extra trainable parameters or additional training data."}]
-      },
-      {
-        "label": "R6",
-        "title": "Distilling Translation Models with Synthetic Data",
-        "units": [{"id": 18, "role": "OTHER", "text": "We distill a large translation model into a smaller one using synthetic parallel sentences generated by the large model."}]
-      }
-    ]
-  }
-]
-Output:
-[
-  {
-    "name": "G1",
-    "sentences": [
-      {
-        "text": "To obtain smaller translation models, one approach prunes redundant attention heads offline without extra trainable parameters or additional training data [R5], and another distills a large model using synthetic parallel sentences generated by that model [R6].",
-        "unit_ids": [14, 18]
-      }
-    ]
-  }
-]
-Note: The hint claims neither method needs additional training data, but R6's unit says it uses synthetic parallel sentences. The sentence keeps the "no additional training data" property with R5 only and does not universalize it.
-
-Example 4: Sequential Extension Across Three Papers (builds_on, relation stated in the units themselves)
-Input:
-[
-  {
-    "item": 1,
-    "name": "G1",
-    "kind": "builds_on",
-    "point": "Windowed attention is extended with global tokens, which are in turn extended with a learned choice of the global tokens.",
-    "section": "Windowed attention",
-    "section_definition": "Attention restricted to windows of the input sequence and its refinements.",
-    "papers": [
-      {
-        "label": "R7",
-        "title": "Windowed Attention for Long Inputs",
-        "year": 2020,
-        "units": [{"id": 21, "role": "OTHER", "text": "We compute self-attention only within fixed-size windows of the input sequence to reduce memory use."}]
-      },
-      {
-        "label": "R8",
-        "title": "Global Tokens for Windowed Attention",
+        "label": "R15",
+        "title": "Cross-Encoder Re-ranking at Scale",
         "year": 2021,
-        "units": [{"id": 25, "role": "OTHER", "text": "We build upon windowed attention by adding a few global tokens that attend to the entire sequence."}]
+        "units": [{"id": 40, "role": "OTHER", "text": "Ranking models based on large language models greatly increase computational cost."}]
       },
       {
-        "label": "R9",
-        "title": "Learned Global Token Selection",
+        "label": "R16",
+        "title": "Contrastive Pre-training for Dense Retrieval",
         "year": 2022,
-        "units": [{"id": 29, "role": "OTHER", "text": "We extend global-token attention by learning which input tokens to promote to global tokens."}]
+        "units": [{"id": 41, "role": "OTHER", "text": "Contrastive learning trains unsupervised dense retrievers that perform strongly in many retrieval settings."}]
       }
     ]
   }
@@ -273,15 +220,19 @@ Output:
     "name": "G1",
     "sentences": [
       {
-        "text": "Building upon self-attention computed only within fixed-size windows [R7], one method adds global tokens that attend to the entire sequence [R8], and another extends global-token attention by learning which input tokens to promote to global tokens [R9].",
-        "unit_ids": [21, 25, 29]
+        "text": "Ranking with large language models is reported to raise computational cost considerably [R15].",
+        "unit_ids": [40]
+      },
+      {
+        "text": "Contrastive learning is used to train unsupervised dense retrievers that perform strongly across retrieval settings [R16].",
+        "unit_ids": [41]
       }
     ]
   }
 ]
-Note: All three members are cited, each label right after its own clause. The builds-upon relations come from the units of R8 and R9; the sentence does not claim that any paper resolves a limitation or improves a metric of another paper.
+Note: The two units address different things (the cost of ranking, the quality of dense retrieval); neither states a claim that the other contradicts, so the item is split instead of joined with "while".
 
-Example 5: Single-Paper Fallbacks with No Point Hint (two single items in one plan, answered in plan order)
+Example 4: Single-Paper Fallbacks with No Point Hint (two single items in one plan, answered in plan order)
 Input:
 [
   {
@@ -334,137 +285,6 @@ Output:
     ]
   }
 ]
-
-Example 6: Shared Problem with a Member the Units Cannot Support (alternative, `omitted`)
-Input:
-[
-  {
-    "item": 1,
-    "name": "G1",
-    "kind": "alternative",
-    "point": "All three methods detect false claims in social media posts.",
-    "section": "Detection from social signals",
-    "section_definition": "Methods that verify claims from the signals around a social media post.",
-    "papers": [
-      {
-        "label": "R14",
-        "title": "Headline and Body Consistency for Fake News",
-        "year": 2018,
-        "units": [{"id": 38, "role": "OTHER", "text": "We detect fake news articles by comparing the headline with the article body."}]
-      },
-      {
-        "label": "R12",
-        "title": "Stance Signals for Claim Verification",
-        "year": 2019,
-        "units": [{"id": 31, "role": "OTHER", "text": "We detect false claims in tweets by classifying the stance of replies toward the original post."}]
-      },
-      {
-        "label": "R13",
-        "title": "Propagation Graphs for Claim Verification",
-        "year": 2020,
-        "units": [{"id": 32, "role": "OTHER", "text": "We detect false claims in tweets by modeling how a post spreads through the network of retweets."}]
-      }
-    ]
-  }
-]
-Output:
-[
-  {
-    "name": "G1",
-    "sentences": [
-      {
-        "text": "To detect false claims in tweets, one approach classifies the stance of replies toward the original post [R12], and another models how a post spreads through the network of retweets [R13].",
-        "unit_ids": [31, 32]
-      }
-    ],
-    "omitted": ["R14"]
-  }
-]
-Note: R14's unit concerns news articles, not posts or tweets, so its units cannot support the shared problem named in the sentence. It is listed in `omitted` and not cited; the other two members are cited, each after its own clause.
-
-Example 7: Split When the Units State No Relation (conflict item whose units address different things)
-Input:
-[
-  {
-    "item": 1,
-    "name": "G1",
-    "kind": "conflict",
-    "point": "One paper challenges or contradicts the other.",
-    "section": "Retrieval and ranking",
-    "section_definition": "Methods that retrieve and rank documents.",
-    "papers": [
-      {
-        "label": "R15",
-        "title": "Cross-Encoder Re-ranking at Scale",
-        "year": 2021,
-        "units": [{"id": 40, "role": "OTHER", "text": "Ranking models based on large language models greatly increase computational cost."}]
-      },
-      {
-        "label": "R16",
-        "title": "Contrastive Pre-training for Dense Retrieval",
-        "year": 2022,
-        "units": [{"id": 41, "role": "OTHER", "text": "Contrastive learning trains unsupervised dense retrievers that perform strongly in many retrieval settings."}]
-      }
-    ]
-  }
-]
-Output:
-[
-  {
-    "name": "G1",
-    "sentences": [
-      {
-        "text": "Ranking with large language models is reported to raise computational cost considerably [R15].",
-        "unit_ids": [40]
-      },
-      {
-        "text": "Contrastive learning is used to train unsupervised dense retrievers that perform strongly across retrieval settings [R16].",
-        "unit_ids": [41]
-      }
-    ]
-  }
-]
-Note: The two units address different things (the cost of ranking, the quality of dense retrieval); neither states a claim that the other contradicts, so the item is split instead of joined with "while".
-
-Example 8: Opposing Findings on One Axis (conflict, each label right after its own clause)
-Input:
-[
-  {
-    "item": 1,
-    "name": "G1",
-    "kind": "conflict",
-    "point": "One paper challenges or contradicts the other.",
-    "section": "Pre-training data and robustness",
-    "section_definition": "How the amount of pre-training data affects robustness.",
-    "papers": [
-      {
-        "label": "R17",
-        "title": "Pre-training Data Scale and Robustness",
-        "year": 2019,
-        "units": [{"id": 44, "role": "OTHER", "text": "More pre-training data consistently improves robustness to distribution shift."}]
-      },
-      {
-        "label": "R18",
-        "title": "Scale Is Not Enough for Robustness",
-        "year": 2021,
-        "units": [{"id": 46, "role": "OTHER", "text": "Larger pre-training sets do not improve robustness to distribution shift."}]
-      }
-    ]
-  }
-]
-Output:
-[
-  {
-    "name": "G1",
-    "sentences": [
-      {
-        "text": "While more pre-training data is reported to improve robustness to distribution shift consistently [R17], larger pre-training sets are found not to improve it [R18].",
-        "unit_ids": [44, 46]
-      }
-    ]
-  }
-]
-Note: Both units address the same axis (the effect of pre-training scale on robustness to distribution shift) and state opposing claims, so the `conflict` pattern is allowed; each label stays right after its own clause.
 
 ### 8. STOP CONDITION
 Stop generation immediately after outputting the closing square bracket `]` of the JSON list. Do NOT output any markdown ticks, conversational commentary, or notes outside the JSON list.

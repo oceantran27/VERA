@@ -229,7 +229,7 @@ def _example_blocks(prompt: str) -> list[tuple]:
 
 def test_writer_examples_obey_the_writer_rules():
     blocks = _example_blocks(GROUP_WRITER_PROMPT)
-    assert len(blocks) == 8
+    assert len(blocks) == 4
     omitted_seen = 0
     splits_seen = 0
     for plan, answer in blocks:
@@ -258,7 +258,7 @@ def test_writer_examples_obey_the_writer_rules():
                 assert sentence["unit_ids"] and set(sentence["unit_ids"]) <= unit_numbers
                 if re.search(r"\[R\d+(?:,\s*R\d+)+\]", sentence["text"]):  # a joint citation only for support
                     assert entry["kind"] == "support"
-    assert omitted_seen == 1  # exactly one example shows the escape hatch
+    assert omitted_seen == 0  # v9 keeps no example of the escape hatch (the prompt rule 8 still describes it)
     assert splits_seen == 1  # exactly one example shows the split
 
 
