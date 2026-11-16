@@ -15,6 +15,7 @@ from app.services.edge_plan import (
     cluster_planner,
     edge_planner,
     edges_to_group_draft,
+    flat_planner,
     render_edge_prompt,
     report_edges,
     validate_edges,
@@ -676,3 +677,72 @@ def test_the_pipeline_stores_the_validated_edges_in_the_report(cases, monkeypatc
     assert len(report.edges) == len(case.clusters())
     assert store.report.edges == report.edges
     assert all(edge.relation == "support" for edge in report.edges)
+
+
+# --- the vera-nograph arm: no outline, no edges, the papers cut into chunks --------------------------------------------
+def test_the_flat_planner_cuts_all_papers_into_chunks_without_an_outline(cases) -> None:
+    for case in cases:
+        cards, _, paper_of_number = build_unit_cards(case.papers, case.units, None)  # no outline: no section on the cards
+        assert all("section" not in card for card in cards)
+        draft = flat_planner()(QUESTION, cards)
+        expected = -(-len(cards) // MAX_PAPERS_PER_GROUP) if len(cards) >= 2 else 0
+        assert len(draft.groups) == expected and all(g.kind == "other" and g.point for g in draft.groups)
+        rank = {paper.id: position for position, paper in enumerate(case.papers)}
+        items, warnings = repair_group_plan(draft, paper_of_number, rank, groups_per_paper=2)
+        assert warnings == [] and len(items) == len(draft.groups)
+        grouped = [paper_id for item in items for paper_id in item.paper_ids]
+        assert sorted(grouped) == sorted(card_paper for card_paper in {paper_of_number[c["units"][0]["id"]] for c in cards})
+        sizes = [len(item.paper_ids) for item in items]
+        assert max(sizes) <= MAX_PAPERS_PER_GROUP and max(sizes) - min(sizes) <= 1
+        # consecutive papers, in the order they were given
+        order = [paper.id for paper in case.papers if paper.id in set(grouped)]
+        assert grouped == order
+
+
+def test_the_nograph_pipeline_builds_no_outline_and_no_edges(cases, monkeypatch) -> None:
+    import app.services.pipeline as pipeline_module
+    from app.models import RelatedWorkDraft
+    from app.services.pipeline import ResearchPipeline
+
+    case = cases[0]
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("the edge planner must not be built in the vera-nograph arm")
+
+    monkeypatch.setattr(pipeline_module, "edge_planner", forbidden)
+
+    class Search:
+        async def run(self, question, limit):
+            from app.models import SearchResults
+
+            return SearchResults(papers=case.papers, warnings=[])
+
+    class Artifacts:
+        async def store_papers(self, report_id, papers):
+            pass
+
+        async def store_report(self, report):
+            pass
+
+    class Store:
+        def save(self, report):
+            self.report = report
+
+    seen: dict = {}
+
+    def writer(question, outline, papers, units, settings=None, planner=None, edge_log=None):
+        seen["outline"] = outline
+        seen["kinds"] = [group.kind for group in planner(question, build_unit_cards(papers, units, outline)[0]).groups]
+        return RelatedWorkDraft(markdown="x")
+
+    async def status(event):
+        pass
+
+    pipeline = ResearchPipeline(
+        Settings(), search_agent=Search(), artifact_store=Artifacts(), group_plan_writer=writer, report_store=Store(),
+        use_edges=False, use_outline=False,
+    )
+    assert pipeline.outline_builder is None
+    report = asyncio.run(pipeline.run("id", QUESTION, status, console_log=False))
+    assert seen["outline"] is None and set(seen["kinds"]) == {"other"} and report.outline is None and report.edges == []
+    assert report.writer_diagnostics["planner"] == "flat-groups"

@@ -30,7 +30,7 @@ from app.services.sentence_units import sentences_as_units
 from app.services.search import PAPER_LIMIT, SearchAgent
 from app.store import SQLiteReportStore
 
-ARMS = ("vera", "vera-noedges", "lean-edge", "lean-sent")
+ARMS = ("vera", "vera-noedges", "vera-nograph", "lean-edge", "lean-sent")
 LEAN_ARMS = ("lean-edge", "lean-sent")  # evidence = original sentences of the given papers (needs --papers-file)
 SEARCH_CHECK_PATH = "app/evaluation/data/benchmark_search_check.json"
 MIN_PAPERS = 10  # design section 7: a question needs at least this many papers with an abstract
@@ -236,7 +236,7 @@ async def run_benchmark_batch(
     given_papers = GivenPapersSearch(papers_file) if papers_file else None
     if arm in LEAN_ARMS and given_papers is None:
         raise SystemExit(f"--arm {arm} needs --papers-file (the original sentences of the given papers are the evidence).")
-    pipeline = ResearchPipeline(settings, search_agent=given_papers, use_edges=arm != "vera-noedges")
+    pipeline = ResearchPipeline(settings, search_agent=given_papers, use_edges=arm not in ("vera-noedges", "vera-nograph"), use_outline=arm != "vera-nograph")
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     store = SQLiteReportStore(db_path)
     extraction_store = SQLiteReportStore(extraction_db) if extraction_db else None
@@ -327,7 +327,7 @@ def main() -> None:
         "--arm",
         choices=ARMS,
         default="vera",
-        help="vera (mặc định), vera-noedges, hoặc legacy aliases (lean-edge, lean-sent).",
+        help="vera (mặc định), vera-noedges, vera-nograph, hoặc legacy aliases (lean-edge, lean-sent).",
     )
     parser.add_argument(
         "--papers-file",

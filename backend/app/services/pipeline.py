@@ -31,7 +31,7 @@ from app.models import (
     WriterOutputSchema,
     WriterSentence,
 )
-from app.services.edge_plan import EDGE_PROMPT_VERSION, cluster_planner, edge_planner, report_edges
+from app.services.edge_plan import EDGE_PROMPT_VERSION, cluster_planner, edge_planner, flat_planner, report_edges
 from app.services.group_plan import (
     GROUP_WRITER_PROMPT,
     GROUP_WRITER_PROMPT_VERSION,
@@ -278,13 +278,17 @@ class ResearchPipeline:
         group_plan_writer: Optional[GroupPlanWriter] = None,
         report_store: Optional[SQLiteReportStore] = None,
         use_edges: bool = True,  # False = arm vera-noedges: each cluster is one group, no edge call
+        use_outline: bool = True,  # False (with use_edges=False) = arm vera-nograph: no outline, papers cut into chunks
     ) -> None:
         self.settings = settings
         self.use_edges = use_edges
+        self.use_outline = use_outline
         self.group_plan_writer = group_plan_writer or write_group_plan_draft
         self.outline_builder = outline_builder or (
-            build_cluster_outline if settings.outline_enabled else None
+            build_cluster_outline if settings.outline_enabled and use_outline else None
         )
+        if not use_outline:
+            self.outline_builder = None
         self.embedder = EmbeddingService(settings)
         self.search_agent = search_agent or SearchAgent(
             settings.semantic_scholar_api_key, settings=settings, embedder=self.embedder
@@ -457,7 +461,9 @@ class ResearchPipeline:
                 edge_log: list[dict] = []
                 edges: list[ReportEdge] = []
                 planner: Optional[GroupPlanner] = None
-                if outline is not None and not self.use_edges:
+                if not self.use_outline:
+                    planner = flat_planner()  # no outline and no edges: the papers are cut into chunks by code
+                elif outline is not None and not self.use_edges:
                     planner = cluster_planner()  # no LLM call: the writer step builds the groups from the clusters
                 elif outline is not None:
                     edge_plan = edge_planner(papers, outline, self.settings, cache_path=self.settings.edge_plan_cache_path, log=edge_log)
@@ -475,13 +481,13 @@ class ResearchPipeline:
                     4,
                     5,
                     outputs={"edge_log": edge_log},
-                    summary_msg=f"{edges_found} edges kept over {clusters_called} clusters" if self.use_edges else "Edge discovery skipped (vera-noedges)",
+                    summary_msg=f"{edges_found} edges kept over {clusters_called} clusters" if self.use_edges else ("Outline and edges skipped (vera-nograph)" if not self.use_outline else "Edge discovery skipped (vera-noedges)"),
                 )
                 await status(
                     StatusEvent(
                         event="agent_completed",
                         agent="EdgeAgent",
-                        message=f"Relation edges: {edges_found} kept over {clusters_called} clusters." if self.use_edges else "Edge discovery skipped: each cluster is one group.",
+                        message=f"Relation edges: {edges_found} kept over {clusters_called} clusters." if self.use_edges else ("Outline and edge discovery skipped: papers are cut into chunks." if not self.use_outline else "Edge discovery skipped: each cluster is one group."),
                         report_id=report_id,
                         data={"edge_plan": edge_log},
                     )
@@ -513,7 +519,9 @@ class ResearchPipeline:
                     planner=planner,
                     edge_log=edge_log,
                 )
-                if not self.use_edges:
+                if not self.use_outline:
+                    draft.diagnostics["planner"] = "flat-groups"  # marks the vera-nograph arm in the saved report
+                elif not self.use_edges:
                     draft.diagnostics["planner"] = "cluster-groups"  # marks the vera-noedges arm in the saved report
                 for flag in draft.citation_flags:
                     warnings.append(flag)

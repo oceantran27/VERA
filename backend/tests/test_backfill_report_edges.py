@@ -21,6 +21,8 @@ def _copy(tmp_path) -> str:
 def test_dry_run_changes_nothing_and_write_fills_only_the_edges(tmp_path):
     db = _copy(tmp_path)
     store = SQLiteReportStore(db)
+    for summary in store.list_reports(limit=1000):  # the saved reports may already be filled: start from reports without edges
+        store.save(store.get(summary.id).model_copy(update={"edges": []}))
     before = {s.id: store.get(s.id) for s in store.list_reports(limit=1000)}
     assert all(report.edges == [] for report in before.values())
 

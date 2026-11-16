@@ -438,17 +438,39 @@ def cluster_planner() -> Callable[[str, list[dict]], GroupPlanDraft]:
             by_section.setdefault(card["section"], []).append(card)
         items: list[GroupPlanItemDraft] = []
         for section, section_cards in by_section.items():
-            if section == GENERAL_CONTEXT_HEADING or len(section_cards) < 2:
-                continue
-            chunks = -(-len(section_cards) // MAX_PAPERS_PER_GROUP)
-            size, extra = divmod(len(section_cards), chunks)
-            start = 0
-            for index in range(chunks):
-                end = start + size + (1 if index < extra else 0)
-                numbers = [unit["id"] for card in section_cards[start:end] for unit in card["units"]]
-                items.append(GroupPlanItemDraft(kind="other", point=CLUSTER_POINT, unit_ids=numbers))
-                start = end
+            if section != GENERAL_CONTEXT_HEADING:
+                items.extend(_chunk_groups(section_cards))
         return GroupPlanDraft(groups=items)
+
+    return plan
+
+
+def _chunk_groups(cards: list[dict]) -> list[GroupPlanItemDraft]:
+    """The cards cut into the fewest consecutive chunks of near-equal size that respect `MAX_PAPERS_PER_GROUP`, one group of
+    kind "other" per chunk with every unit of its papers; fewer than 2 cards make no group."""
+
+    if len(cards) < 2:
+        return []
+    chunks = -(-len(cards) // MAX_PAPERS_PER_GROUP)
+    size, extra = divmod(len(cards), chunks)
+    items: list[GroupPlanItemDraft] = []
+    start = 0
+    for index in range(chunks):
+        end = start + size + (1 if index < extra else 0)
+        numbers = [unit["id"] for card in cards[start:end] for unit in card["units"]]
+        items.append(GroupPlanItemDraft(kind="other", point=CLUSTER_POINT, unit_ids=numbers))
+        start = end
+    return items
+
+
+def flat_planner() -> Callable[[str, list[dict]], GroupPlanDraft]:
+    """Group planner of the `vera-nograph` arm: no outline, no edge call, no LLM. The papers, in the order they were given,
+    are cut into near-equal chunks of at most `MAX_PAPERS_PER_GROUP` papers (`_chunk_groups`); the input order of the
+    benchmark papers carries almost no topic signal (adjacent papers share a cluster in 33% of pairs against 29% for a
+    random order, evidence.md §11.12)."""
+
+    def plan(question: str, cards: list[dict]) -> GroupPlanDraft:
+        return GroupPlanDraft(groups=_chunk_groups(cards))
 
     return plan
 
