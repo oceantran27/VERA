@@ -23,14 +23,15 @@ from uuid import uuid4
 
 from app.config import get_settings
 from app.embeddings import EmbeddingService
-from app.llm import dspy_context
-from app.models import Paper, ResearchReport, SearchResults, StatusEvent
+from app.llm import complete_text, dspy_context
+from app.models import Paper, ReportReference, ResearchReport, SearchResults, StatusEvent
 from app.services.pipeline import ResearchPipeline
 from app.services.sentence_units import sentences_as_units
 from app.services.search import PAPER_LIMIT, SearchAgent
 from app.store import SQLiteReportStore
 
-ARMS = ("vera", "vera-noedges", "vera-nograph", "lean-edge", "lean-sent")
+ARMS = ("vera", "vera-noedges", "vera-nograph", "vera-direct", "lean-edge", "lean-sent")
+DIRECT_ARMS = ("vera-direct",)  # no VERA step at all: one prompt with the question and the papers (needs --papers-file)
 LEAN_ARMS = ("lean-edge", "lean-sent")  # evidence = original sentences of the given papers (needs --papers-file)
 SEARCH_CHECK_PATH = "app/evaluation/data/benchmark_search_check.json"
 MIN_PAPERS = 10  # design section 7: a question needs at least this many papers with an abstract
@@ -114,6 +115,92 @@ async def run_search_check(
         print(f"Below {MIN_PAPERS} papers (ask the author before replacing any question): {', '.join(short)}")
     print(f"Saved to {out.resolve()}")
     return rows
+
+
+# Arm `vera-direct`: the naive baseline of the thesis. After the papers are given, P1-P4 are skipped and one plain prompt
+# gets the question and every title and abstract and writes the section with [Rn] labels; code adds the reference list.
+# DRAFT prompt: the author tunes it before the first paid run. It deliberately has no rule to cover every paper or to stay
+# inside the abstracts, because a naive baseline would not have them.
+DIRECT_PROMPT_VERSION = "d1"
+DIRECT_PROMPT = """### 1. ROLE
+You are a researcher who writes the related-work section of a paper.
+
+### 2. TASK
+Write a related-work section that answers the research question, using the papers listed under INPUT. Cite a paper with its label in square brackets, for example [R3], or [R1, R4] for several papers.
+
+### 3. RULES
+1. Use only the labels shown under INPUT.
+2. Write plain prose paragraphs; headings are allowed.
+3. Do not write a reference list.
+
+### 4. INPUT
+Question: <<QUESTION>>
+
+Papers:
+<<PAPERS>>
+"""
+
+
+def build_direct_prompt(question: str, papers: list[Paper]) -> str:
+    blocks = []
+    for index, paper in enumerate(papers, start=1):
+        year = f" ({paper.year})" if paper.year is not None else ""
+        blocks.append(f"[R{index}] {paper.title}{year}\nAbstract: {(paper.abstract or '').strip()}")
+    return DIRECT_PROMPT.replace("<<QUESTION>>", question).replace("<<PAPERS>>", "\n\n".join(blocks))
+
+
+def build_direct_report(question: str, papers: list[Paper], text: str) -> ResearchReport:
+    """The report of the direct arm: the model's prose without any reference list it may have written, plus the reference
+    lines of the cited labels that exist, built by code. No units, outline or edges; `writer_trace` stays empty."""
+    from app.utils.sentence_tokenizer import extract_citation_labels
+
+    body = text.split("## References", 1)[0].strip()
+    paper_of_label = {f"R{index}": paper for index, paper in enumerate(papers, start=1)}
+    cited = sorted({label for label in extract_citation_labels(body) if label in paper_of_label}, key=lambda label: int(label[1:]))
+    lines = []
+    for label in cited:
+        paper = paper_of_label[label]
+        line = f"- [{label}] {paper.title}" + (f" ({paper.year})" if paper.year is not None else "")
+        lines.append(line + (f". {paper.url}" if paper.url else ""))
+    return ResearchReport(
+        question=question,
+        papers=papers,
+        related_work_markdown=body + "\n\n## References\n\n" + "\n".join(lines),
+        references=[
+            ReportReference(label=label, paper_id=paper.id, title=paper.title, source=paper.source, year=paper.year, url=paper.url)
+            for label, paper in paper_of_label.items()
+        ],
+        writer_diagnostics={"planner": "direct", "direct_prompt_version": DIRECT_PROMPT_VERSION},
+    )
+
+
+async def process_direct_question(
+    settings,
+    store: SQLiteReportStore,
+    question_item: dict[str, str],
+    papers: list[Paper],
+    current_idx: int,
+    total_count: int,
+    max_retries: int = 1,
+) -> Optional[ResearchReport]:
+    """Arm `vera-direct`: one LLM call per question, with the same retry rule as the pipeline arms."""
+    q_id = question_item.get("id", f"Q{current_idx:02d}")
+    question = question_item["question"]
+    print(f"\n[{current_idx:02d}/{total_count}] Processing {q_id} (direct, {len(papers)} papers)")
+    prompt = build_direct_prompt(question, papers)
+    for attempt in range(1, 2 + max_retries):
+        try:
+            text = await asyncio.to_thread(complete_text, settings, prompt)
+            report = build_direct_report(question, papers, text)
+            store.save(report)
+            print(f"  ✓ Success: Saved report {report.id[:8]} to DB.")
+            return report
+        except Exception as exc:
+            print(f"  ✗ Failed attempt {attempt}/{1 + max_retries} for {q_id}: {exc}")
+            if attempt < 1 + max_retries:
+                await asyncio.sleep(3)
+    print(f"  ❌ {q_id} failed. Moving to next question.")
+    return None
 
 
 class BenchmarkProgressLogger:
@@ -234,8 +321,8 @@ async def run_benchmark_batch(
 
     settings = get_settings()
     given_papers = GivenPapersSearch(papers_file) if papers_file else None
-    if arm in LEAN_ARMS and given_papers is None:
-        raise SystemExit(f"--arm {arm} needs --papers-file (the original sentences of the given papers are the evidence).")
+    if (arm in LEAN_ARMS or arm in DIRECT_ARMS) and given_papers is None:
+        raise SystemExit(f"--arm {arm} needs --papers-file (the given papers are the input).")
     pipeline = ResearchPipeline(settings, search_agent=given_papers, use_edges=arm not in ("vera-noedges", "vera-nograph"), use_outline=arm != "vera-nograph")
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     store = SQLiteReportStore(db_path)
@@ -266,16 +353,21 @@ async def run_benchmark_batch(
 
         q_start_time = time.time()
 
-        result = await process_single_question(
-            pipeline=pipeline,
-            store=store,
-            question_item=q_item,
-            current_idx=idx,
-            total_count=total,
-            max_retries=max_retries,
-            extraction_store=extraction_store,
-            lean_papers=given_papers.papers[q_item["question"]] if arm in LEAN_ARMS else None,
-        )
+        if arm in DIRECT_ARMS:
+            result = await process_direct_question(
+                settings, store, q_item, given_papers.papers[q_item["question"]][:PAPER_LIMIT], idx, total, max_retries
+            )
+        else:
+            result = await process_single_question(
+                pipeline=pipeline,
+                store=store,
+                question_item=q_item,
+                current_idx=idx,
+                total_count=total,
+                max_retries=max_retries,
+                extraction_store=extraction_store,
+                lean_papers=given_papers.papers[q_item["question"]] if arm in LEAN_ARMS else None,
+            )
 
         if result is not None:
             successful_count += 1
@@ -327,7 +419,7 @@ def main() -> None:
         "--arm",
         choices=ARMS,
         default="vera",
-        help="vera (mặc định), vera-noedges, vera-nograph, hoặc legacy aliases (lean-edge, lean-sent).",
+        help="vera (mặc định), vera-noedges, vera-nograph, vera-direct (một prompt, không có bước nào của VERA), hoặc legacy aliases (lean-edge, lean-sent).",
     )
     parser.add_argument(
         "--papers-file",

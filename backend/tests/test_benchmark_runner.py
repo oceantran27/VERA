@@ -3,6 +3,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+from pathlib import Path
+
+import pytest
 
 import run_benchmark_pipeline as runner
 from app.config import Settings
@@ -133,3 +136,63 @@ def test_lean_edge_arm_is_a_lean_arm() -> None:
 
 def test_lean_sent_arm_needs_the_given_papers() -> None:
     assert "lean-sent" in runner.ARMS
+
+
+# --- arm vera-direct: one prompt with the question and the papers, no VERA step ---------------------------------------
+_OARW_PAPERS = Path("data/oarw/test_50/papers.json")
+needs_papers = pytest.mark.skipif(not _OARW_PAPERS.exists(), reason="data/oarw/test_50/papers.json absent")
+
+
+def _real_target() -> tuple[str, list[Paper]]:
+    raw = json.loads(_OARW_PAPERS.read_text(encoding="utf-8"))
+    question = next(iter(raw))
+    return question, [Paper(**paper) for paper in raw[question]][: runner.PAPER_LIMIT]
+
+
+def test_the_direct_arm_is_registered_and_needs_the_given_papers() -> None:
+    assert "vera-direct" in runner.ARMS and runner.DIRECT_ARMS == ("vera-direct",)
+
+
+@needs_papers
+def test_the_direct_prompt_holds_the_question_and_every_title_and_abstract() -> None:
+    question, papers = _real_target()
+    prompt = runner.build_direct_prompt(question, papers)
+    assert question in prompt and "<<" not in prompt
+    for index, paper in enumerate(papers, start=1):
+        assert f"[R{index}] {paper.title}" in prompt and paper.abstract.strip() in prompt
+
+
+@needs_papers
+def test_the_direct_report_builds_the_reference_list_by_code() -> None:
+    question, papers = _real_target()
+    # a model answer of the shape the prompt asks for: prose with labels, one label that does not exist and a reference list
+    # of its own that code must drop (the answer text is a stand-in for the model; the papers are real)
+    text = f"Papers study the topic [R1], [R2, R3] and [R{len(papers) + 5}].\n\n## References\n\n- [R1] invented"
+    report = runner.build_direct_report(question, papers, text)
+    body, references = report.related_work_markdown.split("## References", 1)
+    assert "invented" not in references and f"[R{len(papers) + 5}]" not in references
+    assert [line.split("]")[0] for line in references.strip().splitlines()] == ["- [R1", "- [R2", "- [R3"]
+    assert [r.label for r in report.references] == [f"R{i}" for i in range(1, len(papers) + 1)]
+    assert report.units == [] and report.outline is None and report.edges == [] and report.writer_trace == []
+    assert report.writer_diagnostics["planner"] == "direct"
+
+
+@needs_papers
+def test_the_direct_question_makes_one_call_and_saves_the_report(monkeypatch) -> None:
+    question, papers = _real_target()
+    calls: list[str] = []
+
+    def answer(settings, prompt):
+        calls.append(prompt)
+        return "Text [R1]."
+
+    monkeypatch.setattr(runner, "complete_text", answer)
+
+    class Store:
+        def save(self, report):
+            self.report = report
+
+    store = Store()
+    report = asyncio.run(runner.process_direct_question(Settings(), store, {"id": "Q01", "question": question}, papers, 1, 1))
+    assert len(calls) == 1 and calls[0] == runner.build_direct_prompt(question, papers)
+    assert store.report is report and report.question == question
