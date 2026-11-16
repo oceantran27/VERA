@@ -30,8 +30,9 @@ from app.services.sentence_units import sentences_as_units
 from app.services.search import PAPER_LIMIT, SearchAgent
 from app.store import SQLiteReportStore
 
-ARMS = ("vera", "vera-noedges", "vera-nograph", "vera-direct", "lean-edge", "lean-sent")
-DIRECT_ARMS = ("vera-direct",)  # no VERA step at all: one prompt with the question and the papers (needs --papers-file)
+ARMS = ("vera", "vera-noedges", "vera-nograph", "vera-direct", "vera-direct-d2", "lean-edge", "lean-sent")
+DIRECT_ARMS = ("vera-direct", "vera-direct-d2")  # no VERA step at all: one prompt with the question and the papers (needs --papers-file)
+DIRECT_PROMPT_OF_ARM = {"vera-direct": "d1", "vera-direct-d2": "d2"}
 LEAN_ARMS = ("lean-edge", "lean-sent")  # evidence = original sentences of the given papers (needs --papers-file)
 SEARCH_CHECK_PATH = "app/evaluation/data/benchmark_search_check.json"
 MIN_PAPERS = 10  # design section 7: a question needs at least this many papers with an abstract
@@ -117,10 +118,10 @@ async def run_search_check(
     return rows
 
 
-# Arm `vera-direct`: the naive baseline of the thesis. After the papers are given, P1-P4 are skipped and one plain prompt
-# gets the question and every title and abstract and writes the section with [Rn] labels; code adds the reference list.
-# DRAFT prompt: the author tunes it before the first paid run. It deliberately has no rule to cover every paper or to stay
-# inside the abstracts, because a naive baseline would not have them.
+# Arms `vera-direct` and `vera-direct-d2`: the naive baseline of the thesis. After the papers are given, P1-P4 are skipped and
+# one plain prompt gets the question and every title and abstract and writes the section with [Rn] labels; code adds the
+# reference list. `d1` deliberately has no rule to cover every paper or to stay inside the abstracts, because a naive
+# baseline would not have them. `d2` is `d1` plus one rule, to cite every paper (the sensitivity check of the coverage result).
 DIRECT_PROMPT_VERSION = "d1"
 DIRECT_PROMPT = """### 1. ROLE
 You are a researcher who writes the related-work section of a paper.
@@ -139,17 +140,23 @@ Question: <<QUESTION>>
 Papers:
 <<PAPERS>>
 """
+DIRECT_PROMPTS = {
+    "d1": DIRECT_PROMPT,
+    "d2": DIRECT_PROMPT.replace(
+        "3. Do not write a reference list.\n", "3. Do not write a reference list.\n4. Cite every paper listed under INPUT at least once.\n", 1
+    ),
+}
 
 
-def build_direct_prompt(question: str, papers: list[Paper]) -> str:
+def build_direct_prompt(question: str, papers: list[Paper], version: str = "d1") -> str:
     blocks = []
     for index, paper in enumerate(papers, start=1):
         year = f" ({paper.year})" if paper.year is not None else ""
         blocks.append(f"[R{index}] {paper.title}{year}\nAbstract: {(paper.abstract or '').strip()}")
-    return DIRECT_PROMPT.replace("<<QUESTION>>", question).replace("<<PAPERS>>", "\n\n".join(blocks))
+    return DIRECT_PROMPTS[version].replace("<<QUESTION>>", question).replace("<<PAPERS>>", "\n\n".join(blocks))
 
 
-def build_direct_report(question: str, papers: list[Paper], text: str) -> ResearchReport:
+def build_direct_report(question: str, papers: list[Paper], text: str, version: str = "d1") -> ResearchReport:
     """The report of the direct arm: the model's prose without any reference list it may have written, plus the reference
     lines of the cited labels that exist, built by code. No units, outline or edges; `writer_trace` stays empty."""
     from app.utils.sentence_tokenizer import extract_citation_labels
@@ -170,7 +177,7 @@ def build_direct_report(question: str, papers: list[Paper], text: str) -> Resear
             ReportReference(label=label, paper_id=paper.id, title=paper.title, source=paper.source, year=paper.year, url=paper.url)
             for label, paper in paper_of_label.items()
         ],
-        writer_diagnostics={"planner": "direct", "direct_prompt_version": DIRECT_PROMPT_VERSION},
+        writer_diagnostics={"planner": "direct", "direct_prompt_version": version},
     )
 
 
@@ -182,16 +189,17 @@ async def process_direct_question(
     current_idx: int,
     total_count: int,
     max_retries: int = 1,
+    version: str = "d1",
 ) -> Optional[ResearchReport]:
-    """Arm `vera-direct`: one LLM call per question, with the same retry rule as the pipeline arms."""
+    """Arms `vera-direct` and `vera-direct-d2`: one LLM call per question, with the same retry rule as the pipeline arms."""
     q_id = question_item.get("id", f"Q{current_idx:02d}")
     question = question_item["question"]
-    print(f"\n[{current_idx:02d}/{total_count}] Processing {q_id} (direct, {len(papers)} papers)")
-    prompt = build_direct_prompt(question, papers)
+    print(f"\n[{current_idx:02d}/{total_count}] Processing {q_id} (direct {version}, {len(papers)} papers)")
+    prompt = build_direct_prompt(question, papers, version)
     for attempt in range(1, 2 + max_retries):
         try:
             text = await asyncio.to_thread(complete_text, settings, prompt)
-            report = build_direct_report(question, papers, text)
+            report = build_direct_report(question, papers, text, version)
             store.save(report)
             print(f"  ✓ Success: Saved report {report.id[:8]} to DB.")
             return report
@@ -355,7 +363,8 @@ async def run_benchmark_batch(
 
         if arm in DIRECT_ARMS:
             result = await process_direct_question(
-                settings, store, q_item, given_papers.papers[q_item["question"]][:PAPER_LIMIT], idx, total, max_retries
+                settings, store, q_item, given_papers.papers[q_item["question"]][:PAPER_LIMIT], idx, total, max_retries,
+                DIRECT_PROMPT_OF_ARM[arm],
             )
         else:
             result = await process_single_question(

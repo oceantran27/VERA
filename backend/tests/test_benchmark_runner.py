@@ -149,8 +149,24 @@ def _real_target() -> tuple[str, list[Paper]]:
     return question, [Paper(**paper) for paper in raw[question]][: runner.PAPER_LIMIT]
 
 
-def test_the_direct_arm_is_registered_and_needs_the_given_papers() -> None:
-    assert "vera-direct" in runner.ARMS and runner.DIRECT_ARMS == ("vera-direct",)
+def test_the_direct_arms_are_registered_and_need_the_given_papers() -> None:
+    assert set(runner.DIRECT_ARMS) == {"vera-direct", "vera-direct-d2"} and set(runner.DIRECT_ARMS) <= set(runner.ARMS)
+    assert runner.DIRECT_PROMPT_OF_ARM == {"vera-direct": "d1", "vera-direct-d2": "d2"}
+
+
+def test_the_d2_prompt_is_d1_plus_the_rule_to_cite_every_paper() -> None:
+    rule = "4. Cite every paper listed under INPUT at least once.\n"
+    d1, d2 = runner.DIRECT_PROMPTS["d1"], runner.DIRECT_PROMPTS["d2"]
+    assert rule in d2 and rule not in d1 and d2.replace(rule, "") == d1
+
+
+@needs_papers
+def test_the_d2_prompt_and_report_carry_their_version() -> None:
+    question, papers = _real_target()
+    assert "Cite every paper" in runner.build_direct_prompt(question, papers, "d2")
+    assert "Cite every paper" not in runner.build_direct_prompt(question, papers)
+    report = runner.build_direct_report(question, papers, "Text [R1].", "d2")
+    assert report.writer_diagnostics["direct_prompt_version"] == "d2"
 
 
 @needs_papers
