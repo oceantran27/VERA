@@ -212,3 +212,43 @@ def test_the_direct_question_makes_one_call_and_saves_the_report(monkeypatch) ->
     report = asyncio.run(runner.process_direct_question(Settings(), store, {"id": "Q01", "question": question}, papers, 1, 1))
     assert len(calls) == 1 and calls[0] == runner.build_direct_prompt(question, papers)
     assert store.report is report and report.question == question
+
+
+# --- arm vera-copy: the first original abstract sentence of every given paper, no LLM (DEC-EVAL-31) -----------------------
+def test_the_copy_arm_is_registered_and_needs_the_given_papers() -> None:
+    assert set(runner.COPY_ARMS) == {"vera-copy"} and set(runner.COPY_ARMS) <= set(runner.ARMS)
+
+
+@needs_papers
+def test_the_copy_report_cites_each_paper_with_its_own_first_sentence() -> None:
+    from app.evaluation.ast_parser import parse_markdown_document  # noqa: F401  (the harness reads the same markdown)
+    from app.utils.sentence_tokenizer import extract_citation_labels
+
+    question, papers = _real_target()
+    report = runner.build_copy_report(question, papers)
+    body, references = report.related_work_markdown.split("## References", 1)
+    first = {}
+    for unit in report.units:
+        first.setdefault(unit.paper_id, unit)
+    assert len(report.writer_trace) == len(papers) - len(report.writer_diagnostics["papers_without_units"])
+    for number, (paper, sentence) in enumerate(zip(papers, report.writer_trace), start=1):
+        assert sentence.unit_ids == [first[paper.id].unit_id]
+        assert extract_citation_labels(sentence.text) == [f"R{number}"]
+        assert first[paper.id].text.rstrip(".?!") in sentence.text  # the original sentence, not rewritten
+    assert [r.label for r in report.references] == [f"R{i}" for i in range(1, len(papers) + 1)]
+    assert len(references.strip().splitlines()) == len(report.writer_trace)
+    assert report.outline is None and report.edges == [] and report.writer_diagnostics["planner"] == "copy-first"
+
+
+@needs_papers
+def test_the_copy_question_saves_the_report_without_any_llm_call(monkeypatch) -> None:
+    question, papers = _real_target()
+    monkeypatch.setattr(runner, "complete_text", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("no LLM call")))
+
+    class Store:
+        def save(self, report):
+            self.report = report
+
+    store = Store()
+    report = runner.process_copy_question(store, {"id": "Q01", "question": question}, papers, 1, 1)
+    assert store.report is report and report.question == question
