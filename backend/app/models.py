@@ -238,6 +238,111 @@ class ReportEdge(BaseModel):
     b_unit_id: str
 
 
+class AspectDraft(BaseModel):
+    """One aspect of the raw `Q` answer (DEC-ARCH-37): English `label`, `display` label in the user's words and an optional
+    verbatim `span` of the query."""
+
+    label: str
+    display: str = ""
+    span: Optional[str] = None
+
+
+class QueryFrameDraft(BaseModel):
+    """Raw LLM answer of the aspect step `Q`, before code checks it."""
+
+    aspects: list[AspectDraft]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _wrap_list(cls, data: Any) -> Any:
+        if isinstance(data, list):
+            return {"aspects": data}
+        return data
+
+
+class Aspect(BaseModel):
+    """An aspect of the query that passed code checks; `inferred` is true when it has no `span` in the query."""
+
+    label: str
+    display: str
+    span: Optional[str] = None
+    inferred: bool = False
+
+
+class QueryFrame(BaseModel):
+    """The aspects of the query (DEC-ARCH-37). Never cut by position; `warnings` records a count above the cap."""
+
+    aspects: list[Aspect] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    prompt_version: str = ""
+    model: str = ""
+
+
+class MatrixRowDraft(BaseModel):
+    """One row of the raw `A` answer: an aspect label and the unit numbers 1..M that state it."""
+
+    aspect: str
+    units: list[int] = Field(default_factory=list)
+
+
+class AspectMatrixDraft(BaseModel):
+    """Raw LLM answer of the aspect–evidence step `A`, before code checks it."""
+
+    matrix: list[MatrixRowDraft]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _wrap_list(cls, data: Any) -> Any:
+        if isinstance(data, list):
+            return {"matrix": data}
+        return data
+
+
+class UnitRef(BaseModel):
+    """A sentence unit by its paper and unit id (a unit id is unique only together with its paper)."""
+
+    paper_id: str
+    unit_id: str
+
+
+class AspectEvidence(BaseModel):
+    """A row of the checked aspect matrix: the units that state the aspect, or `found=False` ("not stated in the abstracts
+    of the given papers", unverified)."""
+
+    aspect: str
+    found: bool
+    units: list[UnitRef] = Field(default_factory=list)
+
+
+class PresentationEvidence(BaseModel):
+    """One original abstract sentence shown in the presentation layer, with the label of its paper."""
+
+    label: str
+    paper_id: str
+    unit_id: str
+    text: str
+
+
+class PresentationItem(BaseModel):
+    """One entry of the presentation layer: a templated `lead` (no content claim) and verbatim evidence sentences."""
+
+    lead: str
+    section: Optional[str] = None
+    evidence: list[PresentationEvidence] = Field(default_factory=list)
+    branches: list[list[PresentationEvidence]] = Field(default_factory=list)  # `approaches`: one list per connected group of one section
+
+
+class Presentation(BaseModel):
+    """Presentation layer (DEC-ARCH-37), built by code from a report; empty parts stay empty and are not shown."""
+
+    understood: list[PresentationItem] = Field(default_factory=list)
+    coverage: list[PresentationItem] = Field(default_factory=list)
+    approaches: list[PresentationItem] = Field(default_factory=list)
+    common: list[PresentationItem] = Field(default_factory=list)
+    tradeoffs: list[PresentationItem] = Field(default_factory=list)
+    section_questions: list[PresentationItem] = Field(default_factory=list)
+
+
 class GroupPlanItemDraft(BaseModel):
     """One group of a planner answer (the edge planner builds it from the edges): sentence units as numbers 1..M."""
 
@@ -301,6 +406,9 @@ class ResearchReport(BaseModel):
     outline: Optional[Outline] = None
     edges: list[ReportEdge] = Field(default_factory=list)  # P3 edges kept by code; empty for `vera-noedges` and older reports
     synthesis: SynthesisOutput = Field(default_factory=SynthesisOutput)
+    query_frame: Optional[QueryFrame] = None  # DEC-ARCH-37; None for reports of the `vera` arm and older reports
+    aspect_matrix: list[AspectEvidence] = Field(default_factory=list)
+    presentation: Optional[Presentation] = None
     related_work_markdown: str
     # Sidecar: every sentence of the group writer with the unit ids it used, plus its diagnostics.
     writer_trace: list[WriterSentence] = Field(default_factory=list)
