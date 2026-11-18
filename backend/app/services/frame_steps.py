@@ -195,13 +195,16 @@ def smooth_presentation(
     return [SmoothedItem(lead=lead, evidence=evidence, text=text[n]) for n, (lead, evidence) in enumerate(items, 1)]
 
 
-def direct_answer(report: ResearchReport, settings: Settings, cache_path: Optional[str] = None, log: Optional[list[dict]] = None) -> DirectAnswer:
-    """Direct answer (author's decision, DEC-ARCH-37): free wording from the written sentences of the sections. Checked only for
-    structure (valid JSON, a non-empty summary)."""
+def direct_answer(
+    report: ResearchReport, settings: Settings, cache_path: Optional[str] = None, log: Optional[list[dict]] = None, smoothed: Optional[list[SmoothedItem]] = None
+) -> DirectAnswer:
+    """Direct answer (author's decision, DEC-ARCH-37, simplified 2026-11-19): a plain answer to the request from the written body
+    and the smoothed texts, without labels or aspects. A reading aid, not a measured claim. Checked only for structure
+    (valid JSON, a non-empty summary)."""
     if report.outline is None:
         raise ValueError("direct_answer: the report has no outline")
-    labels = [aspect.label for aspect in report.query_frame.aspects] if report.query_frame else []
-    prompt = build_direct_answer_prompt(report.question, labels, report.outline.sections, report.writer_trace)
+    digest = [item.text for item in (smoothed if smoothed is not None else report.presentation.smoothed if report.presentation else [])]
+    prompt = build_direct_answer_prompt(report.question, report.outline.sections, report.writer_trace, digest)
     draft = _ask(
         prompt, DIRECT_ANSWER_PROMPT_VERSION, DirectAnswerDraft,
         lambda d: [] if d.summary.strip() else ["the summary is empty"], settings, cache_path, log, "direct_answer",

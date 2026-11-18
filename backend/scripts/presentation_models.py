@@ -40,7 +40,7 @@ def main() -> None:
     for report in reports:
         log: list[dict] = []
         smoothed = smooth_presentation(report, settings, settings.frame_cache_path, log, args.context)
-        answer = direct_answer(report, settings, settings.frame_cache_path, log)
+        answer = direct_answer(report, settings, settings.frame_cache_path, log, smoothed)
         results.append({"question": report.question, "direct_answer": answer.model_dump(), "smoothed": [row.model_dump() for row in smoothed], "calls": len(log)})
         print("=" * 100)
         print(report.question[:160].replace("\n", " "))

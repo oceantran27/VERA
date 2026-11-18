@@ -275,77 +275,67 @@ SMOOTH_EXAMPLE_ABSTRACTS = {
     "R8": "Existing reading datasets contain short passages. We release a dataset of questions over long narratives. Human readers answer 90% of the questions correctly.",
 }
 
-DIRECT_ANSWER_PROMPT_VERSION = "d3-draft"
+DIRECT_ANSWER_PROMPT_VERSION = "d5-draft"
 
+# The direct answer is a convenience for the reader (author's decision, 2026-11-19): no citations, no aspects, not part of
+# the measured claims. Four blind reads of free summaries with labels and aspects stayed below the fidelity bar.
 DIRECT_ANSWER_PROMPT = """### 1. ROLE
-You are a Senior Academic Literature Editor who writes the short opening briefing of a literature review.
+You are a Senior Academic Literature Editor who answers a reader's question from a literature review that is already written.
 
 ### 2. TASK
-Given a request, its aspects and the whole written body of a review, write 3 to 5 sentences in your own words that tell the reader what the cited papers say about the request.
+Given a request, the written body of a review and a smoothed digest of it, answer the request in 3 to 5 plain sentences.
 
 ### 3. CONTEXT
-- Input: the request, the aspects it was split into (they may be "(none)"), and the body of the review: every section with its sub-question and its sentences; each sentence carries the labels [Rn] of the papers it rests on.
-- The request may be the title and abstract of a paper for which the review is written. The briefing covers what the CITED papers do about the aspects, not the contributions of that paper.
-- Downstream use: the briefing sits at the head of the review as an executive summary. It is free prose; what binds it is that its facts come from the body and that every paper it names carries its label.
+- Input: the request, the BODY (every section with its sub-question and its sentences) and the DIGEST (the connected statements that group the papers). Both are already checked against the papers' abstracts; they are your only source.
+- The request may be the title and abstract of a paper for which the review is written. Answer what the CITED papers say about it, not what that paper contributes.
+- Downstream use: the answer sits above the review as a quick reading aid. It carries no citations; the reader finds the evidence in the sections below it.
 
 ### 4. INSTRUCTIONS (Do's & Don'ts)
 DO'S:
-1. [Summarize the Body]: Read the whole body first, then summarize across sections: group, compare and reorder what the sections say, and merge several sentences into one statement. Wording and structure are yours.
-2. [Labels]: Put the labels [Rn] of the papers a statement rests on right after it; use only labels that appear in the body.
-3. [Aspects]: When aspects are listed, cover them in order where the body gives something, and when no sentence of the body addresses a listed aspect, write one sentence saying that the given papers do not address it. When the aspects are "(none)", follow the sections and write no sentence about what the papers do not address.
-4. [Keep Facts]: Keep every number, name and term as written in the body.
-5. [Main Lines, Not Every Paper]: The briefing sums up the main lines of work of the body; it does not have to name every paper, but each line carries the labels of the papers that make it.
-6. [Group Only What Fits]: Put papers into one statement only when the statement is true of each of them as the body states it; otherwise state them separately.
+1. [Answer the Request]: Say what the papers of the review tell the reader about the request, in your own words and in the order that serves the request. Group what belongs together; you need not mention every paper or every section.
+2. [Say What the Sources Say]: State a point only as far as the BODY or the DIGEST states it. Section names and sub-questions are headings, not findings. When the sources say nothing about a part of the request, say so in one sentence or leave that part out.
+3. [Plain Prose]: Write neutral academic prose in the third person, about "the papers", "one study" or "other work".
 
 DON'TS:
-1. [NO New Facts]: NEVER add a fact, number, benchmark, method name or comparison that the body does not state, never use background knowledge, and never make a statement about an aspect wider than the sentences about it.
-2. [NO Consensus Claims]: NEVER say what the research community agrees on; say what the cited papers do.
-3. [NO Foreign Labels]: NEVER use a label that does not appear in the body, and never write "we" or "our".
+1. [NO Labels]: NEVER write the labels [Rn] or any paper number.
+2. [NO New Content]: NEVER add a fact, number, method name or comparison that the BODY and the DIGEST do not state, and never use background knowledge.
+3. [NO Consensus Claims]: NEVER say what the research community agrees on; say what the papers in the review do.
 
 ### 5. CHAIN OF THOUGHT (CoT Reasoning)
 Reason silently in these steps and do NOT write the reasoning in the output:
-1. Read the whole body and note what the papers do or find, section by section.
-2. For each listed aspect (or, without aspects, each section), find where the body addresses it and what it says.
-3. Write 3 to 5 sentences in the order of the aspects or sections, merging statements across sections where they belong together.
-4. Check that every statement is backed by the body and that no label is foreign.
+1. Read the request and decide what the reader wants to know.
+2. Find in the BODY and the DIGEST what the papers say about it, in their own words.
+3. Write 3 to 5 sentences that answer it, grouping related points and leaving out what the sources do not say.
+4. Check that every point is in the sources and that no label appears.
 
 ### 6. OUTPUT FORMAT
 Output exactly ONE valid JSON object with this schema:
-{"summary": "<3 to 5 sentences with labels>"}
+{"summary": "<3 to 5 sentences without labels>"}
 
 ### 7. EXAMPLES
-Example 1: no aspects, main lines merged across sections
-Request: Efficient adaptation of large language models.
-Aspects: (none)
-Body:
+Example 1: grouping points, a part of the request left without an answer
+Request: Efficient adaptation of large language models, including prompt-based tuning.
+BODY:
 Low-Rank Updates: How are weight updates made low-rank?
   [R1] freezes the pre-trained weights and trains low-rank matrices in the attention layers, which reduces the number of trainable parameters by a factor of 10,000.
   [R2] quantizes the frozen model to four bits and trains low-rank matrices on top of it.
 Adapter Modules: How do methods add small modules?
   [R3] inserts small bottleneck layers into a frozen transformer.
+DIGEST:
+  [R1] freezes the pre-trained weights and trains low-rank matrices in the attention layers, while [R3] inserts small bottleneck layers into a frozen transformer.
 Answer:
-{"summary": "Low-rank updates keep the pre-trained weights frozen and train small matrices, which in [R1] cuts the number of trainable parameters by a factor of 10,000 and in [R2] is combined with four-bit quantization of the frozen model. Adapter-based adaptation instead inserts small bottleneck layers into a frozen transformer [R3]."}
-Note: the two low-rank papers are merged into one statement because each is true of both; the adapter sentence is not stretched to other methods, and no sentence is added about what the papers leave out.
-
-Example 2: listed aspects, all covered
-Request: Training detectors without hand-labelled boxes.
-Aspects: synthetic training data; self-supervised labels
-Body:
-Synthetic Data: How is training data generated?
-  [R4] renders composite images of known objects on real backgrounds.
-Self-Supervision: How do methods label data themselves?
-  [R5] has a robot interact with objects and label them from a physics simulation.
-Answer:
-{"summary": "Synthetic training data is produced by rendering composite images of known objects on real backgrounds [R4]. Self-supervised labels instead come from a robot that interacts with objects and labels them from a physics simulation [R5]."}
+{"summary": "The papers adapt large models by keeping the pre-trained weights frozen and training only a small part. One line trains low-rank matrices in the attention layers, which cuts the number of trainable parameters by a factor of 10,000, and another adds four-bit quantization of the frozen model; a different line inserts small bottleneck layers into a frozen transformer. The review says nothing about prompt-based tuning."}
+Note: the labels are dropped, the headings are not used as findings, and the unanswered part of the request gets one sentence.
 
 ### 8. STOP CONDITION
 Output only the single JSON object starting with "{" and ending with "}". Stop immediately after the closing brace. Do not include markdown commentary, notes or explanations outside the JSON object.
 
 ### INPUT
 Request: <QUERY>
-Aspects: <ASPECTS>
-Body (name: sub-question, then its sentences):
+BODY (name: sub-question, then its sentences):
 <SECTIONS>
+DIGEST:
+<DIGEST>
 """
 
 
@@ -425,11 +415,12 @@ def build_smooth_prompt(presentation: Presentation, papers: str = "(none)", with
     return template.replace("<ABSTRACT_NOTE>", note).replace("<PAPERS>", papers).replace("<ITEMS>", "\n\n".join(blocks))
 
 
-def build_direct_answer_prompt(query: str, aspect_labels: list[str], sections: list[OutlineSection], written_sentences: list[WriterSentence]) -> str:
-    """Each section with its sub-question and the writer sentences of that section (they already carry `[Rn]` labels)."""
+def build_direct_answer_prompt(query: str, sections: list[OutlineSection], written_sentences: list[WriterSentence], digest: list[str]) -> str:
+    """Each section with its sub-question and the writer sentences of that section (they carry `[Rn]` labels), then the
+    smoothed texts of the presentation layer as the digest. The aspects of the query frame are not given."""
     blocks = []
     for section in sections:
         sentences = "\n".join(f"  {s.text}" for s in written_sentences if s.section == section.name)
         blocks.append(f"{section.name}: {section.definition}\n{sentences}")
-    aspects = ", ".join(aspect_labels) if aspect_labels else "(none)"
-    return DIRECT_ANSWER_PROMPT.replace("<QUERY>", query).replace("<ASPECTS>", aspects).replace("<SECTIONS>", "\n\n".join(blocks))
+    digest_text = "\n".join(f"  {text}" for text in digest) if digest else "  (none)"
+    return DIRECT_ANSWER_PROMPT.replace("<QUERY>", query).replace("<SECTIONS>", "\n\n".join(blocks)).replace("<DIGEST>", digest_text)

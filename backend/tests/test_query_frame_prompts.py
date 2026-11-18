@@ -56,8 +56,8 @@ def test_smoothing_and_direct_answer_prompts(report):
     first = items[0][1][0]
     assert f"[{first.label}] {first.text}" in prompt
 
-    answer = build_direct_answer_prompt(report.question, ["topic"], report.outline.sections, report.writer_trace)
-    assert not re.search(r"<[A-Z]{2,}>", answer)
+    answer = build_direct_answer_prompt(report.question, report.outline.sections, report.writer_trace, ["a smoothed statement"])
+    assert not re.search(r"<[A-Z]{2,}>", answer) and "a smoothed statement" in answer
     assert report.writer_trace[0].text in answer and report.outline.sections[0].definition in answer
 
 

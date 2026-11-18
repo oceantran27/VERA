@@ -92,11 +92,11 @@ def test_direct_answer_prompt_holds_the_real_sections_and_sentences(reports, stu
         calls = stub(json.dumps({"summary": report.writer_trace[0].text}))
         answer = direct_answer(report, Settings(llm_api_key="k"))
         prompt = calls.prompts[0]
-        assert answer.summary == report.writer_trace[0].text and answer.prompt_version == "d3-draft"
+        assert answer.summary == report.writer_trace[0].text and answer.prompt_version == "d5-draft"
         for section in report.outline.sections:
             assert section.name in prompt
         assert all(sentence.text in prompt for sentence in report.writer_trace)
-        assert all(aspect.label in prompt for aspect in report.query_frame.aspects)
+        assert "Aspects:" not in prompt  # the aspects of the query frame are not given (an aspect word may still occur in the sentences)
 
 
 def test_an_empty_summary_is_asked_again_then_raises(reports, stub):
