@@ -109,6 +109,14 @@ def aspects_of_section(matrix: list[AspectEvidence], section: OutlineSection) ->
     return [row.aspect for row in matrix if any(ref.paper_id in papers for ref in row.units)]
 
 
+def aspects_of_item(matrix: list[AspectEvidence], paper_ids: list[str]) -> list[str]:
+    """Aspects stated by every paper of a planned item (a single-paper item: by its paper), computed by code."""
+    papers = set(paper_ids)
+    if not papers:
+        return []
+    return [row.aspect for row in matrix if papers <= {ref.paper_id for ref in row.units}]
+
+
 # --- Presentation layer built from a saved report (no model call) ---
 
 
