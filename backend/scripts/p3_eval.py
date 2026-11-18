@@ -166,11 +166,17 @@ def predict_rows(rows: list[dict], predictions: dict[str, dict[frozenset, dict]]
         if edge:
             if edge["relation"] == "builds_on":
                 entry["pred_later"] = "A" if edge["a_paper_id"] == row["paper_a_id"] else "B"
-            if edge.get("a_unit") is not None:
+            # cached logs written before an edge carried several units hold one `a_unit` / `b_unit`
+            numbers = [n for end in ("a", "b") for n in (edge.get(f"{end}_units") or [edge.get(f"{end}_unit")]) if n is not None]
+            if numbers:
                 located = positions[row["report_id"]]
-                sentence_of = {located[edge["a_unit"]][0]: located[edge["a_unit"]][1], located[edge["b_unit"]][0]: located[edge["b_unit"]][1]}
-                entry["pred_a_sentence"] = sentence_of.get(row["paper_a_id"])
-                entry["pred_b_sentence"] = sentence_of.get(row["paper_b_id"])
+                sentences: dict[str, list] = {}
+                for number in numbers:
+                    paper_id, sentence_id = located[number]
+                    sentences.setdefault(paper_id, []).append(sentence_id)
+                # the sentences the edge cites for each paper of the pair (one or several)
+                entry["pred_a_sentence"] = sentences.get(row["paper_a_id"])
+                entry["pred_b_sentence"] = sentences.get(row["paper_b_id"])
         out.append(entry)
     return out
 
@@ -218,11 +224,12 @@ def metrics(scored: list[dict]) -> dict:
         "builds_on_direction": {"hits": len(hits), "right": sum(1 for r in hits if r["later"] and r.get("pred_later") == r["later"])},
         "evidence": {
             "rows": len(evidence_rows),
+            # a gold sentence counts as found when it is among the sentences the edge cites for that paper
             "both_sentences_equal": sum(
-                r["pred_a_sentence"] == r["gold_a_sentence"] and r["pred_b_sentence"] == r["gold_b_sentence"] for r in evidence_rows
+                r["gold_a_sentence"] in (r["pred_a_sentence"] or []) and r["gold_b_sentence"] in (r["pred_b_sentence"] or []) for r in evidence_rows
             ),
             "one_sentence_equal": sum(
-                r["pred_a_sentence"] == r["gold_a_sentence"] or r["pred_b_sentence"] == r["gold_b_sentence"] for r in evidence_rows
+                r["gold_a_sentence"] in (r["pred_a_sentence"] or []) or r["gold_b_sentence"] in (r["pred_b_sentence"] or []) for r in evidence_rows
             ),
         },
     }

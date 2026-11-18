@@ -151,6 +151,7 @@ def _components(pairs: list[tuple[str, str]]) -> list[list[str]]:
 def build_presentation(report: ResearchReport) -> Presentation:
     """The presentation layer of one report: every sentence is an original abstract sentence, every lead a template."""
     labels = _label_of(report)
+    sentence_of = _unit_of(report)
     presentation = Presentation()
 
     if report.query_frame:
@@ -169,9 +170,9 @@ def build_presentation(report: ResearchReport) -> Presentation:
         branches: list[list[PresentationEvidence]] = []
         for component in _components([(e.a_paper_id, e.b_paper_id) for e in alt]):
             members = set(component)
-            refs = [(e.a_paper_id, e.a_unit_id) for e in alt if e.a_paper_id in members]
-            refs += [(e.b_paper_id, e.b_unit_id) for e in alt if e.b_paper_id in members]
-            refs.sort(key=lambda r: (order.get(r[0], len(order)), r[1]))
+            refs = [(e.a_paper_id, unit_id) for e in alt if e.a_paper_id in members for unit_id in e.a_unit_ids]
+            refs += [(e.b_paper_id, unit_id) for e in alt if e.b_paper_id in members for unit_id in e.b_unit_ids]
+            refs.sort(key=lambda r: (order.get(r[0], len(order)), sentence_of[r].sentence_id if r in sentence_of else 0, r[1]))
             evidence = _evidence(report, refs)
             if evidence:
                 branches.append(evidence)
@@ -186,7 +187,7 @@ def build_presentation(report: ResearchReport) -> Presentation:
                     PresentationItem(
                         lead=lead.format(a=f"[{labels[e.a_paper_id]}]", b=f"[{labels[e.b_paper_id]}]"),
                         section=section.name,
-                        evidence=_evidence(report, [(e.a_paper_id, e.a_unit_id), (e.b_paper_id, e.b_unit_id)]),
+                        evidence=_evidence(report, [*((e.a_paper_id, u) for u in e.a_unit_ids), *((e.b_paper_id, u) for u in e.b_unit_ids)]),
                     )
                 )
 
@@ -217,6 +218,7 @@ def presentation_faults(report: ResearchReport, presentation: Presentation) -> l
             if labels.get(ev.paper_id) != ev.label:
                 faults.append(f"label {ev.label} does not belong to {ev.paper_id}")
     for e in report.edges:
-        if e.relation in ("alternative", "support", "conflict") and ((e.a_paper_id, e.a_unit_id) not in units or (e.b_paper_id, e.b_unit_id) not in units):
+        held = all((e.a_paper_id, u) in units for u in e.a_unit_ids) and all((e.b_paper_id, u) in units for u in e.b_unit_ids)
+        if e.relation in ("alternative", "support", "conflict") and not held:
             faults.append(f"edge {e.a_paper_id}-{e.b_paper_id} holds a unit the report does not have")
     return faults

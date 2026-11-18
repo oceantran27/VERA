@@ -192,13 +192,32 @@ class EdgeDraft(BaseModel):
     a: str
     b: str
     relation: str = ""
-    a_sentence: Optional[int] = None  # required (checked by `validate_edges`, which drops an edge without it)
-    b_sentence: Optional[int] = None
+    a_sentences: list[int] = Field(default_factory=list)  # any number of sentences of paper "a", in any order; `validate_edges` needs at least one valid
+    b_sentences: list[int] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _single_sentence(cls, data: Any) -> Any:
+        """The earlier answer shape gave one number as `a_sentence` / `b_sentence`; it becomes a list of one."""
+        if isinstance(data, dict):
+            data = dict(data)
+            for end in ("a", "b"):
+                single = data.pop(f"{end}_sentence", None)
+                if single is not None and not data.get(f"{end}_sentences"):
+                    data[f"{end}_sentences"] = [single]
+        return data
 
     @field_validator("a", "b", mode="before")
     @classmethod
     def _label_text(cls, value: Any) -> Any:
         return f"R{value}" if isinstance(value, int) else value
+
+    @field_validator("a_sentences", "b_sentences", mode="before")
+    @classmethod
+    def _sentence_list(cls, value: Any) -> Any:
+        if value is None:
+            return []
+        return [value] if isinstance(value, int) else value
 
 
 class EdgesDraft(BaseModel):
@@ -215,14 +234,14 @@ class EdgesDraft(BaseModel):
 
 
 class PlanEdge(BaseModel):
-    """A relation edge that passed code validation: two papers of one cluster, the relation and the unit number that
-    carries it in each paper. For `builds_on`, `a` is the later work."""
+    """A relation edge that passed code validation: two papers of one cluster, the relation and the unit numbers that
+    carry it in each paper (at least one each, ascending, so in abstract order). For `builds_on`, `a` is the later work."""
 
     a_paper_id: str
     b_paper_id: str
     relation: str
-    a_unit: Optional[int] = None  # always set on a validated edge (`validate_edges`)
-    b_unit: Optional[int] = None
+    a_units: list[int] = Field(default_factory=list)  # never empty on a validated edge (`validate_edges`)
+    b_units: list[int] = Field(default_factory=list)
 
 
 class ReportEdge(BaseModel):
@@ -234,8 +253,20 @@ class ReportEdge(BaseModel):
     relation: str
     a_paper_id: str
     b_paper_id: str
-    a_unit_id: str
-    b_unit_id: str
+    a_unit_ids: list[str]
+    b_unit_ids: list[str]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _single_unit(cls, data: Any) -> Any:
+        """Reports saved before an edge carried several units hold one `a_unit_id` / `b_unit_id`; it becomes a list of one."""
+        if isinstance(data, dict):
+            data = dict(data)
+            for end in ("a", "b"):
+                single = data.pop(f"{end}_unit_id", None)
+                if single is not None and f"{end}_unit_ids" not in data:
+                    data[f"{end}_unit_ids"] = [single]
+        return data
 
 
 class QueryFrameDraft(BaseModel):

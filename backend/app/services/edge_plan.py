@@ -13,7 +13,7 @@ from app.services.group_plan import GENERAL_CONTEXT_HEADING, MAX_PAPERS_PER_GROU
 
 # Cluster-scoped relation edges for P3 EdgeAgent (DEC-ARCH-36). One LLM call per outline section (a cluster of the
 # paper-similarity graph) returns edges between its papers; code validates them and turns the connected papers into the
-# groups of the group writer. The model returns paper labels, unit numbers (`5l-a`) and a relation name only, so no model
+# groups of the group writer. The model returns paper labels, unit numbers (`5l-c`) and a relation name only, so no model
 # text is ever cited. A relation is also the kind of the group it makes (`RELATIONS`, no mapping). The prompt was run once
 # (DEC-EVAL-26): a changed text invalidates the cache and starts a new comparison.
 EDGE_PLAN_ATTEMPTS = 2  # the first answer plus one repeat when the answer is not readable JSON
@@ -22,8 +22,9 @@ EDGE_MAX_PER_PAPER = 2  # edges kept per cluster = this x the papers of the clus
 EdgeExtractor = Callable[[str], EdgesDraft]  # finished prompt -> parsed answer; synchronous
 
 # Version of the P3 prompt and output (part of the cache key, so it must not change with the prompt text): the model gives
-# the evidence sentence of each end of an edge. The relation-only variant (`5l-b`) was measured and retired (evidence.md 11.7).
-EDGE_PROMPT_VERSION = "5l-a"
+# the evidence sentences of each end of an edge (a set, DEC-ARCH-38). The relation-only variant (`5l-b`) was measured and retired (evidence.md 11.7).
+EDGE_PROMPT_VERSION = "5l-e"
+EDGE_MAX_SENTENCES = 4  # sentences kept per end of an edge (author's decision, DEC-ARCH-38)
 # The writer needs a non-empty `point`; an edge carries none, so a group gets a generic hint without any content claim
 # (the writer treats `point` as a hint and states only what the units assert).
 EDGE_POINT = {
@@ -36,11 +37,15 @@ EDGE_PAIR_RELATIONS = ("conflict", "builds_on")  # not transitive: every edge is
 EDGE_MAX_GROUP = {"alternative": 6}  # papers in one group; the other relations use MAX_PAPERS_PER_GROUP
 
 
-OUTPUT_FORMAT_A = """Also give for each pair "a_sentence" and "b_sentence": the number of one sentence of paper "a" and one sentence of paper "b" that best show the relation. A sentence number belongs to exactly one paper. For "alternative" give the sentence in which each paper states its own approach.
+OUTPUT_FORMAT_A = """Also give for each pair "a_sentences" and "b_sentences": the numbers of the sentences of paper "a" and of paper "b" that together show the relation.
+- Each end must contain at least one valid sentence number ("a_sentences" and "b_sentences" cannot be empty).
+- A number belongs to exactly one paper: all numbers of "a_sentences" come from paper "a", all numbers of "b_sentences" from paper "b".
+- Pick 1 to 4 sentences that state the relation for each paper. Use 1, 2, 3 or 4 as the relation needs; the sentences do not have to follow each other.
+- For "alternative", include the sentence in which each paper states its own approach.
 Output exactly ONE valid JSON object with this schema:
 {
   "edges": [
-    {"a": "<label>", "b": "<label>", "relation": "conflict" | "builds_on" | "support" | "alternative", "a_sentence": <number>, "b_sentence": <number>}
+    {"a": "<label>", "b": "<label>", "relation": "conflict" | "builds_on" | "support" | "alternative", "a_sentences": [<number>, ...], "b_sentences": [<number>, ...]}
   ]
 }"""
 
@@ -92,7 +97,8 @@ Reason silently in these steps and do NOT write the reasoning in the output:
 2. Group the papers by problem. Pairs from different groups get no relation.
 3. For each pair in a group, apply HOW TO DECIDE in order and stop at the first relation that applies.
 4. For "alternative", identify the umbrella and the papers that are its branches; connect them.
-5. Check the cap, that no pair repeats and that every label is one shown.
+5. For each pair, pick 1 to 4 sentences that state the relation for each paper.
+6. Check the cap, that no pair repeats, that every label is one shown and that no end is empty.
 
 ### 6. OUTPUT FORMAT
 <<OUTPUT_FORMAT>>
@@ -104,49 +110,62 @@ Topic: Low-Rank Weight Updates - How are weight updates parameterized as low-ran
 Papers:
 [
   {"label": "R1", "title": "Low-Rank Adaptation of Large Language Models", "year": 2021, "sentences": [
-    {"id": 1, "text": "We freeze the pre-trained weights and inject trainable low-rank matrices into attention layers."},
-    {"id": 2, "text": "This reduces the number of trainable parameters by a factor of 10,000."}]},
+    {"id": 1, "text": "Fine-tuning all parameters of a large language model for every task is costly in memory and storage."},
+    {"id": 2, "text": "We freeze the pre-trained weights and inject trainable low-rank matrices into the attention layers."},
+    {"id": 3, "text": "The number of trainable parameters drops by a factor of 10,000."},
+    {"id": 4, "text": "Quality matches full fine-tuning on three benchmarks."}]},
   {"label": "R2", "title": "Quantized Low-Rank Finetuning of Large Models", "year": 2023, "sentences": [
-    {"id": 3, "text": "We quantize the frozen model to four bits and train low-rank matrices on top of it."},
-    {"id": 4, "text": "Our method fine-tunes a 65B model on a single GPU."}]},
+    {"id": 5, "text": "Fine-tuning large models still needs more GPU memory than most labs have."},
+    {"id": 6, "text": "We quantize the frozen model to four bits and train low-rank matrices on top of it."},
+    {"id": 7, "text": "Our method fine-tunes a 65B model on a single GPU."},
+    {"id": 8, "text": "The resulting models keep the accuracy of 16-bit fine-tuning."}]},
   {"label": "R3", "title": "Low-Rank Structure in Vision Transformers", "year": 2022, "sentences": [
-    {"id": 5, "text": "We show that the attention weights of vision transformers have low rank."},
-    {"id": 6, "text": "We compress them with a fixed truncated decomposition after training."}]},
+    {"id": 9, "text": "Vision transformers are expensive to deploy on small devices."},
+    {"id": 10, "text": "We show that the attention weights of vision transformers have low rank."},
+    {"id": 11, "text": "We compress them with a fixed truncated decomposition after training."},
+    {"id": 12, "text": "The compressed models lose less than one point of accuracy."}]},
   {"label": "R4", "title": "Full Fine-Tuning Scales", "year": 2020, "sentences": [
-    {"id": 7, "text": "We update all parameters of the model on each downstream task."},
-    {"id": 8, "text": "Larger models give higher accuracy on all tasks."}]}
+    {"id": 13, "text": "Adapting a pre-trained model to a downstream task is usually done by fine-tuning."},
+    {"id": 14, "text": "We update all parameters of the model on each downstream task."},
+    {"id": 15, "text": "Larger models give higher accuracy on all tasks."},
+    {"id": 16, "text": "Storing one full copy of the model for each task is the main cost."}]}
 ]
 Answer:
 {
   "edges": [
-    {"a": "R2", "b": "R1", "relation": "builds_on", "a_sentence": 3, "b_sentence": 1},
-    {"a": "R1", "b": "R4", "relation": "alternative", "a_sentence": 1, "b_sentence": 7}
+    {"a": "R2", "b": "R1", "relation": "builds_on", "a_sentences": [6, 7], "b_sentences": [2]},
+    {"a": "R1", "b": "R4", "relation": "alternative", "a_sentences": [2, 3], "b_sentences": [14]}
   ]
 }
-Note: R2 trains low-rank matrices on a frozen model, as R1 does, and adds quantization, so it builds on R1 (R2 is the later paper). R1 and R4 adapt the same models to downstream tasks in different ways (freezing the weights and adding low-rank matrices against updating all of them); neither criticises the other, so they are alternatives, not a conflict. R3 shares only the words "low rank" and studies a different problem (compressing after training), so it has no edge.
+Note: R2 trains low-rank matrices on a frozen model, as R1 does (sentence 2), and adds quantization so that a 65B model fits on one GPU (sentences 6 and 7), so it builds on R1 (R2 is the later paper). R1 and R4 adapt the same models to downstream tasks in different ways (freezing the weights and training small matrices, which saves parameters, against updating all of them); neither criticises the other, so they are alternatives, not a conflict. R3 shares only the words "low rank" and studies a different problem (compressing after training), so it has no edge.
 
-Example 2: Three papers, one shared limitation
+Example 2: Three papers, one shared idea
 Question: How can the annotation cost of object detection be reduced?
 Topic: Training Without Manual Labels - How do methods train detectors without hand-labelled boxes?
 Papers:
 [
   {"label": "R5", "title": "Synthesizing Training Data for Indoor Detection", "year": 2018, "sentences": [
-    {"id": 11, "text": "Manual annotation of bounding boxes is prohibitively expensive for large datasets."},
-    {"id": 12, "text": "We render composite images of known objects on real backgrounds."}]},
+    {"id": 21, "text": "Manual annotation of bounding boxes is prohibitively expensive for large datasets."},
+    {"id": 22, "text": "We render composite images of known objects on real backgrounds."},
+    {"id": 23, "text": "A detector trained only on these images reaches 80% of the accuracy of a fully labelled one."},
+    {"id": 24, "text": "Performance drops when the real scenes contain heavy clutter."}]},
   {"label": "R6", "title": "Self-Supervised Detection with Physics Simulation", "year": 2019, "sentences": [
-    {"id": 13, "text": "Labeling objects for detection requires a large amount of manual effort."},
-    {"id": 14, "text": "A robot interacts with objects and labels them from a physics simulation."}]},
+    {"id": 26, "text": "Labeling objects for detection requires a large amount of manual effort."},
+    {"id": 27, "text": "A robot interacts with objects and labels them from a physics simulation."},
+    {"id": 28, "text": "Detectors trained on these labels reach 85% of the accuracy of a fully labelled one."},
+    {"id": 29, "text": "The method needs a fixed workspace."}]},
   {"label": "R7", "title": "A Localization Loss for Detectors", "year": 2017, "sentences": [
-    {"id": 15, "text": "We propose a new loss that improves the localization accuracy of detectors."},
-    {"id": 16, "text": "It adds 2 points of mean average precision on COCO."}]}
+    {"id": 31, "text": "The localization accuracy of detectors is still limited at strict overlap thresholds."},
+    {"id": 32, "text": "We propose a new loss that improves the localization accuracy of detectors."},
+    {"id": 33, "text": "It adds 2 points of mean average precision on COCO."}]}
 ]
 Answer:
 {
   "edges": [
-    {"a": "R5", "b": "R6", "relation": "support", "a_sentence": 11, "b_sentence": 13}
+    {"a": "R5", "b": "R6", "relation": "support", "a_sentences": [21, 23], "b_sentences": [26, 28]}
   ]
 }
-Note: both papers state the same limitation (labeling is costly), so one sentence is true for both, which makes the pair a "support". R7 studies detection but states no shared idea and addresses a different problem (a loss), so it has no edge.
+Note: both papers state the same limitation (labeling is costly) and the same finding (labels produced without hand annotation reach most of the accuracy of a fully labelled detector), so one specific sentence is true for both, which makes the pair a "support". The two sentences of each paper together carry the shared idea. R7 studies detection but states no shared idea and addresses a different problem (a loss), so it has no edge.
 
 Example 3: An alternative family of three
 Question: How can the cost of attention be reduced for long inputs?
@@ -154,23 +173,28 @@ Topic: Efficient Attention - Which routes reduce the cost of self-attention?
 Papers:
 [
   {"label": "R8", "title": "Local Window Attention", "year": 2020, "sentences": [
-    {"id": 21, "text": "We reduce the cost of self-attention by restricting each token to a fixed local window."},
-    {"id": 22, "text": "Tokens outside the window are ignored."}]},
+    {"id": 41, "text": "Self-attention costs time and memory that grow quadratically with the input length."},
+    {"id": 42, "text": "We reduce the cost by restricting each token to a fixed local window."},
+    {"id": 43, "text": "Tokens outside the window are ignored."},
+    {"id": 44, "text": "The model processes inputs of 16k tokens on one GPU."}]},
   {"label": "R9", "title": "Low-Rank Attention", "year": 2020, "sentences": [
-    {"id": 23, "text": "We approximate the attention matrix with a low-rank projection to reduce its cost."},
-    {"id": 24, "text": "The projection size is fixed in advance."}]},
+    {"id": 45, "text": "The cost of attention limits the length of inputs that transformers can process."},
+    {"id": 46, "text": "We approximate the attention matrix with a low-rank projection to reduce its cost."},
+    {"id": 47, "text": "The projection size is fixed in advance."},
+    {"id": 48, "text": "Accuracy stays within one point of full attention on classification tasks."}]},
   {"label": "R10", "title": "Kernelized Attention", "year": 2021, "sentences": [
-    {"id": 25, "text": "We replace the softmax with a kernel feature map so that attention is computed in linear time."},
-    {"id": 26, "text": "This lets the model process much longer inputs."}]}
+    {"id": 49, "text": "Attention is computed over all pairs of tokens, which is slow for long documents."},
+    {"id": 50, "text": "We replace the softmax with a kernel feature map so that attention is computed in linear time."},
+    {"id": 51, "text": "We evaluate on language modelling and speech."}]}
 ]
 Answer:
 {
   "edges": [
-    {"a": "R8", "b": "R9", "relation": "alternative", "a_sentence": 21, "b_sentence": 23},
-    {"a": "R9", "b": "R10", "relation": "alternative", "a_sentence": 23, "b_sentence": 25}
+    {"a": "R8", "b": "R9", "relation": "alternative", "a_sentences": [42, 44], "b_sentences": [46, 48]},
+    {"a": "R9", "b": "R10", "relation": "alternative", "a_sentences": [46], "b_sentences": [50]}
   ]
 }
-Note: the umbrella is reducing the cost of attention; each paper takes its own route (a local window, a low-rank projection, a kernel feature map). Two pairs connect the family of three.
+Note: the umbrella is reducing the cost of attention; each paper takes its own route (a local window, a low-rank projection, a kernel feature map). Two pairs connect the family of three. For R8 and R9 the sentences that state the route and its result are given; they do not have to be next to each other (42 and 44, 46 and 48). For R9 and R10 the sentence that states the route is enough.
 
 Example 4: Two papers in conflict
 Question: Does more pre-training data make models more robust?
@@ -178,19 +202,23 @@ Topic: Pre-training Data and Robustness - How does the amount of pre-training da
 Papers:
 [
   {"label": "R11", "title": "Pre-training Data Scale and Robustness", "year": 2019, "sentences": [
-    {"id": 31, "text": "We study how the amount of pre-training data affects robustness."},
-    {"id": 32, "text": "More pre-training data consistently improves robustness to distribution shift."}]},
+    {"id": 61, "text": "Robustness to distribution shift is a central concern for deployed models."},
+    {"id": 62, "text": "We study how the amount of pre-training data affects robustness."},
+    {"id": 63, "text": "More pre-training data consistently improves robustness to distribution shift."},
+    {"id": 64, "text": "The effect holds on five image benchmarks."}]},
   {"label": "R12", "title": "Scale Is Not Enough for Robustness", "year": 2021, "sentences": [
-    {"id": 33, "text": "We revisit the effect of pre-training scale on robustness."},
-    {"id": 34, "text": "Larger pre-training sets do not improve robustness to distribution shift."}]}
+    {"id": 65, "text": "Several works report that more pre-training data improves robustness."},
+    {"id": 66, "text": "We revisit that claim under natural distribution shift."},
+    {"id": 67, "text": "We find that the gains hold only for small synthetic shifts."},
+    {"id": 68, "text": "Under natural shift, robustness does not improve with more data."}]}
 ]
 Answer:
 {
   "edges": [
-    {"a": "R11", "b": "R12", "relation": "conflict", "a_sentence": 32, "b_sentence": 34}
+    {"a": "R11", "b": "R12", "relation": "conflict", "a_sentences": [63], "b_sentences": [67, 68]}
   ]
 }
-Note: the two papers report opposite findings on the same question, so the pair is a "conflict".
+Note: the two papers report opposite findings on the same question, so the pair is a "conflict". R11 states its finding in one sentence (63); R12 states its opposite finding in two (67 and 68: the gains are limited to synthetic shifts and are absent under natural shift).
 
 Example 5: No related pair
 Question: How do language models handle long inputs?
@@ -198,9 +226,13 @@ Topic: Long-Context Models - How do models extend the context window?
 Papers:
 [
   {"label": "R13", "title": "Sparse Attention for Long Sequences", "year": 2020, "sentences": [
-    {"id": 41, "text": "We restrict each token to attend to a fixed local window plus a few global tokens."}]},
+    {"id": 71, "text": "Dense attention is too slow for long sequences."},
+    {"id": 72, "text": "We restrict each token to attend to a fixed local window plus a few global tokens."},
+    {"id": 73, "text": "The model handles sequences of 8k tokens."}]},
   {"label": "R14", "title": "A Benchmark of Reading Comprehension", "year": 2021, "sentences": [
-    {"id": 42, "text": "We release a dataset of questions over long narratives."}]}
+    {"id": 74, "text": "Existing reading datasets contain short passages."},
+    {"id": 75, "text": "We release a dataset of questions over long narratives."},
+    {"id": 76, "text": "Human readers answer 90% of the questions correctly."}]}
 ]
 Answer:
 {
@@ -243,6 +275,13 @@ def render_edge_prompt(question: str, topic: str, cards: list[dict], max_edges: 
     )
 
 
+def _own_numbers(numbers: list[int], paper_id: str, owner_of_number: dict[int, str]) -> list[int]:
+    """The first `EDGE_MAX_SENTENCES` distinct numbers of `numbers` (in the model's order) that exist and belong to
+    `paper_id`, ascending (abstract order). No adjacency rule."""
+    own = list(dict.fromkeys(number for number in numbers if owner_of_number.get(number) == paper_id))
+    return sorted(own[:EDGE_MAX_SENTENCES])
+
+
 def validate_edges(
     draft: EdgesDraft,
     paper_of_label: dict[str, str],
@@ -276,18 +315,25 @@ def validate_edges(
             warnings.append(f"Edge {position}: both ends are {a_label}; dropped.")
             continue
         a_paper, b_paper = paper_of_label[a_label], paper_of_label[b_label]
-        if owner_of_number.get(raw.a_sentence) != a_paper or owner_of_number.get(raw.b_sentence) != b_paper:
-            warnings.append(f"Edge {position}: a sentence number is unknown or not from its paper; dropped.")
+        a_units = _own_numbers(raw.a_sentences, a_paper, owner_of_number)
+        b_units = _own_numbers(raw.b_sentences, b_paper, owner_of_number)
+        foreign = [n for n in (*raw.a_sentences, *raw.b_sentences) if owner_of_number.get(n) not in (a_paper, b_paper)]
+        wrong_end = [n for n in raw.a_sentences if owner_of_number.get(n) == b_paper] + [n for n in raw.b_sentences if owner_of_number.get(n) == a_paper]
+        if foreign or wrong_end:
+            warnings.append(f"Edge {position}: a sentence number is unknown or not from its paper; that number was left out.")
+        if len(set(n for n in raw.a_sentences if owner_of_number.get(n) == a_paper)) > EDGE_MAX_SENTENCES or len(set(n for n in raw.b_sentences if owner_of_number.get(n) == b_paper)) > EDGE_MAX_SENTENCES:
+            warnings.append(f"Edge {position}: more than {EDGE_MAX_SENTENCES} sentences for an end; kept the first {EDGE_MAX_SENTENCES}.")
+        if not a_units or not b_units:
+            warnings.append(f"Edge {position}: an end has no valid sentence number; dropped.")
             continue
-        a_unit, b_unit = raw.a_sentence, raw.b_sentence
         if relation == "builds_on":
             if years.get(a_paper) is not None and years.get(b_paper) is not None and years[a_paper] < years[b_paper]:
                 warnings.append(f"Edge {position}: builds_on points to a later paper; dropped.")
                 continue
         elif label_rank[a_label] > label_rank[b_label]:
-            a_paper, b_paper, a_unit, b_unit = b_paper, a_paper, b_unit, a_unit
+            a_paper, b_paper, a_units, b_units = b_paper, a_paper, b_units, a_units
         pair = frozenset((a_paper, b_paper))
-        edge = PlanEdge(a_paper_id=a_paper, b_paper_id=b_paper, relation=relation, a_unit=a_unit, b_unit=b_unit)
+        edge = PlanEdge(a_paper_id=a_paper, b_paper_id=b_paper, relation=relation, a_units=a_units, b_units=b_units)
         if pair in seen:
             earlier = seen[pair]
             if priority[relation] < priority[kept[earlier].relation]:
@@ -320,7 +366,8 @@ def edges_to_group_draft(
     def group_units(group_edges: list[PlanEdge]) -> list[int]:
         numbers: set[int] = set()
         for edge in group_edges:
-            numbers.update((edge.a_unit, edge.b_unit))
+            numbers.update(edge.a_units)
+            numbers.update(edge.b_units)
         return sorted(numbers)
 
     for relation in RELATIONS:
@@ -373,7 +420,7 @@ def _llm_extractor(settings: Settings, raw_log: Optional[list[dict]] = None) -> 
     return extract
 
 
-def _cache_key(model: str, prompt: str, version: str = "5l-a") -> str:
+def _cache_key(model: str, prompt: str, version: str = EDGE_PROMPT_VERSION) -> str:
     return hashlib.sha1(f"edges-{version}|{model}|{prompt}".encode("utf-8")).hexdigest()
 
 
@@ -384,7 +431,7 @@ def _load_cached(path: Optional[str], key: str) -> Optional[EdgesDraft]:
     return EdgesDraft.model_validate(record["draft"]) if record else None
 
 
-def _store_cached(path: Optional[str], key: str, model: str, draft: EdgesDraft, version: str = "5l-a") -> None:
+def _store_cached(path: Optional[str], key: str, model: str, draft: EdgesDraft, version: str = EDGE_PROMPT_VERSION) -> None:
     if not path:
         return
     target = Path(path)
@@ -405,14 +452,18 @@ def report_edges(edge_log: list[dict], int_map: dict[str, str]) -> list[ReportEd
     """The validated edges of an `edge_planner` log as report edges: unit numbers of this run's cards mapped back to unit ids
     by `int_map` (`build_unit_cards`), in cluster order. Records without edges (no outline, group warnings) add nothing."""
 
+    def numbers(pair: dict, end: str) -> list[int]:
+        """The unit numbers of one end; edge logs written before an end carried several hold a single `a_unit` / `b_unit`."""
+        return pair.get(f"{end}_units") or [pair[f"{end}_unit"]]
+
     return [
         ReportEdge(
             section=record["section"],
             relation=pair["relation"],
             a_paper_id=pair["a_paper_id"],
             b_paper_id=pair["b_paper_id"],
-            a_unit_id=int_map[str(pair["a_unit"])],
-            b_unit_id=int_map[str(pair["b_unit"])],
+            a_unit_ids=[int_map[str(number)] for number in numbers(pair, "a")],
+            b_unit_ids=[int_map[str(number)] for number in numbers(pair, "b")],
         )
         for record in edge_log
         if record.get("section") is not None

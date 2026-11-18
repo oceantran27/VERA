@@ -22,7 +22,7 @@ from app.models import (
 from app.services.query_frame_prompts import ASPECT_WRITER_HINT
 from app.utils.sentence_tokenizer import extract_citation_labels
 
-GROUP_WRITER_PROMPT_VERSION = "v9"  # v9: no sentence templates, no ban on contrastive connectives, four examples (support, alternative, split, single)
+GROUP_WRITER_PROMPT_VERSION = "v10"  # v10 = v9 plus: units of one paper may be several and not adjacent; no causal or sequential link between two papers (DEC-ARCH-38)
 GENERAL_CONTEXT_HEADING = "General context"  # heading of a planned sentence whose papers belong to no outline section
 GENERAL_CONTEXT_DEFINITION = "Papers that fit no thematic section."
 MAX_PAPERS_PER_GROUP = 5  # DEC-EVAL-21: 90th percentile of papers per multi-cited sentence in the human text (dev targets)
@@ -49,7 +49,7 @@ Write exactly one coherent, scholarly Related Work sentence for each item of the
        - `label`: Citation identifier (e.g., "R1", "R2").
        - `title`: Paper title.
        - `year`: (optional) Publication year.
-       - `units`: List of sentence units from the paper's abstract. Each unit is one original abstract sentence of the paper, verbatim, so it can be anaphoric or incomplete; what a paper asserts is only what its unit `text` says. Each unit has:
+       - `units`: List of sentence units from the paper's abstract, in the order of the abstract; a paper may have several units and they need not be adjacent. Each unit is one original abstract sentence of the paper, verbatim, so it can be anaphoric or incomplete; what a paper asserts is only what its unit `text` says. Each unit has:
          - `id`: Global unit number assigned by code (e.g., 1, 2, ...); these are the numbers to list in `unit_ids`.
          - `role`: Always "OTHER" (no rhetorical role is assigned).
          - `text`: Proposition statement.
@@ -84,6 +84,7 @@ DON'T:
 5. [NO Citation Leakage]: NEVER cite a paper that is not explicitly listed in the current item's `papers` array, and never cite a paper you listed in `omitted`.
 6. [NO Speculative Additions]: Do NOT invent research gaps, future directions, limitations, subjective evaluations, or benchmark numbers that are absent from the units.
 7. [NO Invented Improvement Claims]: NEVER state that one paper resolves a limitation of, or improves on, another paper unless that paper's own units say so.
+8. [NO Cross-Paper Link]: NEVER join statements of two papers by a causal or sequential link ("which leads to", "therefore", "as a result", "then") unless a unit itself says so. Papers that are listed together are not causes of one another.
 
 ### 5. CHAIN OF THOUGHT (Internal Verification)
 Execute the following 5-step verification process internally for each planned item before producing the output:
@@ -297,7 +298,7 @@ Plan:
 """
 
 
-GROUP_WRITER_PROMPT_ASPECT_VERSION = "v9-aspect"  # v9 plus the aspect rule of DEC-ARCH-37; `GROUP_WRITER_PROMPT` itself is not edited
+GROUP_WRITER_PROMPT_ASPECT_VERSION = "v10-aspect"  # v10 plus the aspect rule of DEC-ARCH-37; `GROUP_WRITER_PROMPT` itself is not edited
 _STOP_CONDITION = "### 8. STOP CONDITION"
 assert _STOP_CONDITION in GROUP_WRITER_PROMPT, "the aspect rule is inserted before this heading"
 GROUP_WRITER_PROMPT_ASPECT = GROUP_WRITER_PROMPT.replace(_STOP_CONDITION, ASPECT_WRITER_HINT + _STOP_CONDITION, 1)

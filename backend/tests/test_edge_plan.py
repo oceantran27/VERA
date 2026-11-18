@@ -77,8 +77,8 @@ def _edge(case: Case, a_paper: str, b_paper: str, relation: str = "support", **o
         "a": case.label_of[a_paper],
         "b": case.label_of[b_paper],
         "relation": relation,
-        "a_sentence": case.first_unit(a_paper),
-        "b_sentence": case.first_unit(b_paper),
+        "a_sentences": [case.first_unit(a_paper)],
+        "b_sentences": [case.first_unit(b_paper)],
     }
     fields.update(override)
     return EdgeDraft(**fields)
@@ -132,7 +132,41 @@ def test_a_clean_edge_is_kept_and_symmetric_edges_follow_label_order(cases) -> N
             kept, warnings = _validate(case, section, [_edge(case, high, low, "conflict")])
             assert warnings == []
             assert (kept[0].a_paper_id, kept[0].b_paper_id) == (low, high)
-            assert (kept[0].a_unit, kept[0].b_unit) == (case.first_unit(low), case.first_unit(high))
+            assert (kept[0].a_units, kept[0].b_units) == ([case.first_unit(low)], [case.first_unit(high)])
+
+
+def _units_of(case: Case, paper_id: str) -> list[int]:
+    return sorted(number for number, owner in case.paper_of_number.items() if owner == paper_id)
+
+
+def test_an_end_may_cite_up_to_four_sentences_without_adjacency_and_the_rest_is_cut(cases) -> None:
+    case = next(c for c in cases if any(len(_units_of(c, p)) >= 5 for s in c.clusters() for p in s.paper_ids[:2]))
+    section = next(s for s in case.clusters() if any(len(_units_of(case, p)) >= 5 for p in s.paper_ids[:2]))
+    a, b = next((x, y) for x, y in ((_pair(case, section)), _pair(case, section)[::-1]) if len(_units_of(case, x)) >= 5)
+    a_all, b_all = _units_of(case, a), _units_of(case, b)
+    kept, warnings = _validate(case, section, [_edge(case, a, b, a_sentences=a_all[:4][::-1] + a_all[:1], b_sentences=b_all[:1])])
+    assert warnings == []
+    assert kept[0].a_units == a_all[:4]  # ascending, no repeats
+    kept, warnings = _validate(case, section, [_edge(case, a, b, a_sentences=a_all[:5], b_sentences=b_all[:1])])
+    assert kept[0].a_units == a_all[:4] and "kept the first 4" in warnings[0]
+    kept, _ = _validate(case, section, [_edge(case, a, b, a_sentences=[a_all[0], a_all[2]], b_sentences=b_all[::2][:4])])
+    assert kept[0].a_units == [a_all[0], a_all[2]]  # a gap is allowed
+
+
+def test_a_wrong_number_is_left_out_and_an_end_without_a_valid_number_drops_the_edge(cases) -> None:
+    case = cases[0]
+    section = case.clusters()[0]
+    a, b = _pair(case, section)
+    own, other = case.first_unit(a), case.first_unit(b)
+    kept, warnings = _validate(case, section, [_edge(case, a, b, a_sentences=[own, other, 10_000])])
+    assert kept[0].a_units == [own] and "left out" in warnings[0]
+    kept, warnings = _validate(case, section, [_edge(case, a, b, a_sentences=[])])
+    assert kept == [] and "no valid sentence number" in warnings[-1]
+
+
+def test_an_edge_draft_still_reads_the_single_sentence_shape() -> None:
+    draft = EdgesDraft.model_validate([{"a": "R1", "b": "R2", "relation": "support", "a_sentence": 4, "b_sentence": 9}])
+    assert (draft.edges[0].a_sentences, draft.edges[0].b_sentences) == ([4], [9])
 
 
 def test_none_is_dropped_silently_and_other_faults_are_dropped_with_a_warning(cases) -> None:
@@ -145,9 +179,9 @@ def test_none_is_dropped_silently_and_other_faults_are_dropped_with_a_warning(ca
     assert kept == [] and "unknown relation" in warnings[0]
     kept, warnings = _validate(case, section, [_edge(case, a, a)])
     assert kept == [] and "both ends" in warnings[0]
-    kept, warnings = _validate(case, section, [_edge(case, a, b, a_sentence=case.first_unit(b))])  # a sentence of the other paper
+    kept, warnings = _validate(case, section, [_edge(case, a, b, a_sentences=[case.first_unit(b)])])  # a sentence of the other paper
     assert kept == [] and "sentence number" in warnings[0]
-    kept, warnings = _validate(case, section, [_edge(case, a, b, b_sentence=10_000)])
+    kept, warnings = _validate(case, section, [_edge(case, a, b, b_sentences=[10_000])])
     assert kept == [] and "sentence number" in warnings[0]
     kept, warnings = _validate(case, section, [_edge(case, a, b, a="R999")])
     assert kept == [] and "not a paper of the cluster" in warnings[0]
@@ -395,7 +429,7 @@ def test_a_draft_computed_ahead_gives_the_writer_the_same_plan_as_the_inline_pla
     assert from_draft == writer_prompt(planner)
 
 
-# --- the five-label edge step (prompt version 5l-a) -------------------------------------------------------------------
+# --- the five-label edge step (prompt version 5l-e) -------------------------------------------------------------------
 def _validate_edges(case: Case, section, edges: list[EdgeDraft], max_edges: int = 99):
     labels = {card["label"]: case.paper_of_label[card["label"]] for card in case.section_cards(section)}
     return validate_edges(EdgesDraft(edges=edges), labels, case.paper_of_number, case.years, max_edges)
@@ -606,7 +640,9 @@ def test_report_edges_map_unit_numbers_back_to_the_unit_ids_of_their_papers(case
         sections = {section.name for section in case.outline.sections}
         for edge in edges:
             assert edge.relation in RELATIONS and edge.section in sections
-            assert (edge.a_paper_id, edge.a_unit_id) in unit_ids and (edge.b_paper_id, edge.b_unit_id) in unit_ids
+            assert edge.a_unit_ids and edge.b_unit_ids
+            assert all((edge.a_paper_id, u) in unit_ids for u in edge.a_unit_ids)
+            assert all((edge.b_paper_id, u) in unit_ids for u in edge.b_unit_ids)
             assert edge.a_paper_id != edge.b_paper_id
 
 

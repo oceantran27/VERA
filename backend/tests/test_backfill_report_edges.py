@@ -41,7 +41,11 @@ def test_dry_run_changes_nothing_and_write_fills_only_the_edges(tmp_path):
         new = store.get(report_id)
         assert new.model_dump(exclude={"edges"}) == old.model_dump(exclude={"edges"})  # text, trace, units, dates unchanged
         units = {(u.paper_id, u.unit_id) for u in new.units}
-        assert all((e.a_paper_id, e.a_unit_id) in units and (e.b_paper_id, e.b_unit_id) in units for e in new.edges)
+        assert all(
+            e.a_unit_ids and e.b_unit_ids
+            and all((e.a_paper_id, u) in units for u in e.a_unit_ids) and all((e.b_paper_id, u) in units for u in e.b_unit_ids)
+            for e in new.edges
+        )
 
     again = backfill(db, write=True)  # a second run leaves the filled reports alone
     assert again["filled"] == 0 and again["has_edges"] == len(before) - again["no_edge_log"]

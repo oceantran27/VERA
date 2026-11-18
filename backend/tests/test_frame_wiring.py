@@ -208,7 +208,7 @@ def test_writer_gets_the_aspect_rule_and_item_aspects_only_with_a_matrix(report)
     seen: list[str] = []
     plain = write_group_plan_draft(report.question, report.outline, report.papers, report.units, settings, planner=planner, writer=_writer(seen))
     assert seen[0].split("### INPUT")[0] == GROUP_WRITER_PROMPT.split("### INPUT")[0] and "7b" not in seen[0]
-    assert plain.diagnostics["group_writer_prompt_version"] == "v9" and "item_aspects" not in plain.diagnostics
+    assert plain.diagnostics["group_writer_prompt_version"] == "v10" and "item_aspects" not in plain.diagnostics
 
     _, matrix = _matrix(report, first_two)
     seen.clear()
@@ -217,7 +217,7 @@ def test_writer_gets_the_aspect_rule_and_item_aspects_only_with_a_matrix(report)
     assert seen[0].split("### INPUT")[0] == GROUP_WRITER_PROMPT_ASPECT.split("### INPUT")[0] and "### 7b" in seen[0]
     assert [e.get("aspects") for e in plan if e["kind"] == "support"] == [["topic"]]
     assert all("aspects" not in e for e in plan if e["kind"] != "support")
-    assert aspect.diagnostics["group_writer_prompt_version"] == "v9-aspect" and aspect.diagnostics["item_aspects"]
+    assert aspect.diagnostics["group_writer_prompt_version"] == "v10-aspect" and aspect.diagnostics["item_aspects"]
 
 
 def test_the_v9_prompt_is_unchanged_by_the_aspect_rule():
@@ -283,7 +283,7 @@ def test_vera_q_runs_the_frame_between_units_and_outline(report, tmp_path):
     assert outline_calls == [{"aspects": ["topic", "method"]}] and builder_calls == [report.question]
     assert [a.label for a in result.query_frame.aspects] == ["topic", "method"] and result.aspect_matrix
     assert result.presentation is not None and result.writer_diagnostics["frame_prompt_versions"]["a"] == "a0-draft"
-    assert result.writer_diagnostics["group_writer_prompt_version"] == "v9-aspect"
+    assert result.writer_diagnostics["group_writer_prompt_version"] == "v10-aspect"
 
 
 def _matrix_frame(report):
@@ -296,7 +296,7 @@ def test_other_arms_keep_five_agents_and_no_frame(report, tmp_path):
     result, agents = _run(_pipeline(report, tmp_path, [], outline_calls), report)
     assert agents == ["SearchAgent", "UnitAgent", "OutlineAgent", "EdgeAgent", "WriterAgent"]
     assert outline_calls == [{}] and result.query_frame is None and result.aspect_matrix == [] and result.presentation is None
-    assert result.writer_diagnostics["group_writer_prompt_version"] == "v9"
+    assert result.writer_diagnostics["group_writer_prompt_version"] == "v10"
 
 
 def test_a_failing_frame_step_stops_the_run(report, tmp_path):
