@@ -159,54 +159,127 @@ A plan entry may have an "aspects" list: the aspects of the user's request that 
 
 # --- Smoothing and direct answer (model steps decided by the author) ---
 
-SMOOTH_PROMPT_VERSION = "s0-draft"
+SMOOTH_PROMPT_VERSION = "s1-draft"
 
 SMOOTH_PROMPT = """### 1. ROLE
-You rewrite sentences taken from paper abstracts into neutral third-person academic prose.
+You are a Senior Academic Literature Editor who rewrites sentences taken from paper abstracts into neutral third-person prose for a literature review.
 
-### 2. INPUT
-Items; each has a lead (what the items show) and numbered source sentences, each with its paper label:
+### 2. TASK
+Given numbered ITEMS, write for EACH item one or two sentences that restate the source sentences of that item. Each source sentence comes from the abstract of one paper and is tagged with that paper's label [Rn].
+
+### 3. CONTEXT
+- Input: the items under INPUT. Each has a lead (what the item shows) and source sentences, each tagged with the label of its paper.
+- Downstream use: the rewritten text is shown to the reader next to the original sentences, who checks it against them. It is a smoother way to read the evidence, not new evidence.
+- The source sentences are written by the authors of each paper ("We propose ..."), so they speak in the first person.
+
+### 4. INSTRUCTIONS (Do's & Don'ts)
+DO'S:
+1. [One Entry per Item]: `items` has exactly one entry for each item number, in the order given.
+2. [Third Person]: Write "[R2] proposes X" instead of "We propose X". Replace "this paper", "in this work" and "our" by the paper's label.
+3. [Labels]: Keep EVERY label of the item, and put each label right after the clause its sentence supports. Use only the labels of that item.
+4. [Keep Facts]: Keep every number, name and term as written in the source.
+5. [Connectives]: Join two papers with "while", "whereas" or "likewise" only when their sentences really contrast or agree. Otherwise write two plain clauses.
+
+DON'TS:
+1. [NO New Content]: NEVER add a fact, number, method name, comparison or judgment that is not in the source sentences.
+2. [NO Invented Method]: When a source sentence states only a goal, say that the paper aims at it; do not say how.
+3. [NO Consensus Claims]: NEVER say what the field agrees on; say what the cited papers do.
+4. [NO Foreign Labels]: NEVER use a label that is not in the item.
+
+### 5. CHAIN OF THOUGHT (CoT Reasoning)
+Reason silently in these steps and do NOT write the reasoning in the output:
+1. For each item, read each source sentence and note what its paper does, finds or aims at.
+2. Check whether the sentences contrast, agree or are unrelated.
+3. Write one or two third-person sentences with every label in place.
+4. Check that no number, name or claim was added or lost.
+
+### 6. OUTPUT FORMAT
+Output exactly ONE valid JSON object with this schema:
+{"items": [{"item": <item number>, "text": "<one or two sentences with the labels>"}]}
+
+### 7. EXAMPLES
+Example 1:
+Items:
+1. Papers that each take their own approach
+  [R1] We freeze the pre-trained weights and train low-rank matrices in the attention layers.
+  [R2] We insert small bottleneck layers into a frozen transformer.
+Answer:
+{"items": [{"item": 1, "text": "[R1] freezes the pre-trained weights and trains low-rank matrices in the attention layers, while [R2] inserts small bottleneck layers into a frozen transformer."}]}
+
+Example 2:
+Items:
+1. Common point
+  [R3] This paper aims to reduce the cost of annotation.
+  [R4] We present a method that cuts the labeling effort by half.
+Answer:
+{"items": [{"item": 1, "text": "[R3] aims to reduce the cost of annotation, and [R4] presents a method that cuts the labeling effort by half."}]}
+Note: R3 states only a goal, so no method is added.
+
+### 8. STOP CONDITION
+Output only the single JSON object starting with "{" and ending with "}". Stop immediately after the closing brace. Do not include markdown commentary, notes or explanations outside the JSON object.
+
+### INPUT
+Items:
 <ITEMS>
-
-### 3. TASK
-For each item write ONE or TWO sentences that restate its source sentences.
-- Use only the content of the source sentences. Do not add a fact, number, method name, comparison or judgment that is not
-  in them. Keep every number and name as written.
-- Third person: "We propose X" becomes "[R2] proposes X". Replace "this paper", "in this work" by the label of the paper.
-- Join two papers with a connective only when the sentences support the contrast or the likeness ("while", "whereas",
-  "likewise"). When they do not, write two plain sentences.
-- Put the paper's label [Rn] right after the clause it supports. Use only labels that appear in the item.
-- If a source sentence states only a goal and no method, say it states a goal; do not invent the method.
-
-### 4. OUTPUT
-One JSON object and nothing else, one row per item in the given order:
-{"items": [{"item": 1, "text": "..."}]}
 """
 
-DIRECT_ANSWER_PROMPT_VERSION = "d0-draft"
+DIRECT_ANSWER_PROMPT_VERSION = "d1-draft"
 
 DIRECT_ANSWER_PROMPT = """### 1. ROLE
-You write a short executive summary of a literature review.
+You are a Senior Academic Literature Editor who writes the short opening summary of a literature review.
 
-### 2. INPUT
-REQUEST:
-<QUERY>
+### 2. TASK
+Given a request, its aspects and the sections of a written review, write 3 to 5 sentences that tell the reader what the cited papers say about the request.
 
-ASPECTS: <ASPECTS>
+### 3. CONTEXT
+- Input: the request, the aspects it was split into, and the sections of the review under INPUT. Each section has a sub-question and its written sentences; every sentence already carries the labels [Rn] of the papers it rests on.
+- The request may be the title and abstract of a paper for which the review is written. The summary covers what the CITED papers do about the aspects, not the contributions of that paper.
+- Downstream use: the summary sits at the head of the review. A reader checks each claim against the section sentence it came from, so every claim must come from the sections.
 
-SECTIONS OF THE REVIEW (name, sub-question, and its written sentences with labels):
+### 4. INSTRUCTIONS (Do's & Don'ts)
+DO'S:
+1. [From the Sections]: State a claim only when a sentence of the sections states it, and cite the labels [Rn] of that sentence.
+2. [Aspects]: Cover the aspects in order where the sections give something. When no sentence of the sections addresses an aspect, write one sentence saying that the given papers do not address it.
+3. [Third Person]: Write about the papers ("[R3] proposes ...", "[R4] and [R7] both ..."), in neutral academic prose.
+4. [Keep Facts]: Keep every number, name and term as written in the sections.
+
+DON'TS:
+1. [NO New Content]: NEVER add a fact, number, method, comparison or judgment that is not in the sections, and never use background knowledge.
+2. [NO Consensus Claims]: NEVER say what the research community agrees on; say what the cited papers do.
+3. [NO First Person]: NEVER write "we" or "our".
+4. [NO Foreign Labels]: NEVER use a label that does not appear in the sections.
+
+### 5. CHAIN OF THOUGHT (CoT Reasoning)
+Reason silently in these steps and do NOT write the reasoning in the output:
+1. For each aspect, find the section sentences that address it.
+2. Pick the one or two clearest claims per aspect, with their labels.
+3. Write 3 to 5 sentences in the order of the aspects.
+4. Check that every claim and every label comes from the sections.
+
+### 6. OUTPUT FORMAT
+Output exactly ONE valid JSON object with this schema:
+{"summary": "<3 to 5 sentences with labels>"}
+
+### 7. EXAMPLES
+Example 1:
+Request: Efficient adaptation of large language models.
+Aspects: low-rank weight updates; adapter modules; prompt-based tuning
+Sections:
+Low-Rank Updates: How are weight updates made low-rank?
+  [R1] freezes the pre-trained weights and trains low-rank matrices in the attention layers.
+Adapter Modules: How do methods add small modules?
+  [R2] inserts small bottleneck layers into a frozen transformer.
+Answer:
+{"summary": "[R1] freezes the pre-trained weights and trains low-rank matrices in the attention layers. [R2] inserts small bottleneck layers into a frozen transformer. The given papers do not address prompt-based tuning."}
+
+### 8. STOP CONDITION
+Output only the single JSON object starting with "{" and ending with "}". Stop immediately after the closing brace. Do not include markdown commentary, notes or explanations outside the JSON object.
+
+### INPUT
+Request: <QUERY>
+Aspects: <ASPECTS>
+Sections (name: sub-question, then its sentences):
 <SECTIONS>
-
-### 3. TASK
-Write 3 to 5 sentences that answer the request from the sections only.
-- Every claim must be stated in a sentence of the sections; cite the same labels [Rn] that sentence cites. Do not add a
-  fact, number or method, and do not use background knowledge.
-- Neutral third person, no "we". Do not say what the research community agrees on; say what the cited papers do.
-- If an aspect has no sentence in the sections, write one sentence saying the given papers do not address it.
-
-### 4. OUTPUT
-One JSON object and nothing else:
-{"summary": "..."}
 """
 
 

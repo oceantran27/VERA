@@ -16,19 +16,29 @@ from app.llm import complete_text, parse_json_payload
 from app.models import (
     AspectEvidence,
     AspectMatrixDraft,
+    DirectAnswer,
+    DirectAnswerDraft,
     Paper,
     QueryFrame,
     QueryFrameDraft,
+    ResearchReport,
     SentenceUnit,
+    SmoothDraft,
+    SmoothedItem,
 )
-from app.services.query_frame import build_frame, build_matrix, frame_faults, matrix_faults, over_cap
+from app.services.query_frame import build_frame, build_matrix, build_presentation, frame_faults, matrix_faults, over_cap
 from app.services.query_frame_prompts import (
     A_PROMPT_VERSION,
+    DIRECT_ANSWER_PROMPT_VERSION,
+    SMOOTH_PROMPT_VERSION,
     Q_MERGE_PROMPT_VERSION,
     Q_PROMPT_VERSION,
     build_a_prompt,
     build_q_merge_prompt,
+    build_direct_answer_prompt,
     build_q_prompt,
+    build_smooth_prompt,
+    smoothing_items,
 )
 
 FRAME_ATTEMPTS = 2
@@ -154,3 +164,39 @@ def frame_for_pipeline(question: str, units: list[SentenceUnit], papers: list[Pa
     """Q then A, cached in `settings.frame_cache_path`."""
     frame = extract_query_frame(question, settings, settings.frame_cache_path)
     return frame, build_aspect_matrix_step(frame, units, papers, settings, settings.frame_cache_path)
+
+
+def smooth_presentation(report: ResearchReport, settings: Settings, cache_path: Optional[str] = None, log: Optional[list[dict]] = None) -> list[SmoothedItem]:
+    """Smoothing (author's decision, DEC-ARCH-37): one call rewrites every item of the presentation layer in third person.
+    The answer is checked only for structure (valid JSON, item numbers that exist, text present); wording and labels are
+    left to the prompt and to the reader, who sees the original sentences beside the text."""
+    presentation = report.presentation or build_presentation(report)
+    items = smoothing_items(presentation)
+    if not items:
+        return []
+    prompt = build_smooth_prompt(presentation)
+
+    def structure_faults(draft: SmoothDraft) -> list[str]:
+        numbers = [row.item for row in draft.items]
+        faults = [f"item {n} does not exist" for n in numbers if not 1 <= n <= len(items)]
+        faults += [f"item {n} is missing or repeated" for n in range(1, len(items) + 1) if numbers.count(n) != 1]
+        faults += [f"item {row.item} has no text" for row in draft.items if not row.text.strip()]
+        return faults
+
+    draft = _ask(prompt, SMOOTH_PROMPT_VERSION, SmoothDraft, structure_faults, settings, cache_path, log, "smooth")
+    text = {row.item: row.text.strip() for row in draft.items}
+    return [SmoothedItem(lead=lead, evidence=evidence, text=text[n]) for n, (lead, evidence) in enumerate(items, 1)]
+
+
+def direct_answer(report: ResearchReport, settings: Settings, cache_path: Optional[str] = None, log: Optional[list[dict]] = None) -> DirectAnswer:
+    """Direct answer (author's decision, DEC-ARCH-37): free wording from the written sentences of the sections. Checked only for
+    structure (valid JSON, a non-empty summary)."""
+    if report.outline is None:
+        raise ValueError("direct_answer: the report has no outline")
+    labels = [aspect.label for aspect in report.query_frame.aspects] if report.query_frame else []
+    prompt = build_direct_answer_prompt(report.question, labels, report.outline.sections, report.writer_trace)
+    draft = _ask(
+        prompt, DIRECT_ANSWER_PROMPT_VERSION, DirectAnswerDraft,
+        lambda d: [] if d.summary.strip() else ["the summary is empty"], settings, cache_path, log, "direct_answer",
+    )
+    return DirectAnswer(summary=draft.summary.strip(), prompt_version=DIRECT_ANSWER_PROMPT_VERSION, model=_frame_settings(settings).llm_model)

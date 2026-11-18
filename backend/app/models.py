@@ -320,6 +320,46 @@ class PresentationItem(BaseModel):
     branches: list[list[PresentationEvidence]] = Field(default_factory=list)  # `approaches`: one list per connected group of one section
 
 
+class SmoothDraftItem(BaseModel):
+    item: int
+    text: str
+
+
+class SmoothDraft(BaseModel):
+    """Raw LLM answer of the smoothing step: one text per numbered item of the presentation layer."""
+
+    items: list[SmoothDraftItem]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _wrap_list(cls, data: Any) -> Any:
+        if isinstance(data, list):
+            return {"items": data}
+        return data
+
+
+class DirectAnswerDraft(BaseModel):
+    """Raw LLM answer of the direct-answer step."""
+
+    summary: str
+
+
+class SmoothedItem(BaseModel):
+    """The smoothed text of one presentation item; its original sentences stay in `evidence` for the reader to check."""
+
+    lead: str
+    evidence: list[PresentationEvidence] = Field(default_factory=list)
+    text: str
+
+
+class DirectAnswer(BaseModel):
+    """Short answer at the head of the report (author's decision, DEC-ARCH-37). Free wording, checked only by the reader."""
+
+    summary: str
+    prompt_version: str = ""
+    model: str = ""
+
+
 class Presentation(BaseModel):
     """Presentation layer (DEC-ARCH-37), built by code from a report; empty parts stay empty and are not shown."""
 
@@ -329,6 +369,8 @@ class Presentation(BaseModel):
     common: list[PresentationItem] = Field(default_factory=list)
     tradeoffs: list[PresentationItem] = Field(default_factory=list)
     section_questions: list[PresentationItem] = Field(default_factory=list)
+    smoothed: list[SmoothedItem] = Field(default_factory=list)  # model step, optional
+    direct_answer: Optional[DirectAnswer] = None  # model step, optional
 
 
 class GroupPlanItemDraft(BaseModel):
