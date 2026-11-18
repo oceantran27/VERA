@@ -19,8 +19,10 @@ from app.models import (
     SentenceUnit,
 )
 
+from app.services.query_frame_prompts import ASPECT_NAMING_ADDENDUM
+
 MIN_PAPERS_FOR_OUTLINE = 4
-OutlineBuilder = Callable[[str, list[Paper], list[SentenceUnit], Settings], Awaitable[Outline]]
+OutlineBuilder = Callable[..., Awaitable[Outline]]  # (question, papers, units, settings[, aspects=...]) -> Outline
 
 
 def _outline_settings(settings: Settings) -> Settings:
@@ -245,8 +247,21 @@ def build_group_cards(groups: list[list[int]], papers: list[Paper]) -> list[dict
     return cards
 
 
-def _group_prompt(question: str, cards: list[dict], correction: Optional[str] = None) -> str:
-    prompt = CLUSTER_OUTLINE_PROMPT.replace("<<QUESTION>>", question).replace(
+ASPECT_PROMPT_SUFFIX = "-aspect"  # version suffix of the naming prompt when the aspects of the query are given (DEC-ARCH-37)
+STOP_CONDITION_HEADING = "### 8. STOP CONDITION"
+
+
+def aspect_naming_prompt(aspects: list[str]) -> str:
+    """`CLUSTER_OUTLINE_PROMPT` with the aspect block inserted before its STOP CONDITION; the measured prompt is not edited."""
+    assert STOP_CONDITION_HEADING in CLUSTER_OUTLINE_PROMPT
+    listed = chr(10).join(f"- {label}" for label in aspects)
+    block = ASPECT_NAMING_ADDENDUM.replace("<ASPECTS>", listed)
+    return CLUSTER_OUTLINE_PROMPT.replace(STOP_CONDITION_HEADING, block + STOP_CONDITION_HEADING, 1)
+
+
+def _group_prompt(question: str, cards: list[dict], correction: Optional[str] = None, aspects: Optional[list[str]] = None) -> str:
+    template = aspect_naming_prompt(aspects) if aspects else CLUSTER_OUTLINE_PROMPT
+    prompt = template.replace("<<QUESTION>>", question).replace(
         "<<GROUPS>>", json.dumps(cards, ensure_ascii=False, indent=2)
     )
     return f"{prompt}\n{correction}\n" if correction else prompt
@@ -289,11 +304,11 @@ def fallback_group_names(groups: list[list[int]], similarity: np.ndarray, papers
     return names
 
 
-def _llm_namer(settings: Settings, raw_log: Optional[list[dict]] = None) -> GroupNamer:
+def _llm_namer(settings: Settings, raw_log: Optional[list[dict]] = None, aspects: Optional[list[str]] = None) -> GroupNamer:
     outline_settings = _outline_settings(settings)
 
     def name(question: str, cards: list[dict], correction: Optional[str] = None) -> OutlineGroupsDraft:
-        raw = complete_text(outline_settings, _group_prompt(question, cards, correction))
+        raw = complete_text(outline_settings, _group_prompt(question, cards, correction, aspects))
         if raw_log is not None:
             raw_log.append({"step": "cluster_outline", "raw": raw})
         return parse_json_payload(raw, OutlineGroupsDraft)
@@ -301,9 +316,10 @@ def _llm_namer(settings: Settings, raw_log: Optional[list[dict]] = None) -> Grou
     return name
 
 
-def _cluster_cache_key(question: str, model: str, paper_ids: list[str], cards: list[dict]) -> str:
+def _cluster_cache_key(question: str, model: str, paper_ids: list[str], cards: list[dict], aspects: Optional[list[str]] = None) -> str:
     digest = hashlib.sha1(json.dumps(cards, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
-    raw = f"cluster|{CLUSTER_OUTLINE_PROMPT_VERSION}|{model}|{question}|{'|'.join(paper_ids)}|{digest}"
+    version = CLUSTER_OUTLINE_PROMPT_VERSION + (ASPECT_PROMPT_SUFFIX + "|" + "|".join(aspects) if aspects else "")
+    raw = f"cluster|{version}|{model}|{question}|{'|'.join(paper_ids)}|{digest}"
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
@@ -313,6 +329,7 @@ async def build_cluster_outline(
     units: list[SentenceUnit],
     settings: Settings,
     namer: Optional[GroupNamer] = None,
+    aspects: Optional[list[str]] = None,
 ) -> Outline:
     """Paragraph outline without LLM grouping (DEC-ARCH-34): the papers are grouped by the communities of their similarity graph
     (`group_papers`, no paper left out, no empty group) and one LLM call names each group and states its sub-question.
@@ -330,7 +347,7 @@ async def build_cluster_outline(
     cards = build_group_cards(groups, papers)
     model = settings.outline_model or settings.llm_model
     warnings: list[str] = []
-    key = _cluster_cache_key(question, model, paper_ids, cards)
+    key = _cluster_cache_key(question, model, paper_ids, cards, aspects)
     try:
         cached = _load_cached_outline(settings.outline_cache_path, key)
     except (OSError, ValueError) as exc:
@@ -340,7 +357,7 @@ async def build_cluster_outline(
         return cached
 
     raw_log: list[dict] = []
-    namer = namer or _llm_namer(settings, raw_log)
+    namer = namer or _llm_namer(settings, raw_log, aspects)
     correction: Optional[str] = None
     draft: Optional[OutlineGroupsDraft] = None
     last_faults: list[str] = []
@@ -388,7 +405,7 @@ async def build_cluster_outline(
             **({"raw_answers": raw_log} if raw_log else {}),
         },
         warnings=warnings,
-        prompt_version=CLUSTER_OUTLINE_PROMPT_VERSION,
+        prompt_version=CLUSTER_OUTLINE_PROMPT_VERSION + (ASPECT_PROMPT_SUFFIX if aspects else ""),
         model=model,
     )
     try:

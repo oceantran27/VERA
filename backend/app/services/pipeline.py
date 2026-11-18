@@ -17,6 +17,8 @@ from app.embeddings import EmbeddingService
 from app.llm import complete_text, dspy_context, parse_json_payload
 from app.models import (
     GROUP_PLAN_SINGLE,
+    AspectEvidence,
+    QueryFrame,
     GroupPlanDraft,
     Outline,
     Paper,
@@ -34,6 +36,8 @@ from app.models import (
 from app.services.edge_plan import EDGE_PROMPT_VERSION, cluster_planner, edge_planner, flat_planner, report_edges
 from app.services.group_plan import (
     GROUP_WRITER_PROMPT,
+    GROUP_WRITER_PROMPT_ASPECT,
+    GROUP_WRITER_PROMPT_ASPECT_VERSION,
     GROUP_WRITER_PROMPT_VERSION,
     GroupPlanner,
     assign_sections,
@@ -42,7 +46,10 @@ from app.services.group_plan import (
     group_writer_plan,
     plan_group_items,
 )
+from app.services.frame_steps import FrameBuilder, frame_for_pipeline
 from app.services.outline import OutlineBuilder, build_cluster_outline
+from app.services.query_frame import aspects_of_item, build_presentation
+from app.services.query_frame_prompts import A_PROMPT_VERSION
 from app.services.pipeline_logger import PipelineExecutionLogger
 from app.services.search import PAPER_LIMIT, SearchAgent
 from app.services.sentence_units import sentences_as_units
@@ -205,6 +212,7 @@ def write_group_plan_draft(
     planner: Optional[GroupPlanner] = None,
     writer: Optional[Callable[[str], str]] = None,
     edge_log: Optional[list[dict]] = None,
+    matrix: Optional[list[AspectEvidence]] = None,  # DEC-ARCH-37: aspect-evidence matrix of the arm vera-q
 ) -> RelatedWorkDraft:
     settings = settings or get_settings()
     papers_by_id = {paper.id: paper for paper in papers}
@@ -221,8 +229,9 @@ def write_group_plan_draft(
         question, papers, units, settings, settings.writer_sentences_per_paper, paper_rank, planner, outline
     )
     ordered = assign_sections(items, outline, paper_rank)
-    writer_plan = group_writer_plan(ordered, papers, cards, paper_of_number, outline)
-    prompt = GROUP_WRITER_PROMPT.replace("<<QUESTION>>", question).replace(
+    item_aspects = {item.item_id: aspects_of_item(matrix, item.paper_ids) for _, item in ordered} if matrix else None
+    writer_plan = group_writer_plan(ordered, papers, cards, paper_of_number, outline, item_aspects)
+    prompt = (GROUP_WRITER_PROMPT_ASPECT if matrix else GROUP_WRITER_PROMPT).replace("<<QUESTION>>", question).replace(
         "<<PLAN>>", json.dumps(writer_plan, indent=2, ensure_ascii=False)
     )
     write = writer or (lambda text: complete_text(settings, text))
@@ -247,7 +256,8 @@ def write_group_plan_draft(
                     if edge_log
                     else {}
                 ),
-                "group_writer_prompt_version": GROUP_WRITER_PROMPT_VERSION,
+                "group_writer_prompt_version": GROUP_WRITER_PROMPT_ASPECT_VERSION if matrix else GROUP_WRITER_PROMPT_VERSION,
+                **({"item_aspects": {k: v for k, v in item_aspects.items() if v}} if item_aspects else {}),
                 "group_plan": [
                     {
                         "item_id": item.item_id,
@@ -279,10 +289,14 @@ class ResearchPipeline:
         report_store: Optional[SQLiteReportStore] = None,
         use_edges: bool = True,  # False = arm vera-noedges: each cluster is one group, no edge call
         use_outline: bool = True,  # False (with use_edges=False) = arm vera-nograph: no outline, papers cut into chunks
+        use_frame: bool = False,  # True = arm vera-q (DEC-ARCH-37): query frame Q and aspect matrix A between P1 and P2
+        frame_builder: Optional[FrameBuilder] = None,
     ) -> None:
         self.settings = settings
         self.use_edges = use_edges
         self.use_outline = use_outline
+        self.use_frame = use_frame
+        self.frame_builder = frame_builder or frame_for_pipeline
         self.group_plan_writer = group_plan_writer or write_group_plan_draft
         self.outline_builder = outline_builder or (
             build_cluster_outline if settings.outline_enabled and use_outline else None
@@ -312,6 +326,10 @@ class ResearchPipeline:
         )
         logger.start_pipeline()
         current_agent = "Pipeline"
+        total = 6 if self.use_frame else 5  # the frame step adds one agent; the numbering of every other arm is unchanged
+        shift = total - 5
+        query_frame: Optional[QueryFrame] = None
+        aspect_matrix: list[AspectEvidence] = []
 
         try:
             with dspy_context(self.settings):
@@ -319,7 +337,7 @@ class ResearchPipeline:
 
                 # --- [1/5] SearchAgent ---
                 current_agent = "SearchAgent"
-                logger.start_agent("SearchAgent", 1, 5, inputs={"question": question, "limit": PAPER_LIMIT})
+                logger.start_agent("SearchAgent", 1, total, inputs={"question": question, "limit": PAPER_LIMIT})
                 await status(
                     StatusEvent(
                         event="agent_started",
@@ -356,7 +374,7 @@ class ResearchPipeline:
                 logger.end_agent(
                     "SearchAgent",
                     1,
-                    5,
+                    total,
                     outputs={"total_papers": len(papers), "papers": papers},
                     summary_msg=f"Collected {len(papers)} unique papers",
                 )
@@ -372,7 +390,7 @@ class ResearchPipeline:
 
                 # --- [2/5] UnitAgent (Original sentences as units, no LLM) ---
                 current_agent = "UnitAgent"
-                logger.start_agent("UnitAgent", 2, 5, inputs={"papers_count": len(papers)})
+                logger.start_agent("UnitAgent", 2, total, inputs={"papers_count": len(papers)})
                 await status(
                     StatusEvent(
                         event="agent_started",
@@ -388,7 +406,7 @@ class ResearchPipeline:
                 logger.end_agent(
                     "UnitAgent",
                     2,
-                    5,
+                    total,
                     outputs={"total_units": len(units), "units": units},
                     summary_msg=f"Extracted {len(units)} units from {len(papers)} papers",
                 )
@@ -401,11 +419,45 @@ class ResearchPipeline:
                     )
                 )
 
-                # --- [3/5] OutlineAgent (Louvain clustering & LLM naming) ---
+                # --- FrameAgent (arm vera-q only): aspects of the query and the aspect-evidence matrix ---
+                if self.use_frame:
+                    current_agent = "FrameAgent"
+                    logger.start_agent("FrameAgent", 3, total, inputs={"question": question, "units_count": len(units)})
+                    await status(
+                        StatusEvent(
+                            event="agent_started",
+                            agent="FrameAgent",
+                            message="Extracting the aspects of the query and linking them to abstract sentences.",
+                            report_id=report_id,
+                        )
+                    )
+                    query_frame, aspect_matrix = await asyncio.to_thread(self.frame_builder, question, units, papers, self.settings)
+                    for frame_warning in query_frame.warnings:
+                        warnings.append(frame_warning)
+                        logger.log_warning("FrameAgent", frame_warning)
+                    not_found = [row.aspect for row in aspect_matrix if not row.found]
+                    logger.end_agent(
+                        "FrameAgent",
+                        3,
+                        total,
+                        outputs={"aspects": [a.label for a in query_frame.aspects], "not_found": not_found},
+                        summary_msg=f"{len(query_frame.aspects)} aspects, {len(not_found)} not found in the abstracts",
+                    )
+                    await status(
+                        StatusEvent(
+                            event="agent_completed",
+                            agent="FrameAgent",
+                            message=f"{len(query_frame.aspects)} aspects; {len(not_found)} not stated in the abstracts.",
+                            report_id=report_id,
+                            data={"aspects": [a.label for a in query_frame.aspects], "not_found": not_found},
+                        )
+                    )
+
+                # --- OutlineAgent (Louvain clustering & LLM naming) ---
                 outline: Optional[Outline] = None
                 if self.outline_builder is not None:
                     current_agent = "OutlineAgent"
-                    logger.start_agent("OutlineAgent", 3, 5, inputs={"question": question, "papers_count": len(papers)})
+                    logger.start_agent("OutlineAgent", 3 + shift, total, inputs={"question": question, "papers_count": len(papers)})
                     await status(
                         StatusEvent(
                             event="agent_started",
@@ -415,7 +467,10 @@ class ResearchPipeline:
                         )
                     )
                     try:
-                        outline = await self.outline_builder(question, papers, units, self.settings)
+                        outline = await self.outline_builder(
+                            question, papers, units, self.settings,
+                            **({"aspects": [a.label for a in query_frame.aspects]} if query_frame else {}),
+                        )
                     except Exception as exc:
                         outline_fail_msg = f"OutlineAgent failed ({exc}); proceeding with default section."
                         warnings.append(outline_fail_msg)
@@ -427,8 +482,8 @@ class ResearchPipeline:
                             logger.log_warning("OutlineAgent", outline_warning)
                     logger.end_agent(
                         "OutlineAgent",
-                        3,
-                        5,
+                        3 + shift,
+                        total,
                         outputs={"outline": outline},
                         summary_msg=f"Outline with {len(outline.sections)} sections" if outline else "Outline unavailable",
                     )
@@ -446,8 +501,8 @@ class ResearchPipeline:
                 current_agent = "EdgeAgent"
                 logger.start_agent(
                     "EdgeAgent",
-                    4,
-                    5,
+                    4 + shift,
+                    total,
                     inputs={"question": question, "papers_count": len(papers), "outline_sections": len(outline.sections) if outline else 0},
                 )
                 await status(
@@ -478,8 +533,8 @@ class ResearchPipeline:
                 clusters_called = sum(record["section"] is not None for record in edge_log)
                 logger.end_agent(
                     "EdgeAgent",
-                    4,
-                    5,
+                    4 + shift,
+                    total,
                     outputs={"edge_log": edge_log},
                     summary_msg=f"{edges_found} edges kept over {clusters_called} clusters" if self.use_edges else ("Outline and edges skipped (vera-nograph)" if not self.use_outline else "Edge discovery skipped (vera-noedges)"),
                 )
@@ -497,8 +552,8 @@ class ResearchPipeline:
                 current_agent = "WriterAgent"
                 logger.start_agent(
                     "WriterAgent",
-                    5,
-                    5,
+                    5 + shift,
+                    total,
                     inputs={"question": question, "units_count": len(units), "papers_count": len(papers)},
                 )
                 await status(
@@ -518,7 +573,10 @@ class ResearchPipeline:
                     settings=self.settings,
                     planner=planner,
                     edge_log=edge_log,
+                    **({"matrix": aspect_matrix} if query_frame else {}),
                 )
+                if query_frame:
+                    draft.diagnostics["frame_prompt_versions"] = {"q": query_frame.prompt_version, "a": A_PROMPT_VERSION}
                 if not self.use_outline:
                     draft.diagnostics["planner"] = "flat-groups"  # marks the vera-nograph arm in the saved report
                 elif not self.use_edges:
@@ -537,8 +595,8 @@ class ResearchPipeline:
                     )
                 logger.end_agent(
                     "WriterAgent",
-                    5,
-                    5,
+                    5 + shift,
+                    total,
                     outputs={
                         "markdown": draft.markdown,
                         "citation_flags": draft.citation_flags,
@@ -575,6 +633,8 @@ class ResearchPipeline:
                     units=units,
                     outline=outline,
                     edges=edges,
+                    query_frame=query_frame,
+                    aspect_matrix=aspect_matrix,
                     synthesis=SynthesisOutput(open_gaps=[]),  # always empty by design, see SynthesisOutput in models.py
                     related_work_markdown=draft.markdown,
                     writer_trace=draft.sentences,
@@ -582,6 +642,8 @@ class ResearchPipeline:
                     warnings=warnings,
                     references=references,
                 )
+                if query_frame:  # the presentation layer is built by code from the finished report (DEC-ARCH-37)
+                    report.presentation = build_presentation(report)
                 try:
                     await self.artifact_store.store_papers(report.id, papers)
                     await self.artifact_store.store_report(report)

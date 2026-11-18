@@ -3,7 +3,7 @@ any model call, and a version string is bumped when a prompt changes. Placeholde
 builders below with `str.replace` (the answers are JSON, so `{}` stays literal).
 
 Steps: Q (aspects), Q-merge (join aspects above the cap), A (aspect-evidence matrix), the aspect hint of P2 naming and of
-P4 (text to add to `CLUSTER_OUTLINE_PROMPT` and `GROUP_WRITER_PROMPT`, not edits of them), the smoothing and the direct
+P4 (text inserted before the STOP CONDITION of `CLUSTER_OUTLINE_PROMPT` and `GROUP_WRITER_PROMPT`, not edits of them), the smoothing and the direct
 answer. All answers are checked by code (`query_frame.py`); the model returns labels and numbers, never evidence.
 """
 from __future__ import annotations
@@ -91,15 +91,18 @@ One JSON object and nothing else, one row per aspect, with the aspect label exac
 
 # --- P2 naming and P4 writer: text to add, not edits of the measured prompts ---
 
-ASPECT_NAMING_ADDENDUM = """### ASPECTS OF THE REQUEST
-The review must address these aspects: <ASPECTS>.
-When you give a group its sub-question, derive it from the aspect the papers of that group address, if any. A group
-that fits no aspect keeps a sub-question about what its papers share. Never name an aspect that no paper of the group
-states.
+ASPECT_NAMING_ADDENDUM = """### 7b. ASPECTS OF THE REQUEST
+The review must address these aspects:
+<ASPECTS>
+When you give a group its sub-question, derive it from the aspect the papers of that group address, if any. A group that fits no aspect keeps a sub-question about what its papers share. Never name an aspect that no paper of the group states.
+
 """
 
-ASPECT_WRITER_HINT = """ASPECTS of this group (context only): <ASPECTS>.
-Name an aspect in the sentence only when the units of every paper you cite state it. Never add a fact to reach an aspect.
+ASPECT_WRITER_HINT = """### 7b. ASPECTS OF THE REQUEST
+A plan entry may have an "aspects" list: the aspects of the user's request that the units of EVERY paper of that entry state. It is context only.
+- Name an aspect in the sentence only when the units of every paper you cite state it. Never add a fact to reach an aspect.
+- An entry without "aspects" is written as before.
+
 """
 
 # --- Smoothing and direct answer (model steps decided by the author) ---

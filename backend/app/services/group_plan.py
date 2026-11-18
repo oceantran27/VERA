@@ -19,6 +19,7 @@ from app.models import (
     SentenceUnit,
     WriterOutputSchema,
 )
+from app.services.query_frame_prompts import ASPECT_WRITER_HINT
 from app.utils.sentence_tokenizer import extract_citation_labels
 
 GROUP_WRITER_PROMPT_VERSION = "v9"  # v9: no sentence templates, no ban on contrastive connectives, four examples (support, alternative, split, single)
@@ -296,6 +297,12 @@ Plan:
 """
 
 
+GROUP_WRITER_PROMPT_ASPECT_VERSION = "v9-aspect"  # v9 plus the aspect rule of DEC-ARCH-37; `GROUP_WRITER_PROMPT` itself is not edited
+_STOP_CONDITION = "### 8. STOP CONDITION"
+assert _STOP_CONDITION in GROUP_WRITER_PROMPT, "the aspect rule is inserted before this heading"
+GROUP_WRITER_PROMPT_ASPECT = GROUP_WRITER_PROMPT.replace(_STOP_CONDITION, ASPECT_WRITER_HINT + _STOP_CONDITION, 1)
+
+
 def build_unit_cards(
     papers: list[Paper],
     units: list[SentenceUnit],
@@ -477,6 +484,7 @@ def group_writer_plan(
     cards: list[dict],
     paper_of_number: dict[int, str],
     outline: Optional[Outline] = None,
+    item_aspects: Optional[dict[str, list[str]]] = None,
 ) -> list[dict]:
     """The plan the writer receives: one entry per planned sentence with the heading it will appear under (and that
     section's definition when the outline is given), each paper with its year and only the units chosen for it."""
@@ -492,6 +500,8 @@ def group_writer_plan(
         if item.point:
             entry["point"] = item.point
         entry["section"] = heading
+        if item_aspects and item_aspects.get(item.item_id):
+            entry["aspects"] = item_aspects[item.item_id]  # DEC-ARCH-37: aspects every paper of the item states (code, from the matrix)
         if heading in definition_of:
             entry["section_definition"] = definition_of[heading]
         entry["papers"] = []
