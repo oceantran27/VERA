@@ -59,3 +59,28 @@ def test_smoothing_and_direct_answer_prompts(report):
     answer = build_direct_answer_prompt(report.question, ["topic"], report.outline.sections, report.writer_trace)
     assert not re.search(r"<[A-Z]{2,}>", answer)
     assert report.writer_trace[0].text in answer and report.outline.sections[0].definition in answer
+
+
+def test_smoothing_items_carry_their_relation_and_the_papers_block_has_two_variants(report):
+    from app.services.query_frame import build_presentation
+    from app.services.query_frame_prompts import build_smooth_prompt, papers_block, smoothing_items, smoothing_relations
+
+    presentation = build_presentation(report)
+    items, relations = smoothing_items(presentation), smoothing_relations(presentation)
+    assert len(items) == len(relations) and set(relations) <= {"alternative", "support", "conflict"}
+    title_only = build_smooth_prompt(presentation, papers_block(report, presentation, False), False)
+    with_abstract = build_smooth_prompt(presentation, papers_block(report, presentation, True), True)
+    for prompt in (title_only, with_abstract):
+        assert "<ABSTRACT_NOTE>" not in prompt and "<PAPERS>" not in prompt and "<ITEMS>" not in prompt
+        assert f"\n1. Relation: {relations[0]}. " in prompt
+    assert "Abstract:" not in title_only.split("### INPUT")[1] and "Abstract:" in with_abstract.split("### INPUT")[1]
+    assert "\n  Abstract: " in with_abstract.split("### 7. EXAMPLES")[1].split("### 8.")[0] and "Abstract:" not in title_only.split("### 7. EXAMPLES")[1].split("### 8.")[0]
+    labels = {ev.label for _, evidence in items for ev in evidence}
+    assert all(f"[{label}] " in title_only.split("### INPUT")[1] for label in labels)
+
+
+def test_the_common_point_lead_is_related_findings(report):
+    from app.services.query_frame import build_presentation
+
+    leads = [item.lead for item in build_presentation(report).common]
+    assert all(lead.startswith("Related findings of [R") for lead in leads)

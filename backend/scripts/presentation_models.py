@@ -3,6 +3,7 @@ reading by hand. Calls the model (paid) unless the answers are in the frame cach
 never changes the database.
 
     PYTHONPATH=. python scripts/presentation_models.py --db data/oarw/test_50/vera-q-pilot5.db --out <file>.json
+    PYTHONPATH=. python scripts/presentation_models.py --db <db> --match-db <db of the targets> --context title|abstract --out <file>.json
 """
 from __future__ import annotations
 
@@ -20,17 +21,25 @@ def main() -> None:
     parser.add_argument("--db", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--n", type=int, default=5)
+    parser.add_argument("--context", choices=("title", "abstract"), default="title", help="what the smoothing prompt shows of each paper besides its sentences")
+    parser.add_argument("--match-db", help="take the questions of the first n reports of this database and read the reports of --db with those questions, in that order")
     args = parser.parse_args()
-    connection = sqlite3.connect(args.db)
-    try:
-        reports = [ResearchReport.model_validate(json.loads(p)) for (p,) in connection.execute("SELECT payload FROM reports")][: args.n]
-    finally:
-        connection.close()
+    def load(path: str) -> list[ResearchReport]:
+        connection = sqlite3.connect(path)
+        try:
+            return [ResearchReport.model_validate(json.loads(p)) for (p,) in connection.execute("SELECT payload FROM reports")]
+        finally:
+            connection.close()
+
+    reports = load(args.db)[: args.n]
+    if args.match_db:
+        by_question = {report.question: report for report in load(args.db)}
+        reports = [by_question[report.question] for report in load(args.match_db)[: args.n]]
     settings = get_settings()
     results = []
     for report in reports:
         log: list[dict] = []
-        smoothed = smooth_presentation(report, settings, settings.frame_cache_path, log)
+        smoothed = smooth_presentation(report, settings, settings.frame_cache_path, log, args.context)
         answer = direct_answer(report, settings, settings.frame_cache_path, log)
         results.append({"question": report.question, "direct_answer": answer.model_dump(), "smoothed": [row.model_dump() for row in smoothed], "calls": len(log)})
         print("=" * 100)

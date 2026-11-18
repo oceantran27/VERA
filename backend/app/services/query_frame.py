@@ -179,7 +179,7 @@ def build_presentation(report: ResearchReport) -> Presentation:
         if branches:  # one entry per section; separate connected groups are its branches
             presentation.approaches.append(PresentationItem(lead=f"Different approaches in '{section.name}'", section=section.name, branches=branches))
 
-        for relation, target, lead in (("support", presentation.common, "Shared by {a} and {b}"), ("conflict", presentation.tradeoffs, "Opposed in {a} and {b}")):
+        for relation, target, lead in (("support", presentation.common, "Related findings of {a} and {b}"), ("conflict", presentation.tradeoffs, "Opposed in {a} and {b}")):
             for e in (x for x in edges if x.relation == relation):
                 if e.a_paper_id not in labels or e.b_paper_id not in labels:
                     continue

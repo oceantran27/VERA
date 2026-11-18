@@ -8,7 +8,9 @@ answer. All answers are checked by code (`query_frame.py`); the model returns la
 """
 from __future__ import annotations
 
-from app.models import OutlineSection, Presentation, PresentationEvidence, SentenceUnit, WriterSentence
+import re
+
+from app.models import OutlineSection, Presentation, ResearchReport, PresentationEvidence, SentenceUnit, WriterSentence
 from app.services.query_frame import K_MAX_ASPECTS
 
 # --- Q: aspects of the query ---
@@ -159,118 +161,182 @@ A plan entry may have an "aspects" list: the aspects of the user's request that 
 
 # --- Smoothing and direct answer (model steps decided by the author) ---
 
-SMOOTH_PROMPT_VERSION = "s1-draft"
+SMOOTH_PROMPT_VERSION = "s2-draft"
 
 SMOOTH_PROMPT = """### 1. ROLE
 You are a Senior Academic Literature Editor who rewrites sentences taken from paper abstracts into neutral third-person prose for a literature review.
 
 ### 2. TASK
-Given numbered ITEMS, write for EACH item one or two sentences that restate the source sentences of that item. Each source sentence comes from the abstract of one paper and is tagged with that paper's label [Rn].
+Given the papers and numbered ITEMS, write for EACH item one or two sentences that restate the source sentences of that item. Each source sentence comes from the abstract of one paper and is tagged with that paper's label [Rn]. A paper may give one sentence or several.
 
 ### 3. CONTEXT
-- Input: the items under INPUT. Each has a lead (what the item shows) and source sentences, each tagged with the label of its paper.
+- Input: the PAPERS (label, title, year<ABSTRACT_NOTE>) and the items under INPUT. Each item has a `relation` planned from the abstracts (`alternative`, `support` or `conflict`), a lead, and its source sentences, each tagged with the label of its paper.
+- Each source sentence is one original abstract sentence, verbatim, so it can be written in the first person ("We propose ...") or refer back to an earlier sentence of its paper ("This leads to ...", "The method ..."). What a paper asserts is only what its source sentences say. The PAPERS block helps you read them; it is not a source of facts.
 - Downstream use: the rewritten text is shown to the reader next to the original sentences, who checks it against them. It is a smoother way to read the evidence, not new evidence.
-- The source sentences are written by the authors of each paper ("We propose ..."), so they speak in the first person.
 
 ### 4. INSTRUCTIONS (Do's & Don'ts)
 DO'S:
 1. [One Entry per Item]: `items` has exactly one entry for each item number, in the order given.
-2. [Third Person]: Write "[R2] proposes X" instead of "We propose X". Replace "this paper", "in this work" and "our" by the paper's label.
-3. [Labels]: Keep EVERY label of the item, and put each label right after the clause its sentence supports. Use only the labels of that item.
-4. [Keep Facts]: Keep every number, name and term as written in the source.
-5. [Connectives]: Join two papers with "while", "whereas" or "likewise" only when their sentences really contrast or agree. Otherwise write two plain clauses.
+2. [Relation Semantics]: Write each item so that it states its `relation`, only as far as the source sentences themselves say so; the wording and the sentence structure are yours.
+   - `alternative`: State the approaches as parallel options, each clause with its own label. "while" or "whereas" may mark where one paper's approach ends and the next begins.
+   - `support`: State the idea or finding that the sentences of every cited paper state in the same terms.
+   - `conflict`: State the opposing claims on one axis, each label right after its own clause.
+3. [Third Person & Labels]: Write "[R2] proposes X" instead of "We propose X", and replace "this paper" and "our" by the label. Keep EVERY label of the item, right after the clause its sentences support, and use only the labels of that item.
+4. [One Paper, One Clause]: The sentences of one paper make one clause of that paper, in the order of its abstract. A sentence that begins "This" or "The method" is read through the paper's other sentences of the item (or its title) and stated with the paper's label as the subject; if it cannot be stated without a fact that is not in the sentences, leave that sentence out.
+5. [Plain Clauses When Unrelated]: If the sentences of the papers do not really state the relation of the item, write plain clauses, one per paper, with no connective between them. That is a correct answer, not a failure.
+6. [Keep Facts]: Keep every number, name and term as written in the source sentences.
 
 DON'TS:
-1. [NO New Content]: NEVER add a fact, number, method name, comparison or judgment that is not in the source sentences.
-2. [NO Invented Method]: When a source sentence states only a goal, say that the paper aims at it; do not say how.
+1. [NO New Content]: NEVER add a fact, number, method name, comparison or judgment that is not in the source sentences of the item. When a sentence states only a goal, say that the paper aims at it; do not say how.
+2. [NO Invented Link]: Two papers are connected only as far as the item's relation or a source sentence says so. Papers shown together are not causes, effects or successors of one another, so do not join them with "which leads to", "therefore" or "building on".
 3. [NO Consensus Claims]: NEVER say what the field agrees on; say what the cited papers do.
 4. [NO Foreign Labels]: NEVER use a label that is not in the item.
 
 ### 5. CHAIN OF THOUGHT (CoT Reasoning)
 Reason silently in these steps and do NOT write the reasoning in the output:
-1. For each item, read each source sentence and note what its paper does, finds or aims at.
-2. Check whether the sentences contrast, agree or are unrelated.
+1. For each item, read the sentences of each paper together and note what the paper does, finds or aims at.
+2. Check whether the sentences of the papers state the relation of the item; if not, plan plain clauses.
 3. Write one or two third-person sentences with every label in place.
-4. Check that no number, name or claim was added or lost.
+4. Check that no number, name or claim was added or lost and that no link between two papers was invented.
 
 ### 6. OUTPUT FORMAT
 Output exactly ONE valid JSON object with this schema:
 {"items": [{"item": <item number>, "text": "<one or two sentences with the labels>"}]}
 
 ### 7. EXAMPLES
-Example 1:
+Example 1: alternative, one paper with two sentences
+Papers:
+[R1] "Low-Rank Adaptation of Large Language Models" (2021)
+[R2] "Parameter-Efficient Tuning with Bottleneck Layers" (2020)
 Items:
-1. Papers that each take their own approach
-  [R1] We freeze the pre-trained weights and train low-rank matrices in the attention layers.
+1. Relation: alternative. Papers of 'Adaptation' that each take their own approach
+  [R1] We freeze the pre-trained weights and inject trainable low-rank matrices into the attention layers.
+  [R1] This reduces the number of trainable parameters by a factor of 10,000.
   [R2] We insert small bottleneck layers into a frozen transformer.
 Answer:
-{"items": [{"item": 1, "text": "[R1] freezes the pre-trained weights and trains low-rank matrices in the attention layers, while [R2] inserts small bottleneck layers into a frozen transformer."}]}
+{"items": [{"item": 1, "text": "[R1] freezes the pre-trained weights and injects trainable low-rank matrices into the attention layers, which reduces the number of trainable parameters by a factor of 10,000, while [R2] inserts small bottleneck layers into a frozen transformer."}]}
+Note: the two sentences of R1 are one clause of R1, and "This" is resolved inside that clause. "while" only marks where R1 ends and R2 begins; no link between the two papers is made.
 
-Example 2:
+Example 2: support, goals only
+Papers:
+[R3] "Cheaper Annotation for Detection" (2018)
+[R4] "Halving the Labeling Effort" (2019)
 Items:
-1. Common point
+1. Relation: support. Related findings of [R3] and [R4]
   [R3] This paper aims to reduce the cost of annotation.
   [R4] We present a method that cuts the labeling effort by half.
 Answer:
 {"items": [{"item": 1, "text": "[R3] aims to reduce the cost of annotation, and [R4] presents a method that cuts the labeling effort by half."}]}
 Note: R3 states only a goal, so no method is added.
 
+Example 3: conflict
+Papers:
+[R5] "Scale and Robustness" (2019)
+[R6] "Scale Is Not Enough" (2021)
+Items:
+1. Relation: conflict. Opposed in [R5] and [R6]
+  [R5] More pre-training data consistently improves robustness to distribution shift.
+  [R6] We find that the gains hold only for small synthetic shifts.
+  [R6] Under natural shift, robustness does not improve with more data.
+Answer:
+{"items": [{"item": 1, "text": "[R5] reports that more pre-training data consistently improves robustness to distribution shift, whereas [R6] finds that the gains hold only for small synthetic shifts and that robustness does not improve with more data under natural shift."}]}
+
+Example 4: the sentences state no relation
+Papers:
+[R7] "Sparse Attention for Long Sequences" (2020)
+[R8] "A Benchmark of Reading Comprehension" (2021)
+Items:
+1. Relation: support. Related findings of [R7] and [R8]
+  [R7] We restrict each token to attend to a fixed local window plus a few global tokens.
+  [R8] We release a dataset of questions over long narratives.
+Answer:
+{"items": [{"item": 1, "text": "[R7] restricts each token to attend to a fixed local window plus a few global tokens. [R8] releases a dataset of questions over long narratives."}]}
+Note: one proposes a model and the other a dataset, so the sentences do not state a shared idea; two plain statements, no connective.
+
 ### 8. STOP CONDITION
 Output only the single JSON object starting with "{" and ending with "}". Stop immediately after the closing brace. Do not include markdown commentary, notes or explanations outside the JSON object.
 
 ### INPUT
+Papers:
+<PAPERS>
 Items:
 <ITEMS>
 """
 
-DIRECT_ANSWER_PROMPT_VERSION = "d1-draft"
+# Abstract lines of the example papers, shown only in the variant that gives the model the abstracts.
+SMOOTH_EXAMPLE_ABSTRACTS = {
+    "R1": "Fine-tuning all parameters of a large language model for every task is costly. We freeze the pre-trained weights and inject trainable low-rank matrices into the attention layers. This reduces the number of trainable parameters by a factor of 10,000.",
+    "R2": "Full fine-tuning stores one copy of the model for each task. We insert small bottleneck layers into a frozen transformer.",
+    "R3": "Annotating objects for detection is expensive. This paper aims to reduce the cost of annotation.",
+    "R4": "Labeling is slow. We present a method that cuts the labeling effort by half.",
+    "R5": "Robustness to distribution shift is a central concern. More pre-training data consistently improves robustness to distribution shift. The effect holds on five image benchmarks.",
+    "R6": "Several works report that more pre-training data improves robustness. We revisit that claim under natural distribution shift. We find that the gains hold only for small synthetic shifts. Under natural shift, robustness does not improve with more data.",
+    "R7": "Dense attention is too slow for long sequences. We restrict each token to attend to a fixed local window plus a few global tokens. The model handles sequences of 8k tokens.",
+    "R8": "Existing reading datasets contain short passages. We release a dataset of questions over long narratives. Human readers answer 90% of the questions correctly.",
+}
+
+DIRECT_ANSWER_PROMPT_VERSION = "d3-draft"
 
 DIRECT_ANSWER_PROMPT = """### 1. ROLE
-You are a Senior Academic Literature Editor who writes the short opening summary of a literature review.
+You are a Senior Academic Literature Editor who writes the short opening briefing of a literature review.
 
 ### 2. TASK
-Given a request, its aspects and the sections of a written review, write 3 to 5 sentences that tell the reader what the cited papers say about the request.
+Given a request, its aspects and the whole written body of a review, write 3 to 5 sentences in your own words that tell the reader what the cited papers say about the request.
 
 ### 3. CONTEXT
-- Input: the request, the aspects it was split into, and the sections of the review under INPUT. Each section has a sub-question and its written sentences; every sentence already carries the labels [Rn] of the papers it rests on.
-- The request may be the title and abstract of a paper for which the review is written. The summary covers what the CITED papers do about the aspects, not the contributions of that paper.
-- Downstream use: the summary sits at the head of the review. A reader checks each claim against the section sentence it came from, so every claim must come from the sections.
+- Input: the request, the aspects it was split into (they may be "(none)"), and the body of the review: every section with its sub-question and its sentences; each sentence carries the labels [Rn] of the papers it rests on.
+- The request may be the title and abstract of a paper for which the review is written. The briefing covers what the CITED papers do about the aspects, not the contributions of that paper.
+- Downstream use: the briefing sits at the head of the review as an executive summary. It is free prose; what binds it is that its facts come from the body and that every paper it names carries its label.
 
 ### 4. INSTRUCTIONS (Do's & Don'ts)
 DO'S:
-1. [From the Sections]: State a claim only when a sentence of the sections states it, and cite the labels [Rn] of that sentence.
-2. [Aspects]: Cover the aspects in order where the sections give something. When no sentence of the sections addresses an aspect, write one sentence saying that the given papers do not address it.
-3. [Third Person]: Write about the papers ("[R3] proposes ...", "[R4] and [R7] both ..."), in neutral academic prose.
-4. [Keep Facts]: Keep every number, name and term as written in the sections.
+1. [Summarize the Body]: Read the whole body first, then summarize across sections: group, compare and reorder what the sections say, and merge several sentences into one statement. Wording and structure are yours.
+2. [Labels]: Put the labels [Rn] of the papers a statement rests on right after it; use only labels that appear in the body.
+3. [Aspects]: When aspects are listed, cover them in order where the body gives something, and when no sentence of the body addresses a listed aspect, write one sentence saying that the given papers do not address it. When the aspects are "(none)", follow the sections and write no sentence about what the papers do not address.
+4. [Keep Facts]: Keep every number, name and term as written in the body.
+5. [Main Lines, Not Every Paper]: The briefing sums up the main lines of work of the body; it does not have to name every paper, but each line carries the labels of the papers that make it.
+6. [Group Only What Fits]: Put papers into one statement only when the statement is true of each of them as the body states it; otherwise state them separately.
 
 DON'TS:
-1. [NO New Content]: NEVER add a fact, number, method, comparison or judgment that is not in the sections, and never use background knowledge.
+1. [NO New Facts]: NEVER add a fact, number, benchmark, method name or comparison that the body does not state, never use background knowledge, and never make a statement about an aspect wider than the sentences about it.
 2. [NO Consensus Claims]: NEVER say what the research community agrees on; say what the cited papers do.
-3. [NO First Person]: NEVER write "we" or "our".
-4. [NO Foreign Labels]: NEVER use a label that does not appear in the sections.
+3. [NO Foreign Labels]: NEVER use a label that does not appear in the body, and never write "we" or "our".
 
 ### 5. CHAIN OF THOUGHT (CoT Reasoning)
 Reason silently in these steps and do NOT write the reasoning in the output:
-1. For each aspect, find the section sentences that address it.
-2. Pick the one or two clearest claims per aspect, with their labels.
-3. Write 3 to 5 sentences in the order of the aspects.
-4. Check that every claim and every label comes from the sections.
+1. Read the whole body and note what the papers do or find, section by section.
+2. For each listed aspect (or, without aspects, each section), find where the body addresses it and what it says.
+3. Write 3 to 5 sentences in the order of the aspects or sections, merging statements across sections where they belong together.
+4. Check that every statement is backed by the body and that no label is foreign.
 
 ### 6. OUTPUT FORMAT
 Output exactly ONE valid JSON object with this schema:
 {"summary": "<3 to 5 sentences with labels>"}
 
 ### 7. EXAMPLES
-Example 1:
+Example 1: no aspects, main lines merged across sections
 Request: Efficient adaptation of large language models.
-Aspects: low-rank weight updates; adapter modules; prompt-based tuning
-Sections:
+Aspects: (none)
+Body:
 Low-Rank Updates: How are weight updates made low-rank?
-  [R1] freezes the pre-trained weights and trains low-rank matrices in the attention layers.
+  [R1] freezes the pre-trained weights and trains low-rank matrices in the attention layers, which reduces the number of trainable parameters by a factor of 10,000.
+  [R2] quantizes the frozen model to four bits and trains low-rank matrices on top of it.
 Adapter Modules: How do methods add small modules?
-  [R2] inserts small bottleneck layers into a frozen transformer.
+  [R3] inserts small bottleneck layers into a frozen transformer.
 Answer:
-{"summary": "[R1] freezes the pre-trained weights and trains low-rank matrices in the attention layers. [R2] inserts small bottleneck layers into a frozen transformer. The given papers do not address prompt-based tuning."}
+{"summary": "Low-rank updates keep the pre-trained weights frozen and train small matrices, which in [R1] cuts the number of trainable parameters by a factor of 10,000 and in [R2] is combined with four-bit quantization of the frozen model. Adapter-based adaptation instead inserts small bottleneck layers into a frozen transformer [R3]."}
+Note: the two low-rank papers are merged into one statement because each is true of both; the adapter sentence is not stretched to other methods, and no sentence is added about what the papers leave out.
+
+Example 2: listed aspects, all covered
+Request: Training detectors without hand-labelled boxes.
+Aspects: synthetic training data; self-supervised labels
+Body:
+Synthetic Data: How is training data generated?
+  [R4] renders composite images of known objects on real backgrounds.
+Self-Supervision: How do methods label data themselves?
+  [R5] has a robot interact with objects and label them from a physics simulation.
+Answer:
+{"summary": "Synthetic training data is produced by rendering composite images of known objects on real backgrounds [R4]. Self-supervised labels instead come from a robot that interacts with objects and labels them from a physics simulation [R5]."}
 
 ### 8. STOP CONDITION
 Output only the single JSON object starting with "{" and ending with "}". Stop immediately after the closing brace. Do not include markdown commentary, notes or explanations outside the JSON object.
@@ -278,7 +344,7 @@ Output only the single JSON object starting with "{" and ending with "}". Stop i
 ### INPUT
 Request: <QUERY>
 Aspects: <ASPECTS>
-Sections (name: sub-question, then its sentences):
+Body (name: sub-question, then its sentences):
 <SECTIONS>
 """
 
@@ -316,12 +382,47 @@ def smoothing_items(presentation: Presentation) -> list[tuple[str, list[Presenta
     return items
 
 
-def build_smooth_prompt(presentation: Presentation) -> str:
+def smoothing_relations(presentation: Presentation) -> list[str]:
+    """The relation of each smoothing item, in the order of `smoothing_items` (the edge relation that built the item)."""
+    relations = ["alternative" for item in presentation.approaches for _ in item.branches]
+    relations += ["support"] * len(presentation.common) + ["conflict"] * len(presentation.tradeoffs)
+    return relations
+
+
+def papers_block(report: ResearchReport, presentation: Presentation, with_abstract: bool) -> str:
+    """The PAPERS context of the smoothing prompt: label, title and year of every paper that appears in an item, and
+    the abstract (its original sentences in order) in the variant that gives it. Context only, never evidence."""
+    labels = {label for _, evidence in smoothing_items(presentation) for label in (ev.label for ev in evidence)}
+    sentences: dict[str, list[SentenceUnit]] = {}
+    for unit in report.units:
+        sentences.setdefault(unit.paper_id, []).append(unit)
+    lines = []
+    for ref in report.references:
+        if ref.label not in labels:
+            continue
+        year = f" ({ref.year})" if ref.year else ""
+        line = f'[{ref.label}] "{ref.title}"{year}'
+        if with_abstract:
+            abstract = " ".join(u.text for u in sorted(sentences.get(ref.paper_id, []), key=lambda u: u.sentence_id))
+            line += f"\n  Abstract: {abstract}"
+        lines.append(line)
+    return "\n".join(lines) if lines else "(none)"
+
+
+def build_smooth_prompt(presentation: Presentation, papers: str = "(none)", with_abstract: bool = False) -> str:
+    """The items come with their relation; `papers` is the `papers_block`; the examples show abstract lines only when `with_abstract`."""
     blocks = []
-    for number, (lead, evidence) in enumerate(smoothing_items(presentation), 1):
+    for number, ((lead, evidence), relation) in enumerate(zip(smoothing_items(presentation), smoothing_relations(presentation)), 1):
         sentences = "\n".join(f"  [{ev.label}] {ev.text}" for ev in evidence)
-        blocks.append(f"{number}. {lead}\n{sentences}")
-    return SMOOTH_PROMPT.replace("<ITEMS>", "\n\n".join(blocks))
+        blocks.append(f"{number}. Relation: {relation}. {lead}\n{sentences}")
+
+    def example_paper(match: re.Match) -> str:
+        line = match.group(1)
+        return line + (f"\n  Abstract: {SMOOTH_EXAMPLE_ABSTRACTS[match.group(2)]}" if with_abstract else "")
+
+    template = re.sub(r'^(\[(R\d)\] ".*" \(\d+\))$', example_paper, SMOOTH_PROMPT, flags=re.M)
+    note = ", abstract" if with_abstract else ""
+    return template.replace("<ABSTRACT_NOTE>", note).replace("<PAPERS>", papers).replace("<ITEMS>", "\n\n".join(blocks))
 
 
 def build_direct_answer_prompt(query: str, aspect_labels: list[str], sections: list[OutlineSection], written_sentences: list[WriterSentence]) -> str:

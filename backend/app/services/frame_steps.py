@@ -38,6 +38,7 @@ from app.services.query_frame_prompts import (
     build_direct_answer_prompt,
     build_q_prompt,
     build_smooth_prompt,
+    papers_block,
     smoothing_items,
 )
 
@@ -166,7 +167,9 @@ def frame_for_pipeline(question: str, units: list[SentenceUnit], papers: list[Pa
     return frame, build_aspect_matrix_step(frame, units, papers, settings, settings.frame_cache_path)
 
 
-def smooth_presentation(report: ResearchReport, settings: Settings, cache_path: Optional[str] = None, log: Optional[list[dict]] = None) -> list[SmoothedItem]:
+def smooth_presentation(
+    report: ResearchReport, settings: Settings, cache_path: Optional[str] = None, log: Optional[list[dict]] = None, context: str = "title"
+) -> list[SmoothedItem]:
     """Smoothing (author's decision, DEC-ARCH-37): one call rewrites every item of the presentation layer in third person.
     The answer is checked only for structure (valid JSON, item numbers that exist, text present); wording and labels are
     left to the prompt and to the reader, who sees the original sentences beside the text."""
@@ -174,7 +177,11 @@ def smooth_presentation(report: ResearchReport, settings: Settings, cache_path: 
     items = smoothing_items(presentation)
     if not items:
         return []
-    prompt = build_smooth_prompt(presentation)
+    if context not in ("title", "abstract"):
+        raise ValueError(f"smooth_presentation: context must be 'title' or 'abstract', not {context!r}")
+    with_abstract = context == "abstract"
+    prompt = build_smooth_prompt(presentation, papers_block(report, presentation, with_abstract), with_abstract)
+    version = f"{SMOOTH_PROMPT_VERSION}-{context}"
 
     def structure_faults(draft: SmoothDraft) -> list[str]:
         numbers = [row.item for row in draft.items]
@@ -183,7 +190,7 @@ def smooth_presentation(report: ResearchReport, settings: Settings, cache_path: 
         faults += [f"item {row.item} has no text" for row in draft.items if not row.text.strip()]
         return faults
 
-    draft = _ask(prompt, SMOOTH_PROMPT_VERSION, SmoothDraft, structure_faults, settings, cache_path, log, "smooth")
+    draft = _ask(prompt, version, SmoothDraft, structure_faults, settings, cache_path, log, "smooth")
     text = {row.item: row.text.strip() for row in draft.items}
     return [SmoothedItem(lead=lead, evidence=evidence, text=text[n]) for n, (lead, evidence) in enumerate(items, 1)]
 
