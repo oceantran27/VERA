@@ -117,20 +117,20 @@ def _ask(
 def extract_query_frame(question: str, settings: Settings, cache_path: Optional[str] = None, log: Optional[list[dict]] = None) -> QueryFrame:
     """`Q`: the aspects of the query. Above the cap one merge call joins dependent aspects; if that call fails the first answer
     is kept, and a count still above the cap only adds a warning (never a cut)."""
-    draft = _ask(build_q_prompt(question), Q_PROMPT_VERSION, QueryFrameDraft, lambda d: frame_faults(d, question), settings, cache_path, log, "frame")
+    draft = _ask(build_q_prompt(question), Q_PROMPT_VERSION, QueryFrameDraft, frame_faults, settings, cache_path, log, "frame")
     version = Q_PROMPT_VERSION
     note: list[str] = []
     if over_cap(draft):
-        aspects = [aspect.model_dump() for aspect in draft.aspects]
+        aspects = list(draft.aspects)
         try:
             draft = _ask(
                 build_q_merge_prompt(question, aspects), Q_MERGE_PROMPT_VERSION, QueryFrameDraft,
-                lambda d: frame_faults(d, question), settings, cache_path, log, "frame_merge",
+                frame_faults, settings, cache_path, log, "frame_merge",
             )
             version = f"{Q_PROMPT_VERSION}+{Q_MERGE_PROMPT_VERSION}"
         except ValueError as exc:
             note.append(f"Aspect merge failed ({exc}); the first answer is kept.")
-    frame = build_frame(draft, question, prompt_version=version, model=_frame_settings(settings).llm_model)
+    frame = build_frame(draft, prompt_version=version, model=_frame_settings(settings).llm_model)
     frame.warnings.extend(note)
     return frame
 

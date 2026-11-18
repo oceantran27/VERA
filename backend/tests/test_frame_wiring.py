@@ -11,7 +11,6 @@ import pytest
 
 from app.config import Settings
 from app.models import (
-    AspectDraft,
     GroupPlanDraft,
     GroupPlanItemDraft,
     OutlineGroupNameDraft,
@@ -45,14 +44,8 @@ def report() -> ResearchReport:
     return ResearchReport.model_validate(json.loads(payload))
 
 
-def _span(report) -> str:
-    start = report.question.index('"') + 1
-    return report.question[start : start + 25]
-
-
-def _q_answer(report, labels: list[str], spanned: int = 1) -> str:
-    span = _span(report)
-    return json.dumps({"aspects": [{"label": label, "display": label, "span": span if i < spanned else None} for i, label in enumerate(labels)]})
+def _q_answer(labels: list[str]) -> str:
+    return json.dumps({"aspects": labels})
 
 
 class Stub:
@@ -77,20 +70,20 @@ def stub(monkeypatch):
 
 
 def test_frame_is_built_once_and_then_cached(report, stub, tmp_path):
-    calls = stub(_q_answer(report, ["topic", "method"]))
+    calls = stub(_q_answer(["topic", "method"]))
     cache = str(tmp_path / "frames.json")
     frame = extract_query_frame(report.question, Settings(llm_api_key="k"), cache)
-    assert [a.inferred for a in frame.aspects] == [False, True] and frame.prompt_version == "q0-draft"
+    assert [a.label for a in frame.aspects] == ["topic", "method"] and frame.prompt_version == "q1-draft"
     again = extract_query_frame(report.question, Settings(llm_api_key="k"), cache)
     assert again == frame and len(calls.prompts) == 1
 
 
 def test_a_faulty_answer_is_asked_again_with_its_faults(report, stub):
-    bad = json.dumps({"aspects": [{"label": "topic", "display": "t", "span": _span(report) + " not in the query"}]})
-    calls = stub(bad, _q_answer(report, ["topic"]))
+    bad = json.dumps({"aspects": ["topic", " Topic "]})
+    calls = stub(bad, _q_answer(["topic"]))
     frame = extract_query_frame(report.question, Settings(llm_api_key="k"))
     assert len(frame.aspects) == 1 and len(calls.prompts) == 2
-    assert "### CORRECTION" in calls.prompts[1] and "not in the query" in calls.prompts[1]
+    assert "### CORRECTION" in calls.prompts[1] and "not distinct" in calls.prompts[1]
 
 
 def test_two_faulty_answers_raise(report, stub):
@@ -102,28 +95,28 @@ def test_two_faulty_answers_raise(report, stub):
 
 def test_above_the_cap_one_merge_call_joins_aspects(report, stub):
     many = [f"aspect {i}" for i in range(K_MAX_ASPECTS + 2)]
-    calls = stub(_q_answer(report, many), _q_answer(report, ["merged one", "merged two"]))
+    calls = stub(_q_answer(many), _q_answer(["merged one", "merged two"]))
     frame = extract_query_frame(report.question, Settings(llm_api_key="k"))
     assert [a.label for a in frame.aspects] == ["merged one", "merged two"] and frame.warnings == []
-    assert "You merge the aspects" in calls.prompts[1] and frame.prompt_version == "q0-draft+q-merge0-draft"
+    assert "merges the aspects" in calls.prompts[1] and frame.prompt_version == "q1-draft+q-merge1-draft"
 
 
 def test_still_above_the_cap_only_warns_and_nothing_is_cut(report, stub):
     many = [f"aspect {i}" for i in range(K_MAX_ASPECTS + 2)]
-    stub(_q_answer(report, many))
+    stub(_q_answer(many))
     frame = extract_query_frame(report.question, Settings(llm_api_key="k"))
     assert len(frame.aspects) == K_MAX_ASPECTS + 2 and any("exceed the cap" in w for w in frame.warnings)
 
 
 def test_a_failed_merge_keeps_the_first_answer_with_a_warning(report, stub):
     many = [f"aspect {i}" for i in range(K_MAX_ASPECTS + 1)]
-    stub(_q_answer(report, many), "no json")
+    stub(_q_answer(many), "no json")
     frame = extract_query_frame(report.question, Settings(llm_api_key="k"))
     assert len(frame.aspects) == K_MAX_ASPECTS + 1 and any("merge failed" in w.lower() for w in frame.warnings)
 
 
 def _frame(report):
-    return build_frame(QueryFrameDraft(aspects=[AspectDraft(label="topic", span=_span(report)), AspectDraft(label="method")]), report.question)
+    return build_frame(QueryFrameDraft(aspects=["topic", "method"]))
 
 
 def test_matrix_step_numbers_units_and_labels_papers(report, stub):

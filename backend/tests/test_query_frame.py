@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from app.models import AspectDraft, AspectMatrixDraft, MatrixRowDraft, QueryFrameDraft, ResearchReport
+from app.models import AspectMatrixDraft, MatrixRowDraft, QueryFrameDraft, ResearchReport
 from app.services.query_frame import (
     K_MAX_ASPECTS,
     aspects_of_section,
@@ -74,37 +74,30 @@ def test_a_changed_sentence_or_label_is_a_fault(reports):
 
 
 def _frame_query(report):
-    query = report.question
-    start = query.index('"') + 1
-    return query, query[start : start + 25]
+    return report.question
 
 
 def test_frame_checks_on_the_real_query(reports):
-    query, span = _frame_query(reports[0])
-    draft = QueryFrameDraft(aspects=[AspectDraft(label="topic", display=span, span=span), AspectDraft(label="method", display="how it is done")])
-    assert frame_faults(draft, query) == []
-    frame = build_frame(draft, query, "test", "m")
-    assert [a.inferred for a in frame.aspects] == [False, True] and frame.warnings == []
+    draft = QueryFrameDraft(aspects=["topic", " how  it is done "])
+    assert frame_faults(draft) == []
+    frame = build_frame(draft, "test", "m")
+    assert [a.label for a in frame.aspects] == ["topic", "how it is done"] and frame.warnings == []
 
-    bad = QueryFrameDraft(aspects=[AspectDraft(label="topic", span=span + " not in the query")])
-    assert frame_faults(bad, query)
-    same = QueryFrameDraft(aspects=[AspectDraft(label="topic"), AspectDraft(label=" Topic ")])
-    assert frame_faults(same, query)
-    assert frame_faults(QueryFrameDraft(aspects=[]), query)
+    assert frame_faults(QueryFrameDraft(aspects=["topic", " Topic "]))
+    assert frame_faults(QueryFrameDraft(aspects=["topic", " "]))
+    assert frame_faults(QueryFrameDraft(aspects=[]))
 
 
 def test_cap_is_counted_and_never_cut(reports):
-    query, _ = _frame_query(reports[0])
-    draft = QueryFrameDraft(aspects=[AspectDraft(label=f"aspect {i}") for i in range(K_MAX_ASPECTS + 2)])
+    draft = QueryFrameDraft(aspects=[f"aspect {i}" for i in range(K_MAX_ASPECTS + 2)])
     assert over_cap(draft)
-    frame = build_frame(draft, query)
+    frame = build_frame(draft)
     assert len(frame.aspects) == K_MAX_ASPECTS + 2 and frame.warnings
 
 
 def test_matrix_checks_and_sections(reports):
     report = reports[0]
-    query, span = _frame_query(report)
-    frame = build_frame(QueryFrameDraft(aspects=[AspectDraft(label="topic", span=span), AspectDraft(label="method")]), query)
+    frame = build_frame(QueryFrameDraft(aspects=["topic", "method"]))
     first_paper = report.outline.sections[0].paper_ids[0]
     number = next(i for i, u in enumerate(report.units, 1) if u.paper_id == first_paper)
     draft = AspectMatrixDraft(matrix=[MatrixRowDraft(aspect="topic", units=[number]), MatrixRowDraft(aspect="method", units=[])])

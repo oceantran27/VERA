@@ -28,7 +28,7 @@ def test_prompts_have_no_open_placeholder(report):
     labels = {ref.paper_id: ref.label for ref in report.references}
     prompts = [
         build_q_prompt(report.question),
-        build_q_merge_prompt(report.question, [{"label": "a", "display": "a", "span": None}]),
+        build_q_merge_prompt(report.question, ["a", "b"]),
         build_a_prompt(["topic", "method"], report.units, labels),
     ]
     for prompt in prompts:

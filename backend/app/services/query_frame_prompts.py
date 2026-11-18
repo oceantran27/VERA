@@ -13,52 +13,104 @@ from app.services.query_frame import K_MAX_ASPECTS
 
 # --- Q: aspects of the query ---
 
-Q_PROMPT_VERSION = "q0-draft"
+Q_PROMPT_VERSION = "q1-draft"
 
 Q_PROMPT = """### 1. ROLE
-You split a user's request for a literature review into the aspects the review must cover.
+You are a Senior Academic Literature Editor who plans the coverage of a literature review.
 
-### 2. INPUT
-REQUEST:
-<QUERY>
+### 2. TASK
+Given a request, list the aspects (topics, approaches, tasks or constraints) that the literature review must cover. An aspect is a short English noun phrase naming one academic axis of earlier work.
 
-### 3. TASK
-List the distinct aspects (topics, methods, tasks, constraints, comparisons) the request asks the review to address.
-- Return at most <K> aspects. If the request is broad or holds many ideas, merge similar ideas into one aspect; never
-  return more than <K>. One aspect is valid when the request asks about one thing.
-- An aspect is a short noun phrase of an academic axis, not a sentence and not a question.
-- "label": the aspect in English academic wording.
-- "display": the aspect in the words the user used (copy their wording; the same as label if they used the same words).
-- "span": a piece of the REQUEST copied exactly, character for character, that expresses the aspect. If the aspect is
-  implied and no piece expresses it, use JSON null (without quotes), never the string "null". Never rewrite a span.
-- Do not add aspects the request does not ask for. Do not use background knowledge about the field to add topics.
+### 3. CONTEXT
+- Input: a request under INPUT. It is either a short topic or question, or the title and abstract of a paper for which the review is written.
+- When the request is a title and abstract, the review surveys the earlier approaches, schools and problems that the paper builds on or is compared with. It does NOT survey the paper's own contributions, experimental setup or reported results.
+- Downstream use: each aspect is later matched to abstract sentences of the retrieved papers and is shown to the reader as a point the review covers. The aspects must therefore be topics that other papers can state something about.
 
-### 4. OUTPUT
-One JSON object and nothing else:
-{"aspects": [{"label": "...", "display": "...", "span": "..." or null}]}
+### 4. INSTRUCTIONS (Do's & Don'ts)
+DO'S:
+1. [Count]: Return between 1 and <K> aspects. Two or three is typical; one is valid for a narrow request. Return only the axes the request really needs.
+2. [Merge]: Fold similar ideas into one aspect with a wider label; never return more than <K>.
+3. [Wording]: Each aspect is a noun phrase of 2 to 8 words in English academic wording, different from every other aspect.
+4. [Grounded in the Request]: Take every aspect from what the request says about its topic, problem or approach families.
+
+DON'TS:
+1. [NO Own Results]: NEVER list the paper's own experimental settings (for example a cross-validation scheme), benchmark scores, or claims of beating other methods.
+2. [NO Padding]: NEVER split one idea into several aspects, or add an aspect, to reach a number.
+3. [NO Background Knowledge]: NEVER add a topic that the request does not mention, even if the field usually covers it.
+4. [NO Sentences]: NEVER write a question or a full sentence as an aspect.
+
+### 5. CHAIN OF THOUGHT (CoT Reasoning)
+Reason silently in these steps and do NOT write the reasoning in the output:
+1. Read the request and drop what only reports the author's own results, settings or scores.
+2. Collect the problems and approach families the request refers to.
+3. Group them into 1 to <K> academic axes, merging similar ones.
+4. Check that no axis is a sentence, a result or a repeat of another axis.
+
+### 6. OUTPUT FORMAT
+Output exactly ONE valid JSON object with this schema:
+{"aspects": ["<aspect>", "<aspect>"]}
+
+### 7. EXAMPLES
+Example 1: Title and abstract
+Request: Fast Image Captioning with Sparse Attention. We propose a captioning model whose decoder attends to a few image regions only. It runs three times faster and reaches 120 CIDEr on COCO, beating all earlier models. Experiments use five random seeds.
+Answer:
+{"aspects": ["image captioning with encoder-decoder models", "attention over image regions", "efficient decoding for captioning"]}
+Note: "120 CIDEr on COCO", "five random seeds" and "beating all earlier models" are the author's own results and are not aspects.
+
+Example 2: Narrow request
+Request: How is label noise handled when training text classifiers?
+Answer:
+{"aspects": ["learning text classifiers under label noise"]}
+
+### 8. STOP CONDITION
+Output only the single JSON object starting with "{" and ending with "}". Stop immediately after the closing brace. Do not include markdown commentary, notes or explanations outside the JSON object.
+
+### INPUT
+Request: <QUERY>
 """
 
-Q_MERGE_PROMPT_VERSION = "q-merge0-draft"
+Q_MERGE_PROMPT_VERSION = "q-merge1-draft"
 
 Q_MERGE_PROMPT = """### 1. ROLE
-You merge the aspects of a literature-review request.
+You are a Senior Academic Literature Editor who merges the aspects of a literature-review request.
 
-### 2. INPUT
-REQUEST:
-<QUERY>
+### 2. TASK
+Given a request and <COUNT> aspects, return at most <K> aspects that together cover all of them.
 
-ASPECTS (<COUNT> of them, the limit is <K>):
+### 3. CONTEXT
+- The aspects are English noun phrases. The limit is <K>.
+
+### 4. INSTRUCTIONS (Do's & Don'ts)
+DO'S:
+1. [Merge]: Join aspects that depend on a main aspect, or that name two parts of one idea, into one aspect with a wider label (for example "latency on CPU" and "latency on GPU" become "hardware latency").
+2. [Cover]: Every input aspect must be covered by one output aspect.
+3. [Wording]: Each output aspect is a noun phrase of 2 to 8 words in English academic wording.
+
+DON'TS:
+1. [NO Dropping]: NEVER drop an aspect without covering it in a merged one.
+2. [NO New Topics]: NEVER add a topic that is not in the input aspects or the request.
+
+### 5. CHAIN OF THOUGHT (CoT Reasoning)
+Reason silently and do NOT write the reasoning in the output: find the aspects that belong together, choose a wider label for each pair or set, and check that the count is at most <K>.
+
+### 6. OUTPUT FORMAT
+Output exactly ONE valid JSON object with this schema:
+{"aspects": ["<aspect>", "<aspect>"]}
+
+### 7. EXAMPLES
+Example 1:
+Aspects: latency on CPU; latency on GPU; model compression; quantization of weights
+Limit: 3
+Answer:
+{"aspects": ["hardware latency", "model compression", "weight quantization"]}
+
+### 8. STOP CONDITION
+Output only the single JSON object starting with "{" and ending with "}". Stop immediately after the closing brace.
+
+### INPUT
+Request: <QUERY>
+Aspects:
 <ASPECTS>
-
-### 3. TASK
-Return at most <K> aspects. Merge aspects that depend on a main aspect, or that name two parts of one idea, into one aspect
-with a wider label (for example "latency on CPU" and "latency on GPU" become "hardware latency"). Do not drop an aspect:
-every input aspect must be covered by one output aspect. "span" stays a piece of the REQUEST copied exactly, or null;
-for a merged aspect use the span of its main aspect.
-
-### 4. OUTPUT
-One JSON object and nothing else:
-{"aspects": [{"label": "...", "display": "...", "span": "..." or null}]}
 """
 
 # --- A: aspect-evidence matrix ---
@@ -166,10 +218,9 @@ def build_q_prompt(query: str) -> str:
     return Q_PROMPT.replace("<QUERY>", query).replace("<K>", str(K_MAX_ASPECTS))
 
 
-def build_q_merge_prompt(query: str, aspects: list[dict]) -> str:
-    lines = "\n".join(f'- label: {a["label"]} | display: {a.get("display", "")} | span: {a.get("span")}' for a in aspects)
+def build_q_merge_prompt(query: str, aspects: list[str]) -> str:
     return (
-        Q_MERGE_PROMPT.replace("<QUERY>", query).replace("<ASPECTS>", lines).replace("<COUNT>", str(len(aspects))).replace("<K>", str(K_MAX_ASPECTS))
+        Q_MERGE_PROMPT.replace("<QUERY>", query).replace("<ASPECTS>", _aspects_text(aspects)).replace("<COUNT>", str(len(aspects))).replace("<K>", str(K_MAX_ASPECTS))
     )
 
 

@@ -28,19 +28,16 @@ K_MAX_ASPECTS = 4  # heuristic cap on aspects (DEC-ARCH-37), to be revisited fro
 # --- Q: aspects of the query ---
 
 
-def frame_faults(draft: QueryFrameDraft, query: str) -> list[str]:
+def frame_faults(draft: QueryFrameDraft) -> list[str]:
     """Faults of a raw `Q` answer. The count above the cap is not a fault here: see `over_cap`."""
     faults: list[str] = []
     if not draft.aspects:
         faults.append("no aspect")
-    labels = [" ".join(a.label.split()).lower() for a in draft.aspects]
+    labels = [" ".join(a.split()).lower() for a in draft.aspects]
     if any(not label for label in labels):
         faults.append("an aspect has an empty label")
     if len(set(labels)) != len(labels):
         faults.append("aspect labels are not distinct")
-    for aspect in draft.aspects:
-        if aspect.span and aspect.span not in query:
-            faults.append(f"span of '{aspect.label}' is not in the query")
     return faults
 
 
@@ -49,20 +46,12 @@ def over_cap(draft: QueryFrameDraft) -> bool:
     return len(draft.aspects) > K_MAX_ASPECTS
 
 
-def build_frame(draft: QueryFrameDraft, query: str, prompt_version: str = "", model: str = "") -> QueryFrame:
+def build_frame(draft: QueryFrameDraft, prompt_version: str = "", model: str = "") -> QueryFrame:
     """The frame of a checked answer. An answer still above the cap keeps every aspect and carries a warning."""
-    faults = frame_faults(draft, query)
+    faults = frame_faults(draft)
     if faults:
         raise ValueError("; ".join(faults))
-    aspects = [
-        Aspect(
-            label=" ".join(a.label.split()),
-            display=" ".join((a.display or a.label).split()),
-            span=a.span or None,
-            inferred=not a.span,
-        )
-        for a in draft.aspects
-    ]
+    aspects = [Aspect(label=" ".join(a.split())) for a in draft.aspects]
     warnings = [f"{len(aspects)} aspects exceed the cap of {K_MAX_ASPECTS}"] if len(aspects) > K_MAX_ASPECTS else []
     return QueryFrame(aspects=aspects, warnings=warnings, prompt_version=prompt_version, model=model)
 
@@ -166,8 +155,7 @@ def build_presentation(report: ResearchReport) -> Presentation:
 
     if report.query_frame:
         for aspect in report.query_frame.aspects:
-            note = " (inferred)" if aspect.inferred else ""
-            presentation.understood.append(PresentationItem(lead=f"{aspect.display}{note}"))
+            presentation.understood.append(PresentationItem(lead=aspect.label))
     for row in report.aspect_matrix:
         refs = _evidence(report, [(r.paper_id, r.unit_id) for r in row.units])
         lead = row.aspect if row.found else f"{row.aspect}: not stated in the abstracts of the given papers (unverified)"

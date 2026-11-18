@@ -238,19 +238,10 @@ class ReportEdge(BaseModel):
     b_unit_id: str
 
 
-class AspectDraft(BaseModel):
-    """One aspect of the raw `Q` answer (DEC-ARCH-37): English `label`, `display` label in the user's words and an optional
-    verbatim `span` of the query."""
-
-    label: str
-    display: str = ""
-    span: Optional[str] = None
-
-
 class QueryFrameDraft(BaseModel):
     """Raw LLM answer of the aspect step `Q`, before code checks it."""
 
-    aspects: list[AspectDraft]
+    aspects: list[str]
 
     @model_validator(mode="before")
     @classmethod
@@ -261,12 +252,9 @@ class QueryFrameDraft(BaseModel):
 
 
 class Aspect(BaseModel):
-    """An aspect of the query that passed code checks; `inferred` is true when it has no `span` in the query."""
+    """An aspect of the query that passed code checks: an English academic label (DEC-ARCH-37)."""
 
     label: str
-    display: str
-    span: Optional[str] = None
-    inferred: bool = False
 
 
 class QueryFrame(BaseModel):
