@@ -74,6 +74,7 @@ class PipelineExecutionLogger:
         log_dir: str | Path = "logs/pipeline_runs",
         console_output: bool = True,
     ) -> None:
+        """Create the log file of one run in `log_dir`; `console_output` also prints the steps."""
         self.report_id = report_id
         self.question = question
         self.log_dir = Path(log_dir)

@@ -85,6 +85,7 @@ def _descriptive(a: dict[str, dict], b: dict[str, dict], metric: str) -> dict[st
 
 
 def compare(a: dict[str, dict], b: dict[str, dict]) -> dict[str, Any]:
+    """Paired comparison of two arms: for each metric the means and the paired tests over the questions both arms answered (DEC-EVAL-18)."""
     def row(metric: str) -> dict[str, Any]:
         ids, a_values, b_values = paired_values(a, b, metric)
         return {

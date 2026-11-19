@@ -276,6 +276,7 @@ async def run_benchmark(
 
 
 def main() -> None:
+    """Command line: score the saved reports of one arm and write its results file."""
     parser = argparse.ArgumentParser(description="Run VERA Citation Evaluation Benchmark.")
     parser.add_argument(
         "--output",

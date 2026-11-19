@@ -377,6 +377,7 @@ class ResearchPipeline:
         use_frame: bool = False,  # True = arm vera-q (DEC-ARCH-37): query frame Q and aspect matrix A between P1 and P2
         frame_builder: Optional[FrameBuilder] = None,
     ) -> None:
+        """Choose the arm by the flags and build the services; every service can be passed in to replace it (tests, benchmark runs)."""
         self.settings = settings
         self.use_edges = use_edges
         self.use_outline = use_outline

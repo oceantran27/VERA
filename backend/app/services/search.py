@@ -321,6 +321,7 @@ class SearchAgent:
         planner: Optional[Callable[[str], Awaitable[QueryPlan]]] = None,
         reranker: Optional[Callable[[str, list[Paper], int], Awaitable[list[int]]]] = None,
     ) -> None:
+        """Planning and reranking are opt-in: a bare SearchAgent() uses one deterministic query and ranks by cosine only; the settings switch them on."""
         self.semantic_scholar_api_key = semantic_scholar_api_key
         self.settings = settings
         self.embedder = embedder
