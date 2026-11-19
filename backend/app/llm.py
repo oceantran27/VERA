@@ -129,13 +129,6 @@ def resolve_model_string(settings: Settings) -> str:
     return f"{provider}/{model}"
 
 
-def configure_dspy(settings: Settings) -> None:
-    if dspy is None:
-        raise RuntimeError("dspy is not installed. Install dspy-ai to use DSPy LM features.")
-    lm = _build_lm(settings)
-    dspy.settings.configure(lm=lm)
-
-
 def _build_lm(settings: Settings, override_api_key: Optional[str] = None) -> Any:
     """Build the DSPy language model of the provider in `settings`, with the active API key or `override_api_key`."""
     if dspy is None:

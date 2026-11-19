@@ -9,19 +9,12 @@ import time
 import traceback
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional, Sequence, TextIO, Union
+from typing import Any, Optional, TextIO
 
 from pydantic import BaseModel
 
 from app.llm import llm_usage_mark, llm_usage_since
-from app.models import (
-    Paper,
-    RelatedWorkDraft,
-    ResearchReport,
-    SearchResults,
-    SentenceUnit,
-    SynthesisOutput,
-)
+from app.models import ResearchReport
 
 
 def _safe_serialize(obj: Any) -> Any:
@@ -142,36 +135,6 @@ class PipelineExecutionLogger:
             "```\n\n"
         )
         self._write(section)
-
-    def log_paper_extraction(
-        self,
-        index: int,
-        total: int,
-        paper: Paper,
-        claims: Sequence[SentenceUnit],
-        duration: float,
-    ) -> None:
-        if self.console_output:
-            short_title = paper.title if len(paper.title) <= 60 else paper.title[:57] + "..."
-            print(f"[{_now_str()}]       - Abstract [{index}/{total}]: \"{short_title}\" -> {len(claims)} units ({duration:.2f}s)")
-
-        paper_log = (
-            f"#### Paper [{index}/{total}]: {paper.title} (ID: `{paper.id}`)\n"
-            f"- **Source**: `{paper.source}` | **Year**: `{paper.year}` | **DOI/URL**: `{paper.doi or paper.url or 'N/A'}`\n"
-            f"- **Duration**: {duration:.2f}s\n"
-            "- **Abstract**:\n"
-            f"> {paper.abstract}\n\n"
-            f"- **Sentence Units ({len(claims)})**:\n"
-            "```json\n"
-            f"{_format_json(claims)}\n"
-            "```\n\n"
-        )
-        self._write(paper_log)
-
-    def progress_agent(self, agent_name: str, message: str) -> None:
-        if self.console_output:
-            print(f"[{_now_str()}]       - [{agent_name}] {message}")
-        self._write(f"- **Progress**: {message}\n")
 
     def end_agent(
         self,
