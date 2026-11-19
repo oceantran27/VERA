@@ -260,6 +260,14 @@ def _last_valid_block(text: str, schema: type[BaseModel]) -> Optional[BaseModel]
 
 
 def parse_json_payload(raw_text: str, schema: type[BaseModel]) -> BaseModel:
+    """Parse a model answer into `schema` or raise `ValueError`.
+
+    Models often wrap JSON in prose or code fences, so the answer is read in this order: (1) strip a fenced block; (2) take
+    the span from the first `{` or `[` (whichever opens first) to the last matching closer and parse it strictly; (3) if that
+    span is not JSON, which happens when an analysis with brackets precedes the answer, take the last valid block that ends the
+    answer (`_last_valid_block`); (4) otherwise repair the text with `json_repair`, then with a regex clean-up of stray
+    backslashes and trailing commas. The result is always validated against `schema`; nothing else is trusted from the answer.
+    """
     import re
 
     try:
@@ -273,6 +281,7 @@ def parse_json_payload(raw_text: str, schema: type[BaseModel]) -> BaseModel:
         if match:
             text = match.group(1).strip()
 
+    # Whichever of `{` and `[` opens first decides whether the answer is an object or a list.
     start_brace = text.find("{")
     start_bracket = text.find("[")
 
@@ -294,6 +303,7 @@ def parse_json_payload(raw_text: str, schema: type[BaseModel]) -> BaseModel:
     try:
         payload = json.loads(json_str, strict=False)
     except Exception:
+        # The span was not JSON: try the last block that ends the answer before any repair that could change the content.
         recovered = _last_valid_block(text, schema)
         if recovered is not None:
             return recovered
@@ -304,6 +314,7 @@ def parse_json_payload(raw_text: str, schema: type[BaseModel]) -> BaseModel:
                 payload = None
 
         if payload is None:
+            # Last resort: double every backslash that is not a valid JSON escape and drop trailing commas.
             cleaned = re.sub(r'\\(?![/"\\bfnrt]|u[0-9a-fA-F]{4})', r'\\\\', json_str)
             cleaned = re.sub(r",\s*}", "}", cleaned)
             cleaned = re.sub(r",\s*]", "]", cleaned)

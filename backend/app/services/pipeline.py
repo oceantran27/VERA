@@ -102,14 +102,21 @@ def assemble_sectioned_draft(
     left_out: Optional[list[str]] = None,
     unit_int_map: Optional[dict[str, str]] = None,
 ) -> RelatedWorkDraft:
-    """Deterministic post-processing of the writer answer: assembles the markdown, records the sidecar and counts leakage."""
+    """Deterministic post-processing of the writer answer: assembles the Markdown, records the trace and counts leakage.
+
+    `plan` lists the sections in order. For every section the answered sentences are cleaned, the `[Rn]` labels they cite are
+    read, and three things are checked and only flagged, never repaired: a label that belongs to another section (leakage),
+    a unit id the writer lists that does not belong to a cited paper, and a cited label that has no paper. The result holds
+    the Markdown with a reference list of the cited papers, the per-sentence trace (`WriterSentence`) and the statistics.
+    `unit_int_map` turns the numbers the model saw into real unit ids.
+    """
     label_to_paper_id = {f"R{index}": paper.id for index, paper in enumerate(papers, start=1)}
     papers_by_id = {paper.id: paper for paper in papers}
     members_of = {section.name: set(section.paper_ids) for section in (outline.sections if outline else [])}
     unit_ids_by_paper: dict[str, set[str]] = {}
     for unit in units:
         unit_ids_by_paper.setdefault(unit.paper_id, set()).add(unit.unit_id)
-    answered = {}
+    answered = {}  # first answer per section name: a repeated section of the model is ignored
     for section in output.sections:
         answered.setdefault(section.name, section.sentences)
 
@@ -151,7 +158,7 @@ def assemble_sectioned_draft(
                     f"Leakage: [{label}] is cited in section '{name}' but belongs to "
                     f"{', '.join(repr(home) for home in homes) if homes else 'no section'}."
                 )
-            raw_unit_ids = list(dict.fromkeys(sentence.unit_ids))
+            raw_unit_ids = list(dict.fromkeys(sentence.unit_ids))  # drop repeats, keep the writer's order
             resolved_unit_ids: list[str] = []
             if unit_int_map:
                 for uid in raw_unit_ids:
@@ -160,7 +167,7 @@ def assemble_sectioned_draft(
             else:
                 resolved_unit_ids = [str(uid) for uid in raw_unit_ids]
 
-            if evidence == "units":
+            if evidence == "units":  # every unit the writer lists must belong to one of the papers the sentence cites
                 cited_papers = [label_to_paper_id[l] for l in labels if l in label_to_paper_id]
                 if labels and not resolved_unit_ids:
                     counters["without_units"] += 1
@@ -220,6 +227,16 @@ def write_group_plan_draft(
     edge_log: Optional[list[dict]] = None,
     matrix: Optional[list[AspectEvidence]] = None,  # DEC-ARCH-37: aspect-evidence matrix of the arm vera-q
 ) -> RelatedWorkDraft:
+    """P4: write the related-work section from the groups of the plan (DEC-ARCH-36).
+
+    1. The `planner` (by default the edge planner, P3) gives the groups; `plan_group_items` validates them and adds one
+       single-paper item for every paper that is in no group.
+    2. The items are placed in their sections (`assign_sections`) and shown to the model as a JSON plan.
+    3. One model call writes one sentence per item (`GROUP_WRITER_PROMPT`; with `matrix`, the prompt that also carries
+       the aspect hint of the arm vera-q). The answer is parsed, folded back onto the items and assembled by
+       `assemble_sectioned_draft`; the diagnostics record the prompt versions and the group statistics.
+    `writer` replaces the model call in tests and benchmark runs.
+    """
     settings = settings or get_settings()
     papers_by_id = {paper.id: paper for paper in papers}
     order = order_papers_in_section([paper.id for paper in papers], papers_by_id)
@@ -241,14 +258,16 @@ def write_group_plan_draft(
         "<<PLAN>>", json.dumps(writer_plan, indent=2, ensure_ascii=False)
     )
     write = writer or (lambda text: complete_text(settings, text))
+    # Papers with no unit (an empty abstract) cannot be cited by a unit; they are reported in the diagnostics.
     left_out = [paper.id for paper in papers if paper.id not in {unit.paper_id for unit in units}]
     last_error: Optional[Exception] = None
-    for _ in range(SECTIONED_WRITER_ATTEMPTS):
+    for _ in range(SECTIONED_WRITER_ATTEMPTS):  # an unusable JSON answer is asked again; the same prompt, temperature 0 or not
         try:
             output = parse_json_payload(write(prompt), WriterOutputSchema)
         except ValueError as exc:
             last_error = exc
             continue
+        # Map the answered items back to their sections and flag every rule the writer broke (a member not cited, a split).
         folded, section_plan, group_flags = fold_group_output(output, ordered, papers)
         draft = assemble_sectioned_draft(
             section_plan, folded, outline, papers, units, "units", left_out, int_map

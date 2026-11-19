@@ -116,6 +116,9 @@ def group_papers(
     count = similarity.shape[0]
     if count == 0:
         return [], {}
+    # Similarity graph: each paper is linked to its `neighbours` most similar papers. The edge weight is the similarity (an edge
+    # that both papers propose keeps the larger weight); a pair with no positive similarity gets no edge. The ranking breaks
+    # ties by index so that the same matrix always gives the same graph.
     graph = nx.Graph()
     graph.add_nodes_from(range(count))
     for i in range(count):
@@ -124,6 +127,7 @@ def group_papers(
             weight = float(similarity[i, j])
             if weight > 0:
                 graph.add_edge(i, j, weight=max(weight, graph[i][j]["weight"]) if graph.has_edge(i, j) else weight)
+    # Louvain is randomised; a fixed seed makes the grouping reproducible. Sorting makes the group order independent of the library.
     communities = nx.community.louvain_communities(graph, weight="weight", resolution=resolution, seed=seed)
     groups = sorted((sorted(community) for community in communities), key=lambda group: group[0])
     diagnostics: dict = {
@@ -132,10 +136,12 @@ def group_papers(
         "seed": seed,
         "communities": [len(group) for group in groups],
     }
+    # Repair 1: a one-paper group cannot be a paragraph, so it joins the group it is most similar to.
     singletons_merged = 0
     while len(groups) > 1 and any(len(group) == 1 for group in groups):
         _merge_into_closest(groups, next(i for i, group in enumerate(groups) if len(group) == 1), similarity)
         singletons_merged += 1
+    # Repair 2: at most N // 2 groups, so that an average group has two papers or more; the smallest group is merged first.
     cap_merges = 0
     bound = max(1, count // 2)
     while len(groups) > bound:
@@ -143,6 +149,7 @@ def group_papers(
         _merge_into_closest(groups, smallest, similarity)
         cap_merges += 1
 
+    # Reading order of the paragraphs: older groups first (mean year; no year last), larger first on ties, then by first index.
     def order_key(group: list[int]) -> tuple[float, int, int]:
         known = [years[i] for i in group if years[i] is not None]
         return (sum(known) / len(known) if known else float("inf"), -len(group), group[0])

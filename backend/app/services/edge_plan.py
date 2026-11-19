@@ -371,6 +371,7 @@ def edges_to_group_draft(
     items: list[GroupPlanItemDraft] = []
 
     def group_units(group_edges: list[PlanEdge]) -> list[int]:
+        """The unit numbers of a group: the union of the sentences of both ends of every edge, in ascending order."""
         numbers: set[int] = set()
         for edge in group_edges:
             numbers.update(edge.a_units)
@@ -384,6 +385,7 @@ def edges_to_group_draft(
                 items.append(GroupPlanItemDraft(kind=relation, point=EDGE_POINT[relation], unit_ids=group_units([edge])))
             continue
         limit = EDGE_MAX_GROUP.get(relation, max_papers)
+        # Union-find over the papers: connected papers form one group, but a group never passes `limit` papers.
         parent: dict[str, str] = {}
         size: dict[str, int] = {}
 
@@ -399,11 +401,12 @@ def edges_to_group_draft(
             root_a, root_b = find(edge.a_paper_id), find(edge.b_paper_id)
             if root_a == root_b:
                 continue
-            if size[root_a] + size[root_b] > limit:
+            if size[root_a] + size[root_b] > limit:  # merging would make the group too large: this edge is left out
                 warnings.append(f"A {relation} group would pass {limit} papers; one edge skipped.")
                 continue
             parent[root_b] = root_a
             size[root_a] += size[root_b]
+        # Collect the kept edges by group root. An edge whose ends ended in different groups (it was skipped) is dropped.
         group_edges: dict[str, list[PlanEdge]] = {}
         for edge in chosen:
             root = find(edge.a_paper_id)
