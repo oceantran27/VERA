@@ -1,13 +1,16 @@
 @import "tailwindcss";
 
+/* VERA identity: cool paper-and-ink palette; the accent marks what is traceable (citations, evidence). */
 :root {
-  --background: #f7f4eb;
-  --surface: rgba(255, 252, 245, 0.86);
-  --panel: #fffdf8;
-  --text: #18261f;
-  --muted: #56685e;
-  --accent: #2f6d4f;
-  --border: rgba(24, 38, 31, 0.12);
+  --background: #eef2f6;
+  --surface: #ffffff;
+  --panel: #f8fafc;
+  --text: #0f1b2d;
+  --muted: #54657a;
+  --accent: #0b6a8e;
+  --accent-soft: #e2f1f7;
+  --evidence: #fff4cc;
+  --border: rgba(15, 27, 45, 0.12);
 }
 
 * {
@@ -17,16 +20,20 @@
 body {
   margin: 0;
   min-height: 100vh;
-  background:
-    radial-gradient(circle at top left, rgba(47, 109, 79, 0.16), transparent 30%),
-    radial-gradient(circle at bottom right, rgba(163, 126, 68, 0.18), transparent 28%),
-    var(--background);
+  background: var(--background);
   color: var(--text);
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
 a {
   color: inherit;
+}
+
+/* The written section is read as prose, so it uses a serif face. */
+.prose-report {
+  font-family: Georgia, "Times New Roman", serif;
+  line-height: 1.85;
+  font-size: 1.05rem;
 }
 
 .markdown h1,
@@ -39,4 +46,3 @@ a {
 .markdown li {
   color: var(--muted);
 }
-

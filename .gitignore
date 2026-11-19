@@ -47,3 +47,6 @@ data/related_work_papers/
 
 # Cloned external research repositories for paper analysis
 cloned_repos/
+
+*.tsbuildinfo
+.claude/launch.json

@@ -8,10 +8,9 @@ VERA is a graduation-thesis project built on a FastAPI + SSE + Next.js architect
 
 ## Screenshots
 
-![Home](./assets/home.png)
-![Running](./assets/running.png)
-![Report overview](./assets/report1.png)
-![Report detail](./assets/report2.png)
+![Home](./assets/home.jpg)
+
+The interface has three parts: the question and the pipeline progress on the left, the draft in the middle (one block per outline section; every citation `[Rn]` is a button), and the evidence on the right, which shows the original abstract sentences behind the clicked citation inside the full abstract. For a report from the query-frame arm an overview above the draft shows how the question was read, how the aspects are covered and the smoothed statements with their sentences.
 
 ## Pipeline
 

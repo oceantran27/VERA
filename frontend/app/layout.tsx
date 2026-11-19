@@ -4,7 +4,7 @@ import { ReactNode } from "react";
 
 export const metadata: Metadata = {
   title: "VERA",
-  description: "Multi-agent research co-pilot for literature review drafting.",
+  description: "Related-work drafts whose every citation traces back to the original abstract sentences.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
