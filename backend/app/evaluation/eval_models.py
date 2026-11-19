@@ -1,3 +1,5 @@
+"""Pydantic models of the evaluation: the parsed Markdown report and the structural and full citation scores.
+"""
 from __future__ import annotations
 
 from typing import Any, Optional

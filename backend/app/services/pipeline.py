@@ -1,3 +1,9 @@
+"""The VERA Core pipeline for one question (DEC-ARCH-33): `ResearchPipeline.run` calls the agents in order and reports each
+step as an SSE event and a log entry.
+
+Besides the orchestration this module holds the P4 assembly: `write_group_plan_draft` runs the group writer and
+`assemble_sectioned_draft` turns its sentences into the Markdown draft with citation checks.
+"""
 from __future__ import annotations
 
 import asyncio

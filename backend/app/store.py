@@ -1,3 +1,6 @@
+"""Persistence of finished reports: `ReportStore` is the interface, `SQLiteReportStore` keeps one JSON payload per report in
+the table `reports` (a `threading.Lock` guards every access), `InMemoryReportStore` is an in-memory implementation of the same interface.
+"""
 import json
 import sqlite3
 from datetime import datetime, timezone

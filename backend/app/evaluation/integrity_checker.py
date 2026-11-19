@@ -1,3 +1,7 @@
+"""Deterministic citation checks of one saved report: valid citation ratio (VCR), bibliography coverage (BC), phantom citation
+rate (PCR) and reference section parity (RSP), plus the synthesis measures (multi-paper share, citation density). Formulas:
+.claude/docs/glossary.md section 4. No model call.
+"""
 from __future__ import annotations
 
 from typing import Any

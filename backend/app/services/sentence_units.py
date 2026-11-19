@@ -1,3 +1,6 @@
+"""P1 UnitAgent: one `SentenceUnit` per original abstract sentence (DEC-ARCH-35). No model call; the unit keeps the parent
+sentence index and character offsets, so every later citation can be traced to the original text.
+"""
 from __future__ import annotations
 
 from app.models import SentenceUnit

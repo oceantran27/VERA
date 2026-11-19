@@ -1,3 +1,10 @@
+"""Data transfer objects between the stages of the pipeline (Pydantic v2); definitions: .claude/docs/glossary.md section 3.
+
+Groups, in pipeline order: `Paper`, `SentenceUnit` (P1); the outline (P2); the edge drafts and edges (P3); the writer output
+(P4); the query frame and the presentation layer (P1b, P5); `ResearchReport`, the saved result of one run; the API
+request and response types. Fields added after the first saved reports are optional or normalised by a validator, so every
+older report still loads.
+"""
 from __future__ import annotations
 
 from datetime import datetime, timezone

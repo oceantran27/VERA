@@ -1,3 +1,8 @@
+"""Settings of the backend, read from environment variables and `backend/.env` (names and defaults: README.md, Configuration).
+
+`get_settings` returns the cached settings; `apply_runtime_overrides` returns a copy changed by the per-request `runtime`
+object of `POST /research`.
+"""
 from __future__ import annotations
 
 from functools import lru_cache

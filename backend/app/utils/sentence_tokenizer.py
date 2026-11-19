@@ -1,3 +1,6 @@
+"""Splits generated text into sentences for the evaluation and extracts or cleans the `[Rn]` citation tags. Not the splitter of
+abstracts: see sentence_splitter.py, which has different rules and keeps character offsets.
+"""
 from __future__ import annotations
 
 import re

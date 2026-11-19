@@ -1,3 +1,9 @@
+"""P0 SearchAgent: find the papers for a question (DEC-ARCH-14, DEC-ARCH-22).
+
+`plan_queries` asks a DSPy planner for search queries; `SearchAgent` queries Semantic Scholar and arXiv, removes duplicates,
+orders the candidates by cosine similarity, reranks the top ones with one model call (`rerank_with_llm`) and keeps at most
+`PAPER_LIMIT` papers. A failure for one paper or one source is a warning, not an error (per-paper fault isolation).
+"""
 from __future__ import annotations
 
 import asyncio

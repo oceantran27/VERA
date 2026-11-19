@@ -1,3 +1,6 @@
+"""Qdrant store of papers and reports as embedding vectors, for `GET /reports/search`. It is optional: the pipeline treats a
+failure of this store as a warning, and the SQLite store (app/store.py) holds the report itself.
+"""
 from __future__ import annotations
 
 import uuid

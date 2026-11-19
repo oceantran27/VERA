@@ -1,3 +1,6 @@
+"""Text embeddings for the search rerank, the paper grouping and the report search: a hosted model through LiteLLM or a local
+`sentence-transformers` model, chosen by `EMBEDDING_BACKEND` (the P2 grouping always uses the local model).
+"""
 from __future__ import annotations
 
 import asyncio

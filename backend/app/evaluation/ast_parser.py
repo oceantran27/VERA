@@ -1,3 +1,6 @@
+"""Parses a generated Markdown report (with markdown-it) into its sections, sentences, inline `[Rn]` citations and reference
+list, as the input of the citation checks in integrity_checker.py.
+"""
 from __future__ import annotations
 
 import re

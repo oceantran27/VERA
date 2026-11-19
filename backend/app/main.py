@@ -1,3 +1,7 @@
+"""FastAPI application: `POST /research` runs the pipeline and streams its status events (SSE), `GET /report/{id}`,
+`/reports` and `/reports/search` read the saved reports, `/health` and `/config` describe the service. Request and event
+types: app/models.py; the pipeline itself: app/services/pipeline.py.
+"""
 from __future__ import annotations
 
 import numpy  # Must be imported before dspy to prevent lazy_import circular dependency

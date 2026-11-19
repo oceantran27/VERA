@@ -1,3 +1,6 @@
+"""Markdown log of one pipeline run (`logs/pipeline_runs/run_<time>_<id>.md`): the inputs and outputs of every agent, the
+warnings and the final report, written as the run goes on, and optionally echoed to the console.
+"""
 from __future__ import annotations
 
 import json

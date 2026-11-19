@@ -1,3 +1,10 @@
+"""P3 EdgeAgent: relation edges between the papers of one cluster (DEC-ARCH-36, DEC-ARCH-38).
+
+One model call per cluster returns pairs of paper labels, a relation (`conflict`, `builds_on`, `support`, `alternative`)
+and 1 to 4 sentence numbers per paper. The model returns numbers only; `validate_edges` checks every one against the
+cluster and code turns the edges into groups (`edges_to_group_draft`), so no model text is ever used as evidence. Also holds
+the code-made planners of the two ablation arms (`cluster_planner`, `flat_planner`) and the cache of the edge answers.
+"""
 from __future__ import annotations
 
 import hashlib

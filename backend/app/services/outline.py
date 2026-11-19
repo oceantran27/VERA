@@ -1,3 +1,10 @@
+"""P2 OutlineAgent: group the papers into outline sections (DEC-ARCH-34).
+
+Papers are embedded as title plus abstract with the local model, linked to their nearest neighbours and split into
+communities by Louvain (`group_papers`); a repair step joins one-paper groups to their closest group and caps the number
+of groups. One model call names each group and states its sub-question (`build_cluster_outline`); a faulty answer is asked
+again, and `fallback_group_names` gives code-made names if the model keeps failing.
+"""
 from __future__ import annotations
 
 import asyncio
