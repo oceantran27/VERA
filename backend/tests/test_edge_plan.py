@@ -429,7 +429,7 @@ def test_a_draft_computed_ahead_gives_the_writer_the_same_plan_as_the_inline_pla
     assert from_draft == writer_prompt(planner)
 
 
-# --- the five-label edge step (prompt version 5l-e) -------------------------------------------------------------------
+# --- the five-label edge step (prompt version 5l-a; the validator also takes sets of up to 4 sentences, DEC-ARCH-38) -------------------------------------------------------------------
 def _validate_edges(case: Case, section, edges: list[EdgeDraft], max_edges: int = 99):
     labels = {card["label"]: case.paper_of_label[card["label"]] for card in case.section_cards(section)}
     return validate_edges(EdgesDraft(edges=edges), labels, case.paper_of_number, case.years, max_edges)
