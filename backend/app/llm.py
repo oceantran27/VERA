@@ -64,6 +64,7 @@ class KeyManager:
     def mark_key_exhausted_and_switch(
         self, failed_key: str, api_keys: list[str], reason: str = ""
     ) -> Optional[str]:
+        """Mark `failed_key` as exhausted and return the next key that is not, or None when none is left."""
         with self._lock:
             if failed_key:
                 self._exhausted_keys.add(failed_key)
@@ -136,6 +137,7 @@ def configure_dspy(settings: Settings) -> None:
 
 
 def _build_lm(settings: Settings, override_api_key: Optional[str] = None) -> Any:
+    """Build the DSPy language model of the provider in `settings`, with the active API key or `override_api_key`."""
     if dspy is None:
         raise RuntimeError("dspy is not installed. Install dspy-ai to use DSPy LM features.")
     provider = _normalized_provider(settings.llm_provider)

@@ -475,6 +475,7 @@ class SearchAgent:
         return batches, warnings
 
     async def run(self, question: str, limit: int = PAPER_LIMIT) -> SearchResults:
+        """Search both sources for the planned queries, remove duplicates, order by similarity and rerank; returns the papers, the query plan and the warnings."""
         warnings: list[str] = []
         plan = await self._plan(question, warnings)
         # A planner failure falls back to one keyword query; ranking still uses the raw question.
@@ -601,6 +602,7 @@ class SearchAgent:
         question: str,
         limit: int,
     ) -> list[Paper]:
+        """Query the Semantic Scholar API for `question` and return the papers found."""
         headers = {}
         if self.semantic_scholar_api_key:
             headers["x-api-key"] = self.semantic_scholar_api_key
@@ -658,6 +660,7 @@ class SearchAgent:
         question: str,
         limit: int,
     ) -> list[Paper]:
+        """Query arXiv for `question` (the strict keyword query first, see `_arxiv_query`) and return the papers found."""
         strict_q = self._arxiv_query(question, strict=True)
         if strict_q is None:
             strict_q = f"all:{question} AND cat:{self.ARXIV_CATEGORY}"
@@ -676,6 +679,7 @@ class SearchAgent:
         search_query: str,
         limit: int,
     ) -> list[Paper]:
+        """One arXiv API request for `search_query`, tried at most twice."""
         max_attempts = 2
         last_exception: Optional[Exception] = None
 

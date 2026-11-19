@@ -107,6 +107,7 @@ class PipelineExecutionLogger:
             self._file.flush()
 
     def start_pipeline(self) -> None:
+        """Write the header of the run log."""
         if self.console_output:
             print(f"[{_now_str()}] >>> RESEARCH PIPELINE STARTED")
             print(f"[{_now_str()}] Question: \"{self.question}\"")
@@ -123,6 +124,7 @@ class PipelineExecutionLogger:
         self._write(header)
 
     def start_agent(self, agent_name: str, step_num: int, total_steps: int, inputs: Optional[Any] = None) -> None:
+        """Start the clock and the token count of an agent and write its section header with its inputs."""
         self.agent_start_times[agent_name] = time.time()
         self.usage_marks[agent_name] = llm_usage_mark()
         if self.console_output:
@@ -178,6 +180,7 @@ class PipelineExecutionLogger:
         outputs: Any,
         summary_msg: str = "",
     ) -> None:
+        """Write the outputs, the duration and the token usage of an agent."""
         start = self.agent_start_times.get(agent_name, self.start_time)
         duration = time.time() - start
 
@@ -224,6 +227,7 @@ class PipelineExecutionLogger:
         success: bool = True,
         error_msg: Optional[str] = None,
     ) -> None:
+        """Close the log with the result or the error; a second call does nothing."""
         if self._is_closed:
             return
 

@@ -68,6 +68,7 @@ async def config() -> PublicRuntimeConfig:
 
 @app.post("/research")
 async def run_research(request: ResearchQuestionRequest) -> StreamingResponse:
+    """Start a run in the background and stream its status events (SSE) until the pipeline ends."""
     report_id = str(uuid4())
     queue: asyncio.Queue[Optional[StatusEvent]] = asyncio.Queue()
 
@@ -75,6 +76,7 @@ async def run_research(request: ResearchQuestionRequest) -> StreamingResponse:
         await queue.put(event)
 
     async def background() -> None:
+        """Run the pipeline and push its events to the queue; an error becomes an `error` event."""
         try:
             runtime_settings = (
                 apply_runtime_overrides(settings, request.runtime.model_dump())

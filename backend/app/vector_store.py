@@ -53,6 +53,7 @@ class QdrantArtifactStore:
         papers: list[Paper],
         extractions: Optional[list[Any]] = None,
     ) -> None:
+        """Store the vectors of the papers of a report in Qdrant."""
         vectors = await self._paper_vectors(papers)
         vector_size = len(vectors[0]) if vectors else 1
         self._ensure_collection(self.papers_collection, vector_size)
@@ -82,6 +83,7 @@ class QdrantArtifactStore:
         self.client.upsert(collection_name=self.reports_collection, points=[point])
 
     async def search_reports(self, query: str, limit: int = 5) -> list[ReportSearchHit]:
+        """The saved reports nearest to the query, best first."""
         vector = await self.embed_query(query)
         self._ensure_collection(self.reports_collection, len(vector))
         results = self.client.search(

@@ -35,6 +35,7 @@ class InMemoryReportStore:
             return self._reports.get(report_id)
 
     def list_reports(self, limit: int = 20) -> list[ReportSummary]:
+        """Summaries of the stored reports, newest first."""
         with self._lock:
             reports = sorted(self._reports.values(), key=lambda item: item.created_at, reverse=True)
         return [
@@ -97,6 +98,7 @@ class SQLiteReportStore:
         return ResearchReport.model_validate_json(row[0])
 
     def list_reports(self, limit: int = 20) -> list[ReportSummary]:
+        """Summaries of the saved reports, newest first."""
         with self._lock:
             with self._connect() as connection:
                 rows = connection.execute("SELECT payload FROM reports").fetchall()

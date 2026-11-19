@@ -48,6 +48,7 @@ class EmbeddingService:
         return bool(self.remote_model)
 
     async def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        """Embed `texts` with the remote model (in batches) or the local model."""
         if self.uses_remote:
             if not self.remote_model:
                 raise RuntimeError(

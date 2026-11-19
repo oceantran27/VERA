@@ -492,6 +492,7 @@ def cluster_planner() -> Callable[[str, list[dict]], GroupPlanDraft]:
     `plan_group_items`. The cards must carry the outline section of each paper."""
 
     def plan(question: str, cards: list[dict]) -> GroupPlanDraft:
+        """Each outline section is one group (arm vera-noedges); no model call."""
         if any("section" not in card for card in cards):
             raise ValueError("the cluster planner needs unit cards that carry the outline section of each paper")
         by_section: dict[str, list[dict]] = {}
@@ -531,6 +532,7 @@ def flat_planner() -> Callable[[str, list[dict]], GroupPlanDraft]:
     random order, evidence.md §11.12)."""
 
     def plan(question: str, cards: list[dict]) -> GroupPlanDraft:
+        """The papers in input order are cut into chunks (arm vera-nograph); no model call."""
         return GroupPlanDraft(groups=_chunk_groups(cards))
 
     return plan
@@ -567,6 +569,7 @@ def edge_planner(
     version = EDGE_PROMPT_VERSION
 
     def plan(question: str, cards: list[dict]) -> GroupPlanDraft:
+        """One model call per cluster returns relation edges; code validates them and builds the groups. The edge log records every cluster."""
         if any("section" not in card for card in cards):
             raise ValueError("the edge planner needs unit cards that carry the outline section of each paper")
         owner_of_number = {unit["id"]: paper_of_label[card["label"]] for card in cards for unit in card["units"]}
