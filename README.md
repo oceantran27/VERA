@@ -86,7 +86,7 @@ CORS_ORIGINS=http://localhost:3000
 - `SEMANTIC_SCHOLAR_API_KEY` is optional but recommended; arXiv needs no key.
 - `SEARCH_PLANNER_MODEL` rewrites the question into search queries; an empty `OUTLINE_MODEL` uses `LLM_MODEL` for the outline. Plans and outlines are cached under `data/`. After the embedding step the search ranks the 40 closest papers with one LLM call (`SEARCH_RERANK_MODEL`, empty uses `LLM_MODEL`; `SEARCH_RERANK_ENABLED=false` turns it off) and caches the ranking.
 - The full list of variables (`SEARCH_PLANNER_ENABLED`, `LLM_TEMPERATURE`, `PIPELINE_LOG_DIR`, ...) is in `backend/.env.example` and `backend/app/config.py`.
-- The pipeline builds a cluster outline with local embeddings, finds relation edges per cluster (cached in `EDGE_PLAN_CACHE_PATH`) and writes with the group writer. The edge step asks for the relations `conflict`, `builds_on`, `support` and `alternative` with the evidence sentence of each.
+- The pipeline builds a cluster outline with local embeddings, finds relation edges per cluster (cached in `EDGE_PLAN_CACHE_PATH`; the query frame of the `vera-q` arm in `FRAME_CACHE_PATH`) and writes with the group writer. The edge step asks for the relations `conflict`, `builds_on`, `support` and `alternative` with the evidence sentence of each.
 - Embedding modes: `auto` (remote if configured, else local), `remote`, `local`.
 
 ## API
@@ -104,7 +104,7 @@ cd backend && python -m pytest      # collection takes about a minute
 cd frontend && npm test
 ```
 
-`make test` runs both (the Makefile assumes `python3` and `/tmp`; on Windows run the commands above). Offline evaluation tools are not part of the request path: `backend/eval_report.py` scores one saved report; `backend/run_benchmark_pipeline.py` runs the 45 benchmark questions per arm (`--arm`, `--search-only`); `python -m app.evaluation.eval_runner` scores an arm and `python -m app.evaluation.eval_compare` compares two; the main pipeline runs on OARelatedWork (`--arm lean-edge --papers-file ...`, `scripts/oarw_prepare.py`) and its sentences are checked by a blind hand-read (`scripts/handread_sheet.py`). Evaluation scoring is deterministic and local; the protocol is in [`design.md`](.claude/docs/design.md) §7.
+`make test` runs both (the Makefile assumes `python3` and `/tmp`; on Windows run the commands above). Offline evaluation tools are not part of the request path: `backend/eval_report.py` scores one saved report; `backend/run_benchmark_pipeline.py` runs the 45 benchmark questions per arm (`--arm`, `--search-only`); `python -m app.evaluation.eval_runner` scores an arm and `python -m app.evaluation.eval_compare` compares two; the main pipeline runs on OARelatedWork (`--arm vera --papers-file ...`, `scripts/oarw_prepare.py`) and its sentences are checked by a blind hand-read (`scripts/handread_sheet.py`). Evaluation scoring is deterministic and local; the protocol is in [`design.md`](.claude/docs/design.md) §7.
 
 ## Troubleshooting
 
