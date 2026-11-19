@@ -14,7 +14,7 @@ import tempfile
 import time
 from typing import Any, Awaitable, Callable, Optional
 
-os.environ.setdefault("DSPY_CACHEDIR", os.path.join(tempfile.gettempdir(), "researchpilot-dspy-cache"))
+os.environ.setdefault("DSPY_CACHEDIR", os.path.join(tempfile.gettempdir(), "vera-dspy-cache"))
 
 import numpy  # Must be imported before dspy to prevent lazy_import circular dependency
 

@@ -4,7 +4,7 @@
 Arms (DEC-EVAL-03): `vera-core` is the default pipeline; `baseline-outline` gives the sectioned writer the raw abstracts
 of the same outline (WRITER_EVIDENCE=abstracts); `vera-notes` also gives the writer the planner's note of each paper
 (WRITER_PAPER_NOTES=true). Each arm writes to its own SQLite file (`data/bench_<arm>.db`).
-`Baseline-Flat` is the original ResearchPilot and is run from a git worktree (see the run-pipeline skill).
+`Baseline-Flat` is the original flat pipeline and is run from a git worktree (see the run-pipeline skill).
 `--search-only` checks every question against the search at N=20 without calling the rest of the pipeline.
 """
 

@@ -12,7 +12,7 @@ logs:
 test: test-backend test-frontend
 
 test-backend:
-	cd backend && PYTHONPYCACHEPREFIX=/tmp/researchpilot-pycache python3 -m pytest
+	cd backend && PYTHONPYCACHEPREFIX=/tmp/vera-pycache python3 -m pytest
 
 test-frontend:
 	cd frontend && npm test

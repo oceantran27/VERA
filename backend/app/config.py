@@ -49,7 +49,7 @@ class Settings(BaseSettings):
     frame_cache_path: Optional[str] = Field(default="data/frames.json", alias="FRAME_CACHE_PATH")  # answers of Q and A (DEC-ARCH-37)
     writer_sentences_per_paper: int = Field(default=2, alias="WRITER_SENTENCES_PER_PAPER")
     qdrant_url: str = Field(default="http://localhost:6333", alias="QDRANT_URL")
-    report_db_path: str = Field(default="data/researchpilot.db", alias="REPORT_DB_PATH")
+    report_db_path: str = Field(default="data/vera.db", alias="REPORT_DB_PATH")
     pipeline_log_dir: str = Field(default="logs/pipeline_runs", alias="PIPELINE_LOG_DIR")
 
     @property

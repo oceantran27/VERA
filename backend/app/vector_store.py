@@ -18,8 +18,8 @@ class QdrantArtifactStore:
         self.client = QdrantClient(url=url)
         self.embedder = embedder
         suffix = "dense" if embedder and embedder.enabled else "artifacts"
-        self.papers_collection = f"researchpilot_papers_{suffix}"
-        self.reports_collection = f"researchpilot_reports_{suffix}"
+        self.papers_collection = f"vera_papers_{suffix}"
+        self.reports_collection = f"vera_reports_{suffix}"
 
     def _ensure_collection(self, name: str, size: int) -> None:
         collections = {item.name for item in self.client.get_collections().collections}

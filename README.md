@@ -2,7 +2,7 @@
 
 VERA is an evidence-based scientific literature discovery, synthesis, and citation-grounded report drafting system. Give it a research question and it searches papers, groups them into outline sections with a paper-similarity graph, finds relation edges between the papers of each section, and drafts a citation-aware literature-review section whose sentences trace back to original abstract sentences.
 
-VERA is a graduation-thesis project developed as a fork of, and on top of, [ResearchPilot](https://arxiv.org/abs/2603.14629) (arXiv:2603.14629): it keeps ResearchPilot's FastAPI + SSE + Next.js architecture and replaces the flat extraction/synthesis stages with a two-tier paper graph (`Module-EGS`, VERA Core canonical pipeline) to fix citation and synthesis gaps. Contribution = combining published techniques (embedding clusters, GRASP/SurveyGraph-style relation edges, group-wise sentence writing with a trace to the original sentence) and measuring it on OARelatedWork.
+VERA is a graduation-thesis project built on a FastAPI + SSE + Next.js architecture. Its core is a two-tier paper graph (`Module-EGS`, the VERA Core pipeline) that keeps every citation traceable to an original abstract sentence. Contribution = combining published techniques (embedding clusters, GRASP/SurveyGraph-style relation edges, group-wise sentence writing with a trace to the original sentence) and measuring it on OARelatedWork.
 
 > Plans, decisions and nomenclature: [`.claude/docs/plan.md`](.claude/docs/plan.md) and [`.claude/docs/glossary.md`](.claude/docs/glossary.md). Contributor/agent guidance: [`CLAUDE.md`](CLAUDE.md).
 
@@ -79,7 +79,7 @@ SEARCH_PLANNER_MODEL=gpt-4o-mini
 OUTLINE_ENABLED=true
 OUTLINE_MODEL=
 QDRANT_URL=http://localhost:6333
-REPORT_DB_PATH=data/researchpilot.db
+REPORT_DB_PATH=data/vera.db
 CORS_ORIGINS=http://localhost:3000
 ```
 
@@ -126,6 +126,6 @@ vera/
   docker-compose.yml, Makefile, CLAUDE.md, LICENSE
 ```
 
-## Acknowledgements
+## License
 
-Built on [ResearchPilot](https://arxiv.org/abs/2603.14629). Licensed under MIT (see `LICENSE`).
+Licensed under MIT (see `LICENSE`).

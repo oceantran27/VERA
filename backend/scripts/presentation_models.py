@@ -23,7 +23,9 @@ def main() -> None:
     parser.add_argument("--n", type=int, default=5)
     parser.add_argument("--context", choices=("title", "abstract"), default="title", help="what the smoothing prompt shows of each paper besides its sentences")
     parser.add_argument("--match-db", help="take the questions of the first n reports of this database and read the reports of --db with those questions, in that order")
+    parser.add_argument("--skip-direct", action="store_true", help="smoothing only: no direct-answer call")
     args = parser.parse_args()
+
     def load(path: str) -> list[ResearchReport]:
         connection = sqlite3.connect(path)
         try:
@@ -40,11 +42,12 @@ def main() -> None:
     for report in reports:
         log: list[dict] = []
         smoothed = smooth_presentation(report, settings, settings.frame_cache_path, log, args.context)
-        answer = direct_answer(report, settings, settings.frame_cache_path, log, smoothed)
-        results.append({"question": report.question, "direct_answer": answer.model_dump(), "smoothed": [row.model_dump() for row in smoothed], "calls": len(log)})
+        answer = None if args.skip_direct else direct_answer(report, settings, settings.frame_cache_path, log, smoothed)
+        results.append({"question": report.question, "direct_answer": answer.model_dump() if answer else None, "smoothed": [row.model_dump() for row in smoothed], "calls": len(log)})
         print("=" * 100)
         print(report.question[:160].replace("\n", " "))
-        print(f"\n## Direct answer\n{answer.summary}")
+        if answer:
+            print(f"\n## Direct answer\n{answer.summary}")
         for row in smoothed:
             print(f"\n- {row.lead}\n  TEXT: {row.text}")
             for ev in row.evidence:
