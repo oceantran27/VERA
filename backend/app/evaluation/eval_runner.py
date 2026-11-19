@@ -84,6 +84,106 @@ def save_detailed_evaluation_log(
     return log_file
 
 
+def _match_reports(
+    store: SQLiteReportStore, questions: list[dict[str, str]], summaries: list[Any]
+) -> list[tuple[dict[str, str], ResearchReport]]:
+    """Pair each benchmark question with its saved report. The match is on the question text, ignoring case and outer spaces;
+    a question with no saved report is reported and left out."""
+    matched: list[tuple[dict[str, str], ResearchReport]] = []
+    for q_item in questions:
+        target = q_item["question"].strip().lower()
+        report: Optional[ResearchReport] = None
+        for summary in summaries:
+            if summary.question.strip().lower() == target:
+                report = store.get(summary.id)
+                if report:
+                    break
+        if report:
+            matched.append((q_item, report))
+        else:
+            print(f"[WARN] No saved report found for {q_item.get('id', 'Q')}: \"{q_item['question'][:60]}...\"")
+    return matched
+
+
+def _uncited_papers(report: ResearchReport, uncited_labels: list[str]) -> list[dict[str, Any]]:
+    """The papers whose label is in the reference list but not cited in the text, with their abstracts (for the trace log)."""
+    uncited: list[dict[str, Any]] = []
+    for label in uncited_labels:
+        ref = next((r for r in report.references if r.label == label), None)
+        if ref is None:
+            continue
+        paper = next((p for p in report.papers if p.id == ref.paper_id or p.title.strip().lower() == ref.title.strip().lower()), None)
+        uncited.append({
+            "label": ref.label,
+            "paper_id": ref.paper_id,
+            "title": ref.title,
+            "url": ref.url,
+            "year": ref.year,
+            "abstract": paper.abstract if paper else "",
+        })
+    return uncited
+
+
+def _score_report(q_item: dict[str, str], report: ResearchReport, index: int, total: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Score one saved report. Returns the compact row of the results file and the detailed record of the trace log."""
+    q_id = q_item.get("id", f"Q{index:02d}")
+    domain = q_item.get("domain", "general")
+    topic = q_item.get("topic", "")
+
+    print(f"\n[{index:02d}/{total}] Evaluating {q_id} [{domain.upper()}] - {topic}")
+    print(f"  Report ID: {report.id}")
+
+    full_eval = evaluate_full_report(report)
+    scores = full_eval.structural_scores
+    extra = full_eval.synthesis_metrics
+
+    vcr = scores.valid_citation_ratio
+    bc = scores.bibliography_coverage
+    pcr = scores.phantom_citation_rate
+    rsp = scores.reference_section_parity
+    mps = extra.get("multi_paper_share", 0.0) or 0.0
+    cd = extra.get("citation_density", 0.0) or 0.0
+
+    print(f"  -> Scores: VCR={vcr*100:.1f}% | BC={bc*100:.1f}% | RSP={'TRUE' if rsp else 'FALSE'} | Multi-Paper Share={mps*100:.1f}% | Citation Density={cd:.2f}")
+
+    metrics = {"vcr": vcr, "bc": bc, "pcr": pcr, "rsp": rsp, **extra}
+    identity = {"question_id": q_id, "domain": domain, "topic": topic, "report_id": full_eval.report_id, "question": full_eval.question}
+    row = {**identity, **metrics}
+    detail = {
+        **identity,
+        "scores": metrics,
+        "bc_analysis": {
+            "cited_paper_count": scores.cited_paper_count,
+            "available_paper_count": scores.available_paper_count,
+            "cited_labels": scores.parity_details.get("cited_body_labels", []),
+            "uncited_papers": _uncited_papers(report, scores.parity_details.get("uncited_body_labels", [])),
+        },
+    }
+    return row, detail
+
+
+def _print_summary(arm: str, overall: dict[str, Any], domains: dict[str, dict[str, Any]], out_path: Path, log_file: Path) -> None:
+    """Print the summary block shown at the end of a run."""
+    print("\n" + "=" * 75)
+    print(f"      VERA BENCHMARK SUMMARY REPORT  [{arm}]")
+    print("=" * 75)
+    print(f"Total Evaluated Samples:     {overall['sample_count']}")
+    print(f"Valid Citation Ratio (VCR):  {overall['mean_vcr'] * 100:.1f}%")
+    print(f"Bibliography Coverage (BC):  {overall['mean_bc'] * 100:.1f}%")
+    print(f"Phantom Citation Rate (PCR): {overall['mean_pcr'] * 100:.1f}%")
+    print(f"Ref Section Parity (RSP):    {overall['rsp_parity_rate'] * 100:.1f}%")
+    print(f"Multi-Paper Share:           {overall['mean_multi_paper_share'] * 100:.1f}%")
+    print(f"Citation Density:            {overall['mean_citation_density']:.2f}")
+    print(f"Mean Words:                  {overall['mean_words']:.1f}")
+    print("-" * 75)
+    print("DOMAIN-STRATIFIED BREAKDOWN:")
+    for d, m in domains.items():
+        print(f"  \u2022 {d.upper():<14} ({m['sample_count']:02d} samples): Multi-Paper Share = {m['mean_multi_paper_share']*100:.1f}% | BC = {m['mean_bc']*100:.1f}%")
+    print("=" * 75)
+    print(f"Results saved to:      {out_path.resolve()}")
+    print(f"Detailed trace log:    {log_file.resolve()}\n")
+
+
 async def run_benchmark(
     db_path: str,
     output_file: str,
@@ -93,42 +193,29 @@ async def run_benchmark(
     arm: str = "arm",
     repeats: int = 1,
 ) -> dict[str, Any]:
-    """Evaluate benchmark reports of one arm against deterministic structural and synthesis criteria."""
+    """Score the saved reports of one arm with the deterministic checks and write `output_file` (the input of `eval_compare`).
+
+    Steps: read the benchmark questions, pair each with its saved report, score every pair (`evaluate_full_report`), average
+    overall and by domain, write the results file and a detailed trace log. Returns the summary, or `{}` when the questions,
+    the database or the matching reports are missing. `repeats` is kept for the command line: the scoring does not vary.
+    """
     q_path = Path(questions_file)
     if not q_path.exists():
         print(f"[ERROR] Benchmark questions file not found at: {q_path.resolve()}")
         return {}
-
     with open(q_path, "r", encoding="utf-8") as f:
         questions: list[dict[str, str]] = json.load(f)
-
     if limit is not None:
         questions = questions[:limit]
 
     store = SQLiteReportStore(db_path)
-    all_reports = store.list_reports(limit=500)
-    if not all_reports:
+    summaries = store.list_reports(limit=500)
+    if not summaries:
         print(f"[WARN] No reports found in SQLite database at {db_path}.")
         print("Run 'python run_benchmark_pipeline.py' first to generate benchmark reports.")
         return {}
 
-    # Fetch full report objects from DB matching benchmark questions
-    matched_pairs: list[tuple[dict[str, str], ResearchReport]] = []
-    for q_item in questions:
-        target_q = q_item["question"].strip().lower()
-        matched_report: Optional[ResearchReport] = None
-
-        for summary in all_reports:
-            if summary.question.strip().lower() == target_q:
-                matched_report = store.get(summary.id)
-                if matched_report:
-                    break
-
-        if matched_report:
-            matched_pairs.append((q_item, matched_report))
-        else:
-            print(f"[WARN] No saved report found for {q_item.get('id', 'Q')}: \"{q_item['question'][:60]}...\"")
-
+    matched_pairs = _match_reports(store, questions, summaries)
     if not matched_pairs:
         print("[ERROR] None of the benchmark questions have matching reports in database.")
         print("Run 'python run_benchmark_pipeline.py' to generate baseline reports.")
@@ -145,90 +232,16 @@ async def run_benchmark(
 
     reports_evaluated: list[dict[str, Any]] = []
     detailed_eval_records: list[dict[str, Any]] = []
-
-    for idx, (q_item, report) in enumerate(matched_pairs, start=1):
-        q_id = q_item.get("id", f"Q{idx:02d}")
-        domain = q_item.get("domain", "general")
-        topic = q_item.get("topic", "")
-
-        print(f"\n[{idx:02d}/{len(matched_pairs)}] Evaluating {q_id} [{domain.upper()}] - {topic}")
-        print(f"  Report ID: {report.id}")
-
-        full_eval = evaluate_full_report(report)
-        scores = full_eval.structural_scores
-        extra = full_eval.synthesis_metrics
-
-        vcr = scores.valid_citation_ratio
-        bc = scores.bibliography_coverage
-        pcr = scores.phantom_citation_rate
-        rsp = scores.reference_section_parity
-        mps = extra.get("multi_paper_share", 0.0) or 0.0
-        cd = extra.get("citation_density", 0.0) or 0.0
-
-        print(f"  -> Scores: VCR={vcr*100:.1f}% | BC={bc*100:.1f}% | RSP={'TRUE' if rsp else 'FALSE'} | Multi-Paper Share={mps*100:.1f}% | Citation Density={cd:.2f}")
-
-        reports_evaluated.append({
-            "question_id": q_id,
-            "domain": domain,
-            "topic": topic,
-            "report_id": full_eval.report_id,
-            "question": full_eval.question,
-            "vcr": vcr,
-            "bc": bc,
-            "pcr": pcr,
-            "rsp": rsp,
-            **extra,
-        })
-
-        uncited_labels = scores.parity_details.get("uncited_body_labels", [])
-        uncited_papers: list[dict[str, Any]] = []
-        for u_label in uncited_labels:
-            ref_entry = next((r for r in report.references if r.label == u_label), None)
-            if ref_entry:
-                matching_paper = next(
-                    (p for p in report.papers if p.id == ref_entry.paper_id or p.title.strip().lower() == ref_entry.title.strip().lower()),
-                    None,
-                )
-                uncited_papers.append({
-                    "label": ref_entry.label,
-                    "paper_id": ref_entry.paper_id,
-                    "title": ref_entry.title,
-                    "url": ref_entry.url,
-                    "year": ref_entry.year,
-                    "abstract": matching_paper.abstract if matching_paper else "",
-                })
-
-        detailed_eval_records.append({
-            "question_id": q_id,
-            "domain": domain,
-            "topic": topic,
-            "report_id": full_eval.report_id,
-            "question": full_eval.question,
-            "scores": {
-                "vcr": vcr,
-                "bc": bc,
-                "pcr": pcr,
-                "rsp": rsp,
-                **extra,
-            },
-            "bc_analysis": {
-                "cited_paper_count": scores.cited_paper_count,
-                "available_paper_count": scores.available_paper_count,
-                "cited_labels": scores.parity_details.get("cited_body_labels", []),
-                "uncited_papers": uncited_papers,
-            },
-        })
+    for index, (q_item, report) in enumerate(matched_pairs, start=1):
+        row, detail = _score_report(q_item, report, index, len(matched_pairs))
+        reports_evaluated.append(row)
+        detailed_eval_records.append(detail)
 
     overall_metrics = calculate_metrics_group(reports_evaluated)
-
     domain_groups: dict[str, list[dict[str, Any]]] = {}
-    for r in reports_evaluated:
-        d = r["domain"]
-        domain_groups.setdefault(d, []).append(r)
-
-    domain_breakdown: dict[str, dict[str, Any]] = {}
-    for d, group_reports in sorted(domain_groups.items()):
-        domain_breakdown[d] = calculate_metrics_group(group_reports)
+    for row in reports_evaluated:
+        domain_groups.setdefault(row["domain"], []).append(row)
+    domain_breakdown = {d: calculate_metrics_group(group) for d, group in sorted(domain_groups.items())}
 
     summary = {
         "benchmark_timestamp": datetime.now(timezone.utc).isoformat(),
@@ -252,33 +265,13 @@ async def run_benchmark(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2, ensure_ascii=False)
-
-    log_file_path = save_detailed_evaluation_log(
+    log_file = save_detailed_evaluation_log(
         detailed_eval_records=detailed_eval_records,
         overall_metrics=overall_metrics,
         domain_breakdown=domain_breakdown,
         log_dir=log_dir,
     )
-
-    print("\n" + "=" * 75)
-    print(f"      VERA BENCHMARK SUMMARY REPORT  [{arm}]")
-    print("=" * 75)
-    print(f"Total Evaluated Samples:     {len(reports_evaluated)}")
-    print(f"Valid Citation Ratio (VCR):  {overall_metrics['mean_vcr'] * 100:.1f}%")
-    print(f"Bibliography Coverage (BC):  {overall_metrics['mean_bc'] * 100:.1f}%")
-    print(f"Phantom Citation Rate (PCR): {overall_metrics['mean_pcr'] * 100:.1f}%")
-    print(f"Ref Section Parity (RSP):    {overall_metrics['rsp_parity_rate'] * 100:.1f}%")
-    print(f"Multi-Paper Share:           {overall_metrics['mean_multi_paper_share'] * 100:.1f}%")
-    print(f"Citation Density:            {overall_metrics['mean_citation_density']:.2f}")
-    print(f"Mean Words:                  {overall_metrics['mean_words']:.1f}")
-    print("-" * 75)
-    print("DOMAIN-STRATIFIED BREAKDOWN:")
-    for d, m in domain_breakdown.items():
-        print(f"  • {d.upper():<14} ({m['sample_count']:02d} samples): Multi-Paper Share = {m['mean_multi_paper_share']*100:.1f}% | BC = {m['mean_bc']*100:.1f}%")
-    print("=" * 75)
-    print(f"Results saved to:      {out_path.resolve()}")
-    print(f"Detailed trace log:    {log_file_path.resolve()}\n")
-
+    _print_summary(arm, {**overall_metrics, "sample_count": len(reports_evaluated)}, domain_breakdown, out_path, log_file)
     return summary
 
 
@@ -287,39 +280,39 @@ def main() -> None:
     parser.add_argument(
         "--output",
         default=None,
-        help="Đường dẫn lưu kết quả JSON (mặc định app/evaluation/data/results_<arm>.json).",
+        help="Path of the results JSON (default app/evaluation/data/results_<arm>.json).",
     )
     parser.add_argument(
         "--arm",
         default=None,
-        help="Tên arm (mặc định lấy từ tên file db: bench_<arm>.db).",
+        help="Arm name (default: the database file name, bench_<arm>.db).",
     )
     parser.add_argument(
         "--repeats",
         type=int,
         default=1,
-        help="Số lần chạy đánh giá (giữ tương thích tham số; đánh giá cấu trúc là tất định).",
+        help="Number of scoring runs (kept for compatibility; the scoring is deterministic).",
     )
     parser.add_argument(
         "--questions-file",
         default="app/evaluation/data/benchmark_questions.json",
-        help="Đường dẫn file JSON chứa các câu hỏi benchmark.",
+        help="Path of the JSON file with the benchmark questions.",
     )
     parser.add_argument(
         "--db-path",
         default=None,
-        help="Đường dẫn SQLite database (mặc định lấy từ Settings.report_db_path).",
+        help="Path of the SQLite database (default: Settings.report_db_path).",
     )
     parser.add_argument(
         "--limit",
         type=int,
         default=None,
-        help="Giới hạn số câu hỏi cần benchmark (dùng để test tập nhỏ, ví dụ --limit 2).",
+        help="Number of questions to score (for a small test, for example --limit 2).",
     )
     parser.add_argument(
         "--log-dir",
         default="logs/evaluations",
-        help="Thư mục lưu file detailed evaluation trace log (mặc định là 'logs/evaluations').",
+        help="Directory of the detailed trace log (default: 'logs/evaluations').",
     )
 
     args = parser.parse_args()
