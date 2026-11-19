@@ -278,7 +278,67 @@ def write_group_plan_draft(
     raise ValueError(f"Group-plan writer returned unusable JSON {SECTIONED_WRITER_ATTEMPTS} times: {last_error}")
 
 
+# --- Small helpers of `ResearchPipeline.run`: every agent step opens and closes the same way (a log line and an SSE event) ---
+
+async def _agent_started(logger: PipelineExecutionLogger, status: StatusCallback, report_id: str, agent: str, step: int, total: int, inputs: dict, message: str) -> None:
+    """Log the start of an agent and send the `agent_started` event."""
+    logger.start_agent(agent, step, total, inputs=inputs)
+    await status(StatusEvent(event="agent_started", agent=agent, message=message, report_id=report_id))
+
+
+async def _agent_completed(
+    logger: PipelineExecutionLogger, status: StatusCallback, report_id: str, agent: str, step: int, total: int,
+    outputs: dict, summary: str, message: str, data: Optional[dict] = None,
+) -> None:
+    """Log the end of an agent and send the `agent_completed` event; `data` is left out of the event when it is None."""
+    logger.end_agent(agent, step, total, outputs=outputs, summary_msg=summary)
+    extra = {} if data is None else {"data": data}
+    await status(StatusEvent(event="agent_completed", agent=agent, message=message, report_id=report_id, **extra))
+
+
+async def _warn(logger: PipelineExecutionLogger, status: StatusCallback, report_id: str, agent: str, message: str) -> None:
+    """Log a warning and send it to the client as an `agent_progress` event marked `warning`."""
+    logger.log_warning(agent, message)
+    await status(StatusEvent(event="agent_progress", agent=agent, message=message, report_id=report_id, data={"warning": True}))
+
+
+def _assemble_report(
+    report_id: str, question: str, papers: list[Paper], units: list[SentenceUnit], outline: Optional[Outline], edges: list[ReportEdge],
+    query_frame: Optional[QueryFrame], aspect_matrix: list[AspectEvidence], draft: RelatedWorkDraft, warnings: list[str],
+) -> ResearchReport:
+    """Build the saved report from the outputs of the agents. The reference label of a paper is `R{n}` by its position in `papers`
+    (the same numbering the writer used), so the references match the `[Rn]` labels of the text. The presentation layer is
+    built by code from the finished report, only when the query frame was run (DEC-ARCH-37)."""
+    references = [
+        ReportReference(label=f"R{index}", paper_id=paper.id, title=paper.title, source=paper.source, year=paper.year, url=paper.url)
+        for index, paper in enumerate(papers, start=1)
+    ]
+    report = ResearchReport(
+        id=report_id,
+        question=question,
+        papers=papers,
+        units=units,
+        outline=outline,
+        edges=edges,
+        query_frame=query_frame,
+        aspect_matrix=aspect_matrix,
+        synthesis=SynthesisOutput(open_gaps=[]),  # always empty by design, see SynthesisOutput in models.py
+        related_work_markdown=draft.markdown,
+        writer_trace=draft.sentences,
+        writer_diagnostics=draft.diagnostics,
+        warnings=warnings,
+        references=references,
+    )
+    if query_frame:
+        report.presentation = build_presentation(report)
+    return report
+
+
+
 class ResearchPipeline:
+    """The VERA Core pipeline for one question (DEC-ARCH-33). The flags select an arm: `use_edges=False` is vera-noedges,
+    `use_outline=False` is vera-nograph, `use_frame=True` is vera-q. Steps can be replaced for tests and benchmark runs."""
+
     def __init__(
         self,
         settings: Settings,
@@ -310,6 +370,53 @@ class ResearchPipeline:
         self.artifact_store = artifact_store or QdrantArtifactStore(settings.qdrant_url, embedder=self.embedder)
         self.report_store = report_store or SQLiteReportStore(settings.report_db_path)
 
+    async def _build_outline(
+        self, question: str, papers: list[Paper], units: list[SentenceUnit], query_frame: Optional[QueryFrame],
+        warnings: list[str], logger: PipelineExecutionLogger,
+    ) -> Optional[Outline]:
+        """P2: group the papers into outline sections. A failure is not fatal: it becomes a warning and the writer gets no outline."""
+        try:
+            outline = await self.outline_builder(
+                question, papers, units, self.settings,
+                **({"aspects": [a.label for a in query_frame.aspects]} if query_frame else {}),
+            )
+        except Exception as exc:
+            outline_fail_msg = f"OutlineAgent failed ({exc}); proceeding with default section."
+            warnings.append(outline_fail_msg)
+            logger.log_warning("OutlineAgent", outline_fail_msg)
+            return None
+        for outline_warning in outline.warnings:
+            warnings.append(outline_warning)
+            logger.log_warning("OutlineAgent", outline_warning)
+        return outline
+
+    async def _plan_edges(
+        self, question: str, papers: list[Paper], units: list[SentenceUnit], outline: Optional[Outline]
+    ) -> tuple[Optional[GroupPlanner], list[dict], list[ReportEdge]]:
+        """P3: decide how the writer forms its groups. Returns the planner for the writer step, the edge log and the saved edges.
+
+        - no outline (arm vera-nograph): papers are cut into chunks by code (`flat_planner`), no call;
+        - outline but no edges (arm vera-noedges): each cluster is one group (`cluster_planner`), no call;
+        - otherwise one model call per cluster returns relation edges, which code validates and turns into groups.
+        """
+        edge_log: list[dict] = []
+        edges: list[ReportEdge] = []
+        planner: Optional[GroupPlanner] = None
+        if not self.use_outline:
+            planner = flat_planner()
+        elif outline is not None and not self.use_edges:
+            planner = cluster_planner()
+        elif outline is not None:
+            edge_plan = edge_planner(papers, outline, self.settings, cache_path=self.settings.edge_plan_cache_path, log=edge_log)
+            # The edge calls run here, not inside the writer step. The cards are built exactly as the writer step builds them
+            # (same papers, units and outline), so the draft is the one the writer step would have asked for.
+            cards, int_map, _ = build_unit_cards(papers, units, outline)
+            if len(cards) >= 2:  # with fewer, the writer step raises its own error
+                edge_draft = await asyncio.to_thread(edge_plan, question, cards)
+                planner = lambda _question, _cards: edge_draft  # noqa: E731
+                edges = report_edges(edge_log, int_map)
+        return planner, edge_log, edges
+
     async def run(
         self,
         report_id: str,
@@ -318,6 +425,12 @@ class ResearchPipeline:
         console_log: bool = True,
         saved_extraction: Optional[tuple[list[SentenceUnit], Any]] = None,  # used by run_benchmark_pipeline.py (arms on saved units)
     ) -> ResearchReport:
+        """Run VERA Core on one question and return the saved report (DEC-ARCH-33).
+
+        Order of the agents: P0 SearchAgent, P1 UnitAgent, [P1b FrameAgent, arm vera-q only], P2 OutlineAgent, P3 EdgeAgent,
+        P4 WriterAgent, then assembly and persistence. Each agent logs its start and end and sends an SSE event
+        (`status`). `current_agent` names the step that was running when an error is raised, for the log.
+        """
         logger = PipelineExecutionLogger(
             report_id=report_id,
             question=question,
@@ -335,17 +448,9 @@ class ResearchPipeline:
             with dspy_context(self.settings):
                 await status(StatusEvent(event="queued", message="Research request accepted.", report_id=report_id))
 
-                # --- [1/5] SearchAgent ---
+                # --- P0 SearchAgent: find and deduplicate the papers ---
                 current_agent = "SearchAgent"
-                logger.start_agent("SearchAgent", 1, total, inputs={"question": question, "limit": PAPER_LIMIT})
-                await status(
-                    StatusEvent(
-                        event="agent_started",
-                        agent="SearchAgent",
-                        message="Searching Semantic Scholar and arXiv.",
-                        report_id=report_id,
-                    )
-                )
+                await _agent_started(logger, status, report_id, "SearchAgent", 1, total, {"question": question, "limit": PAPER_LIMIT}, "Searching Semantic Scholar and arXiv.")
                 search_results: SearchResults = await self.search_agent.run(question, limit=PAPER_LIMIT)
                 papers = search_results.papers
                 warnings = list(search_results.warnings)
@@ -361,208 +466,91 @@ class ResearchPipeline:
                         )
                     )
                 for warning in search_results.warnings:
-                    logger.log_warning("SearchAgent", warning)
-                    await status(
-                        StatusEvent(
-                            event="agent_progress",
-                            agent="SearchAgent",
-                            message=warning,
-                            report_id=report_id,
-                            data={"warning": True},
-                        )
-                    )
-                logger.end_agent(
-                    "SearchAgent",
-                    1,
-                    total,
+                    await _warn(logger, status, report_id, "SearchAgent", warning)
+                await _agent_completed(
+                    logger, status, report_id, "SearchAgent", 1, total,
                     outputs={"total_papers": len(papers), "papers": papers},
-                    summary_msg=f"Collected {len(papers)} unique papers",
-                )
-                await status(
-                    StatusEvent(
-                        event="agent_completed",
-                        agent="SearchAgent",
-                        message=f"Collected {len(papers)} unique papers.",
-                        report_id=report_id,
-                        data={"paper_count": len(papers), "warnings": search_results.warnings},
-                    )
+                    summary=f"Collected {len(papers)} unique papers",
+                    message=f"Collected {len(papers)} unique papers.",
+                    data={"paper_count": len(papers), "warnings": search_results.warnings},
                 )
 
-                # --- [2/5] UnitAgent (Original sentences as units, no LLM) ---
+                # --- P1 UnitAgent: one evidence unit per original abstract sentence (no LLM) ---
                 current_agent = "UnitAgent"
-                logger.start_agent("UnitAgent", 2, total, inputs={"papers_count": len(papers)})
-                await status(
-                    StatusEvent(
-                        event="agent_started",
-                        agent="UnitAgent",
-                        message="Extracting evidence units directly from abstract sentences.",
-                        report_id=report_id,
-                    )
-                )
+                await _agent_started(logger, status, report_id, "UnitAgent", 2, total, {"papers_count": len(papers)}, "Extracting evidence units directly from abstract sentences.")
                 if saved_extraction is not None:
                     units = list(saved_extraction[0])
                 else:
                     units = [unit for paper in papers for unit in sentences_as_units(paper.id, paper.abstract or "")]
-                logger.end_agent(
-                    "UnitAgent",
-                    2,
-                    total,
+                await _agent_completed(
+                    logger, status, report_id, "UnitAgent", 2, total,
                     outputs={"total_units": len(units), "units": units},
-                    summary_msg=f"Extracted {len(units)} units from {len(papers)} papers",
-                )
-                await status(
-                    StatusEvent(
-                        event="agent_completed",
-                        agent="UnitAgent",
-                        message=f"Extracted {len(units)} sentence units across {len(papers)} papers.",
-                        report_id=report_id,
-                    )
+                    summary=f"Extracted {len(units)} units from {len(papers)} papers",
+                    message=f"Extracted {len(units)} sentence units across {len(papers)} papers.",
                 )
 
-                # --- FrameAgent (arm vera-q only): aspects of the query and the aspect-evidence matrix ---
+                # --- P1b FrameAgent (arm vera-q only): aspects of the query and the aspect-evidence matrix ---
                 if self.use_frame:
                     current_agent = "FrameAgent"
-                    logger.start_agent("FrameAgent", 3, total, inputs={"question": question, "units_count": len(units)})
-                    await status(
-                        StatusEvent(
-                            event="agent_started",
-                            agent="FrameAgent",
-                            message="Extracting the aspects of the query and linking them to abstract sentences.",
-                            report_id=report_id,
-                        )
+                    await _agent_started(
+                        logger, status, report_id, "FrameAgent", 3, total, {"question": question, "units_count": len(units)},
+                        "Extracting the aspects of the query and linking them to abstract sentences.",
                     )
                     query_frame, aspect_matrix = await asyncio.to_thread(self.frame_builder, question, units, papers, self.settings)
                     for frame_warning in query_frame.warnings:
                         warnings.append(frame_warning)
                         logger.log_warning("FrameAgent", frame_warning)
                     not_found = [row.aspect for row in aspect_matrix if not row.found]
-                    logger.end_agent(
-                        "FrameAgent",
-                        3,
-                        total,
-                        outputs={"aspects": [a.label for a in query_frame.aspects], "not_found": not_found},
-                        summary_msg=f"{len(query_frame.aspects)} aspects, {len(not_found)} not found in the abstracts",
-                    )
-                    await status(
-                        StatusEvent(
-                            event="agent_completed",
-                            agent="FrameAgent",
-                            message=f"{len(query_frame.aspects)} aspects; {len(not_found)} not stated in the abstracts.",
-                            report_id=report_id,
-                            data={"aspects": [a.label for a in query_frame.aspects], "not_found": not_found},
-                        )
+                    aspect_labels = [a.label for a in query_frame.aspects]
+                    await _agent_completed(
+                        logger, status, report_id, "FrameAgent", 3, total,
+                        outputs={"aspects": aspect_labels, "not_found": not_found},
+                        summary=f"{len(query_frame.aspects)} aspects, {len(not_found)} not found in the abstracts",
+                        message=f"{len(query_frame.aspects)} aspects; {len(not_found)} not stated in the abstracts.",
+                        data={"aspects": aspect_labels, "not_found": not_found},
                     )
 
-                # --- OutlineAgent (Louvain clustering & LLM naming) ---
+                # --- P2 OutlineAgent: Louvain clusters of the papers, named by one LLM call ---
                 outline: Optional[Outline] = None
                 if self.outline_builder is not None:
                     current_agent = "OutlineAgent"
-                    logger.start_agent("OutlineAgent", 3 + shift, total, inputs={"question": question, "papers_count": len(papers)})
-                    await status(
-                        StatusEvent(
-                            event="agent_started",
-                            agent="OutlineAgent",
-                            message="Grouping papers into outline sections via community detection.",
-                            report_id=report_id,
-                        )
+                    await _agent_started(
+                        logger, status, report_id, "OutlineAgent", 3 + shift, total, {"question": question, "papers_count": len(papers)},
+                        "Grouping papers into outline sections via community detection.",
                     )
-                    try:
-                        outline = await self.outline_builder(
-                            question, papers, units, self.settings,
-                            **({"aspects": [a.label for a in query_frame.aspects]} if query_frame else {}),
-                        )
-                    except Exception as exc:
-                        outline_fail_msg = f"OutlineAgent failed ({exc}); proceeding with default section."
-                        warnings.append(outline_fail_msg)
-                        logger.log_warning("OutlineAgent", outline_fail_msg)
-                        outline = None
-                    if outline is not None:
-                        for outline_warning in outline.warnings:
-                            warnings.append(outline_warning)
-                            logger.log_warning("OutlineAgent", outline_warning)
-                    logger.end_agent(
-                        "OutlineAgent",
-                        3 + shift,
-                        total,
+                    outline = await self._build_outline(question, papers, units, query_frame, warnings, logger)
+                    await _agent_completed(
+                        logger, status, report_id, "OutlineAgent", 3 + shift, total,
                         outputs={"outline": outline},
-                        summary_msg=f"Outline with {len(outline.sections)} sections" if outline else "Outline unavailable",
-                    )
-                    await status(
-                        StatusEvent(
-                            event="agent_completed",
-                            agent="OutlineAgent",
-                            message=f"Outline with {len(outline.sections)} sections." if outline else "Outline unavailable.",
-                            report_id=report_id,
-                            data=outline.diagnostics if outline else {},
-                        )
+                        summary=f"Outline with {len(outline.sections)} sections" if outline else "Outline unavailable",
+                        message=f"Outline with {len(outline.sections)} sections." if outline else "Outline unavailable.",
+                        data=outline.diagnostics if outline else {},
                     )
 
-                # --- [4/5] EdgeAgent (Cluster-scoped relation discovery) ---
+                # --- P3 EdgeAgent: relation edges inside each cluster (skipped in the arms without edges or without outline) ---
                 current_agent = "EdgeAgent"
-                logger.start_agent(
-                    "EdgeAgent",
-                    4 + shift,
-                    total,
-                    inputs={"question": question, "papers_count": len(papers), "outline_sections": len(outline.sections) if outline else 0},
+                await _agent_started(
+                    logger, status, report_id, "EdgeAgent", 4 + shift, total,
+                    {"question": question, "papers_count": len(papers), "outline_sections": len(outline.sections) if outline else 0},
+                    "Discovering cross-paper relation edges within outline clusters.",
                 )
-                await status(
-                    StatusEvent(
-                        event="agent_started",
-                        agent="EdgeAgent",
-                        message="Discovering cross-paper relation edges within outline clusters.",
-                        report_id=report_id,
-                    )
-                )
-                edge_log: list[dict] = []
-                edges: list[ReportEdge] = []
-                planner: Optional[GroupPlanner] = None
-                if not self.use_outline:
-                    planner = flat_planner()  # no outline and no edges: the papers are cut into chunks by code
-                elif outline is not None and not self.use_edges:
-                    planner = cluster_planner()  # no LLM call: the writer step builds the groups from the clusters
-                elif outline is not None:
-                    edge_plan = edge_planner(papers, outline, self.settings, cache_path=self.settings.edge_plan_cache_path, log=edge_log)
-                    # The edge calls run here, not inside the writer step. The cards are built exactly as the writer step builds them
-                    # (same papers, units and outline), so the draft is the one the writer step would have asked for.
-                    cards, int_map, _ = build_unit_cards(papers, units, outline)
-                    if len(cards) >= 2:  # with fewer, the writer step raises its own error
-                        edge_draft = await asyncio.to_thread(edge_plan, question, cards)
-                        planner = lambda _question, _cards: edge_draft  # noqa: E731
-                        edges = report_edges(edge_log, int_map)
+                planner, edge_log, edges = await self._plan_edges(question, papers, units, outline)
                 edges_found = sum(record["edges"] for record in edge_log if record["section"] is not None)
                 clusters_called = sum(record["section"] is not None for record in edge_log)
-                logger.end_agent(
-                    "EdgeAgent",
-                    4 + shift,
-                    total,
+                await _agent_completed(
+                    logger, status, report_id, "EdgeAgent", 4 + shift, total,
                     outputs={"edge_log": edge_log},
-                    summary_msg=f"{edges_found} edges kept over {clusters_called} clusters" if self.use_edges else ("Outline and edges skipped (vera-nograph)" if not self.use_outline else "Edge discovery skipped (vera-noedges)"),
-                )
-                await status(
-                    StatusEvent(
-                        event="agent_completed",
-                        agent="EdgeAgent",
-                        message=f"Relation edges: {edges_found} kept over {clusters_called} clusters." if self.use_edges else ("Outline and edge discovery skipped: papers are cut into chunks." if not self.use_outline else "Edge discovery skipped: each cluster is one group."),
-                        report_id=report_id,
-                        data={"edge_plan": edge_log},
-                    )
+                    summary=f"{edges_found} edges kept over {clusters_called} clusters" if self.use_edges else ("Outline and edges skipped (vera-nograph)" if not self.use_outline else "Edge discovery skipped (vera-noedges)"),
+                    message=f"Relation edges: {edges_found} kept over {clusters_called} clusters." if self.use_edges else ("Outline and edge discovery skipped: papers are cut into chunks." if not self.use_outline else "Edge discovery skipped: each cluster is one group."),
+                    data={"edge_plan": edge_log},
                 )
 
-                # --- [5/5] WriterAgent (Group synthesis & provenance tracing) ---
+                # --- P4 WriterAgent: one sentence per group, every claim traced to its units ---
                 current_agent = "WriterAgent"
-                logger.start_agent(
-                    "WriterAgent",
-                    5 + shift,
-                    total,
-                    inputs={"question": question, "units_count": len(units), "papers_count": len(papers)},
-                )
-                await status(
-                    StatusEvent(
-                        event="agent_started",
-                        agent="WriterAgent",
-                        message="Synthesizing multi-paper related work section.",
-                        report_id=report_id,
-                    )
+                await _agent_started(
+                    logger, status, report_id, "WriterAgent", 5 + shift, total,
+                    {"question": question, "units_count": len(units), "papers_count": len(papers)},
+                    "Synthesizing multi-paper related work section.",
                 )
                 draft: RelatedWorkDraft = await asyncio.to_thread(
                     self.group_plan_writer,
@@ -583,88 +571,29 @@ class ResearchPipeline:
                     draft.diagnostics["planner"] = "cluster-groups"  # marks the vera-noedges arm in the saved report
                 for flag in draft.citation_flags:
                     warnings.append(flag)
-                    logger.log_warning("WriterAgent", flag)
-                    await status(
-                        StatusEvent(
-                            event="agent_progress",
-                            agent="WriterAgent",
-                            message=flag,
-                            report_id=report_id,
-                            data={"warning": True},
-                        )
-                    )
-                logger.end_agent(
-                    "WriterAgent",
-                    5 + shift,
-                    total,
-                    outputs={
-                        "markdown": draft.markdown,
-                        "citation_flags": draft.citation_flags,
-                        "diagnostics": draft.diagnostics,
-                    },
-                    summary_msg="Related work draft completed",
-                )
-                await status(
-                    StatusEvent(
-                        event="agent_completed",
-                        agent="WriterAgent",
-                        message="Related work draft completed.",
-                        report_id=report_id,
-                    )
+                    await _warn(logger, status, report_id, "WriterAgent", flag)
+                await _agent_completed(
+                    logger, status, report_id, "WriterAgent", 5 + shift, total,
+                    outputs={"markdown": draft.markdown, "citation_flags": draft.citation_flags, "diagnostics": draft.diagnostics},
+                    summary="Related work draft completed",
+                    message="Related work draft completed.",
                 )
 
-                # --- Assembly & Persistence ---
+                # --- Assembly and persistence ---
                 current_agent = "Persistence"
-                references = [
-                    ReportReference(
-                        label=f"R{index}",
-                        paper_id=paper.id,
-                        title=paper.title,
-                        source=paper.source,
-                        year=paper.year,
-                        url=paper.url,
-                    )
-                    for index, paper in enumerate(papers, start=1)
-                ]
-                report = ResearchReport(
-                    id=report_id,
-                    question=question,
-                    papers=papers,
-                    units=units,
-                    outline=outline,
-                    edges=edges,
-                    query_frame=query_frame,
-                    aspect_matrix=aspect_matrix,
-                    synthesis=SynthesisOutput(open_gaps=[]),  # always empty by design, see SynthesisOutput in models.py
-                    related_work_markdown=draft.markdown,
-                    writer_trace=draft.sentences,
-                    writer_diagnostics=draft.diagnostics,
-                    warnings=warnings,
-                    references=references,
-                )
-                if query_frame:  # the presentation layer is built by code from the finished report (DEC-ARCH-37)
-                    report.presentation = build_presentation(report)
+                report = _assemble_report(report_id, question, papers, units, outline, edges, query_frame, aspect_matrix, draft, warnings)
                 try:
                     await self.artifact_store.store_papers(report.id, papers)
                     await self.artifact_store.store_report(report)
-                except Exception as exc:
+                except Exception as exc:  # the vector store is optional: a failure is only a warning
                     persistence_warn = f"Artifact persistence warning: {exc}"
                     warnings.append(persistence_warn)
-                    logger.log_warning("QdrantArtifactStore", persistence_warn)
-                    await status(
-                        StatusEvent(
-                            event="agent_progress",
-                            agent="QdrantArtifactStore",
-                            message=persistence_warn,
-                            report_id=report_id,
-                            data={"warning": True},
-                        )
-                    )
+                    await _warn(logger, status, report_id, "QdrantArtifactStore", persistence_warn)
 
                 if self.report_store is not None:
                     try:
                         self.report_store.save(report)
-                    except Exception as exc:
+                    except Exception as exc:  # the SQLite report is the result of the run: a failure is an error
                         logger.log_error("SQLiteReportStore", exc)
                         raise
 
