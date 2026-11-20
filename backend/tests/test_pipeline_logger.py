@@ -96,7 +96,7 @@ def test_pipeline_logger_full_lifecycle() -> None:
         assert "arXiv rate limit warning" in content
         assert "## Pipeline Summary" in content
         assert "COMPLETED" in content
-        # No LLM call happened between the marks, so all 5 agents and the pipeline report zero calls.
+        # No LLM call happened between the marks, so all agents of the run and the pipeline report zero calls.
         assert content.count("- **LLM usage**: 0 calls, 0 prompt tokens, 0 completion tokens, cost 0.0000 USD") == 6
 
 

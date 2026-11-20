@@ -86,12 +86,12 @@ CORS_ORIGINS=http://localhost:3000
 - `SEMANTIC_SCHOLAR_API_KEY` is optional but recommended; arXiv needs no key.
 - `SEARCH_PLANNER_MODEL` rewrites the question into search queries; an empty `OUTLINE_MODEL` uses `LLM_MODEL` for the outline. Plans and outlines are cached under `data/`. After the embedding step the search ranks the 40 closest papers with one LLM call (`SEARCH_RERANK_MODEL`, empty uses `LLM_MODEL`; `SEARCH_RERANK_ENABLED=false` turns it off) and caches the ranking.
 - The full list of variables (`SEARCH_PLANNER_ENABLED`, `LLM_TEMPERATURE`, `PIPELINE_LOG_DIR`, ...) is in `backend/.env.example` and `backend/app/config.py`.
-- The pipeline builds a cluster outline with local embeddings, finds relation edges per cluster (cached in `EDGE_PLAN_CACHE_PATH`; the query frame of the `vera-q` arm in `FRAME_CACHE_PATH`) and writes with the group writer. The edge step asks for the relations `conflict`, `builds_on`, `support` and `alternative` with the evidence sentence of each.
+- The pipeline builds a cluster outline with local embeddings, finds relation edges per cluster (cached in `EDGE_PLAN_CACHE_PATH`; the query frame in `FRAME_CACHE_PATH`) and writes with the group writer. The edge step asks for the relations `conflict`, `builds_on`, `support` and `alternative` with the evidence sentence of each.
 - Embedding modes: `auto` (remote if configured, else local), `remote`, `local`.
 
 ## API
 
-- `POST /research` — body `{question, runtime?}` (`runtime.use_frame: true` runs the query frame, the sixth agent; default from `USE_FRAME`, off); streams SSE events `queued`, `agent_started`, `agent_progress`, `agent_completed`, `done`, `error`
+- `POST /research` — body `{question, runtime?}` (`runtime.use_frame: false` skips the query frame, the sixth agent; default from `USE_FRAME`, on); streams SSE events `queued`, `agent_started`, `agent_progress`, `agent_completed`, `done`, `error`
 - `GET /report/{id}` — saved report JSON
 - `GET /reports` — recent report summaries
 - `GET /reports/search?query=...` — semantic search over past reports (keyword fallback if Qdrant is unavailable)

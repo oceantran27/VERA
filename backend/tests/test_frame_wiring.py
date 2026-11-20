@@ -355,15 +355,15 @@ def test_a_failing_presentation_text_is_a_warning_not_an_error(report, tmp_path,
     assert framed.related_work_markdown  # the review itself is untouched
 
 
-def test_the_request_can_switch_the_frame_on_without_changing_the_default():
+def test_the_frame_is_on_by_default_and_the_request_can_switch_it_off():
     from app.config import apply_runtime_overrides
     from app.models import RuntimeSettings
 
-    assert Settings(llm_api_key="k").use_frame is False
-    overridden = apply_runtime_overrides(Settings(llm_api_key="k"), RuntimeSettings(use_frame=True).model_dump())
-    assert overridden.use_frame is True
+    assert Settings(llm_api_key="k").use_frame is True
+    overridden = apply_runtime_overrides(Settings(llm_api_key="k"), RuntimeSettings(use_frame=False).model_dump())
+    assert overridden.use_frame is False
     unchanged = apply_runtime_overrides(Settings(llm_api_key="k"), RuntimeSettings().model_dump())
-    assert unchanged.use_frame is False
+    assert unchanged.use_frame is True
 
 
 def _matrix_frame(report):

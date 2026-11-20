@@ -47,7 +47,7 @@ class Settings(BaseSettings):
     group_plan_model: str = Field(default="", alias="GROUP_PLAN_MODEL")
     edge_plan_cache_path: Optional[str] = Field(default="data/edge_plans.json", alias="EDGE_PLAN_CACHE_PATH")
     frame_cache_path: Optional[str] = Field(default="data/frames.json", alias="FRAME_CACHE_PATH")  # answers of Q and A (DEC-ARCH-37)
-    use_frame: bool = Field(default=False, alias="USE_FRAME")  # DEC-ARCH-39: run the query frame (arm vera-q) in POST /research; the benchmark arm is chosen by its flag, not by this
+    use_frame: bool = Field(default=True, alias="USE_FRAME")  # DEC-ARCH-39: the query frame is the sixth agent of POST /research; false = the five-agent arm vera; the benchmark arm is chosen by its flag, not by this
     writer_sentences_per_paper: int = Field(default=2, alias="WRITER_SENTENCES_PER_PAPER")
     qdrant_url: str = Field(default="http://localhost:6333", alias="QDRANT_URL")
     report_db_path: str = Field(default="data/vera.db", alias="REPORT_DB_PATH")
