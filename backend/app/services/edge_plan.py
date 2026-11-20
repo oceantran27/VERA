@@ -498,7 +498,7 @@ def flat_planner() -> Callable[[str, list[dict]], GroupPlanDraft]:
     """Group planner of the `vera-nograph` arm: no outline, no edge call, no LLM. The papers, in the order they were given,
     are cut into near-equal chunks of at most `MAX_PAPERS_PER_GROUP` papers (`_chunk_groups`); the input order of the
     benchmark papers carries almost no topic signal (adjacent papers share a cluster in 33% of pairs against 29% for a
-    random order, evidence.md §11.12)."""
+    random order, evidence.md §6.12)."""
 
     def plan(question: str, cards: list[dict]) -> GroupPlanDraft:
         """The papers in input order are cut into chunks (arm vera-nograph); no model call."""
