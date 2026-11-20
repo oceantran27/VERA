@@ -4,7 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from scripts.blind_compare import analyse, build, clopper_pearson, fisher_two_sided, wilcoxon_signed_rank
+from scripts.blind_compare import (
+    analyse, analyse_readings, build, clopper_pearson, fisher_two_sided, fleiss_kappa, gwet_ac1, majority_label, wilcoxon_signed_rank,
+)
 
 DATA = Path("data/oarw/test_50")
 V7 = Path("data/oarw/test/vera-v7-r1.db")
@@ -65,3 +67,44 @@ def test_analyse_on_the_authors_labelled_sheet():
     assert paired["higher"] + paired["lower"] + paired["equal"] == paired["targets"]
     assert 0 <= paired["wilcoxon_p"] <= 1 and 0 <= res["fisher_p"] <= 1
     assert res["retest"]["agree"] <= res["retest"]["n"]
+
+
+def test_majority_label_and_fleiss_kappa_basic_properties():
+    assert majority_label(["supported", "supported", "unsupported"]) == "supported"
+    assert majority_label(["unsupported", "supported", "over_attribution"]) == "over_attribution"  # middle in SEVERITY
+    assert majority_label(["connective_only", "unsupported", "supported"]) == "connective_only"
+    same = [["supported"] * 3, ["over_attribution"] * 3, ["supported"] * 3, ["unsupported"] * 3]
+    assert fleiss_kappa(same) == pytest.approx(1.0)
+    assert gwet_ac1(same) == pytest.approx(1.0)
+    # a very common label depresses kappa but not AC1 (5 of 6 items agree on the common label)
+    skew = [["supported", "supported"]] * 9 + [["supported", "over_attribution"]]
+    assert gwet_ac1(skew) > 0.8 > fleiss_kappa(skew)
+    assert fleiss_kappa([["supported", "over_attribution", "unsupported"]] * 3 + same) < 1.0
+
+
+FRAME = DATA / "handread_veraq"
+needs_frame_sheet = pytest.mark.skipif(not (FRAME / "sheet.csv").exists(), reason="labelled frame sheet absent")
+
+
+@needs_frame_sheet
+def test_analyse_readings_on_the_real_frame_sheet(tmp_path):
+    """Three copies of the author's real labelled sheet must agree perfectly and reproduce `analyse` exactly."""
+    dirs = []
+    for i in range(3):
+        d = tmp_path / f"r{i}"
+        d.mkdir()
+        (d / "sheet.csv").write_bytes((FRAME / "sheet.csv").read_bytes())
+        (d / "key.csv").write_bytes((FRAME / "key.csv").read_bytes())
+        dirs.append(str(d))
+    res = analyse_readings(dirs, "vera_q", "vera_core")
+    single = analyse(str(FRAME), "vera_q", "vera_core", str(QUESTIONS))
+    assert res["readings"] == 3 and res["distinct"] == 504
+    assert res["fleiss_kappa"] == pytest.approx(1.0) and res["ac1"] == pytest.approx(1.0) and res["all_agree"] == 1.0
+    assert all(p["agree"] == 1.0 for p in res["pairs"])
+    for arm in ("vera_q", "vera_core"):
+        assert res["majority"]["arms"][arm]["supported"] == single["arms"][arm]["supported"]
+        assert res["majority"]["arms"][arm]["n"] == single["arms"][arm]["n"]
+    assert res["majority"]["fisher_p"] == pytest.approx(single["fisher_p"])
+    # the Wilcoxon p is a Monte-Carlo estimate (200,000 draws, standard error about 0.001), so only its size is compared
+    assert res["majority"]["paired"]["wilcoxon_p"] == pytest.approx(single["paired"]["wilcoxon_p"], abs=3e-3)
+    assert res["majority"]["rule"] == "not shown"

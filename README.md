@@ -2,7 +2,7 @@
 
 VERA is an evidence-based scientific literature discovery, synthesis, and citation-grounded report drafting system. Give it a research question and it searches papers, groups them into outline sections with a paper-similarity graph, finds relation edges between the papers of each section, and drafts a citation-aware literature-review section whose sentences trace back to original abstract sentences.
 
-VERA is a graduation-thesis project built on a FastAPI + SSE + Next.js architecture. Its core is a two-tier paper graph (`Module-EGS`, the VERA Core pipeline) that keeps every citation traceable to an original abstract sentence. Contribution = combining published techniques (embedding clusters, GRASP/SurveyGraph-style relation edges, group-wise sentence writing with a trace to the original sentence) and measuring it on OARelatedWork.
+VERA is a graduation-thesis project that proposes a research method; the frontend exists only to make demos easier. It is built on a FastAPI + SSE + Next.js architecture. Its core is a two-tier paper graph (`Module-EGS`, the VERA Core pipeline) that keeps every citation traceable to an original abstract sentence. Contribution = combining published techniques (embedding clusters, GRASP/SurveyGraph-style relation edges, group-wise sentence writing with a trace to the original sentence) and measuring it on OARelatedWork.
 
 > Plans, decisions and nomenclature: [`.claude/docs/plan.md`](.claude/docs/plan.md) and [`.claude/docs/glossary.md`](.claude/docs/glossary.md). Contributor/agent guidance: [`CLAUDE.md`](CLAUDE.md).
 

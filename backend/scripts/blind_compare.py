@@ -5,6 +5,8 @@
 `analyse`: supported share with exact intervals per arm and per target group, paired per-target Wilcoxon test with a
 target bootstrap interval (main test), sentence-level Fisher test, fault mix, test-retest agreement and drift against an
 earlier labelling of the same sentences.
+`readings`: the same sentences read in several sittings (each sheet built with another seed): per-reading shares, raw
+agreement, pairwise Cohen, Fleiss kappa and Gwet AC1, majority label (tie: the middle one in SEVERITY) and the arm test on it.
 """
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ from pathlib import Path
 from scripts.handread_sheet import cited_sentences, traced_sources
 
 LABELS = ("supported", "over_attribution", "connective_only", "unsupported")
+SEVERITY = ("supported", "connective_only", "over_attribution", "unsupported")  # order used only to break a three-way tie
 
 
 def _read(path: Path) -> list[dict]:
@@ -209,6 +212,114 @@ def analyse(sheet_dir: str, arm_a: str, arm_b: str, questions_file: str, earlier
     return result
 
 
+def fleiss_kappa(rows: list[list[str]]) -> float:
+    """Fleiss' kappa for items each rated by the same number of raters (rows[i] = the labels given to item i)."""
+    n_items, m = len(rows), len(rows[0])
+    counts = [Counter(r) for r in rows]
+    p_i = [(sum(c[x] ** 2 for x in LABELS) - m) / (m * (m - 1)) for c in counts]
+    p_j = [sum(c[x] for c in counts) / (n_items * m) for x in LABELS]
+    po, pe = sum(p_i) / n_items, sum(x * x for x in p_j)
+    return (po - pe) / (1 - pe) if pe < 1 else float("nan")
+
+
+def gwet_ac1(rows: list[list[str]]) -> float:
+    """Gwet's AC1 for items each rated by the same number of raters; stays stable when one label is very common."""
+    n_items, m = len(rows), len(rows[0])
+    counts = [Counter(r) for r in rows]
+    po = sum((sum(c[x] ** 2 for x in LABELS) - m) / (m * (m - 1)) for c in counts) / n_items
+    p_j = [sum(c[x] for c in counts) / (n_items * m) for x in LABELS]
+    pe = sum(p * (1 - p) for p in p_j) / (len(LABELS) - 1)
+    return (po - pe) / (1 - pe) if pe < 1 else float("nan")
+
+
+def majority_label(labels: list[str]) -> str:
+    """The label given by most readings; when all differ, the middle one in SEVERITY (fixed before reading)."""
+    top, count = Counter(labels).most_common(1)[0]
+    if count > 1 or len(labels) < 3:
+        return top
+    return sorted(labels, key=SEVERITY.index)[len(labels) // 2]
+
+
+def _arm_test(rows: list[tuple[str, str, str]], arm_a: str, arm_b: str, seed: int = 1) -> dict:
+    """Supported share per arm, sentence-level Fisher and paired per-target tests; rows = (arm, target, label)."""
+    out: dict = {"arms": {}}
+    for arm in (arm_a, arm_b):
+        k = sum(1 for a, _, l in rows if a == arm and l == "supported")
+        n = sum(1 for a, _, _ in rows if a == arm)
+        out["arms"][arm] = {"supported": k, "n": n, "share": k / n, "ci95": clopper_pearson(k, n)}
+    a, b = out["arms"][arm_a], out["arms"][arm_b]
+    out["fisher_p"] = fisher_two_sided(a["supported"], a["n"] - a["supported"], b["supported"], b["n"] - b["supported"])
+    cells: dict[str, dict[str, list[int]]] = defaultdict(lambda: {arm_a: [0, 0], arm_b: [0, 0]})
+    for arm, target, label in rows:
+        if arm in (arm_a, arm_b):
+            cells[target][arm][1] += 1
+            cells[target][arm][0] += label == "supported"
+    # sorted, so the Monte-Carlo p and the bootstrap do not depend on the order of the rows
+    diffs = sorted(v[arm_a][0] / v[arm_a][1] - v[arm_b][0] / v[arm_b][1] for v in cells.values() if v[arm_a][1] and v[arm_b][1])
+    rng = random.Random(seed)
+    boot = sorted(sum(rng.choice(diffs) for _ in diffs) / len(diffs) for _ in range(20_000))
+    out["paired"] = {
+        "targets": len(diffs), "mean_diff": sum(diffs) / len(diffs),
+        "higher": sum(x > 0 for x in diffs), "lower": sum(x < 0 for x in diffs), "equal": sum(x == 0 for x in diffs),
+        "wilcoxon_p": wilcoxon_signed_rank(diffs, seed=seed), "bootstrap95": (boot[500], boot[19_500]),
+    }
+    gap = a["share"] - b["share"]
+    if gap > 0.05 and out["fisher_p"] < 0.05 and out["paired"]["wilcoxon_p"] < 0.05:
+        out["rule"] = "shown to raise"
+    elif gap <= 0.05 and gap >= -0.05 or gap < 0:
+        out["rule"] = "not shown"
+    else:
+        out["rule"] = "not decidable"
+    return out
+
+
+def analyse_readings(sheet_dirs: list[str], arm_a: str, arm_b: str, seed: int = 1) -> dict:
+    """Several readings of the same distinct sentences (same arms in every sheet, another order and other repeated rows)."""
+    readings: list[dict[str, str]] = []
+    meta: dict[str, tuple[str, str]] = {}
+    retest = []
+    for d in sheet_dirs:
+        sheet, key = _read(Path(d) / "sheet.csv"), _read(Path(d) / "key.csv")
+        labels = [r["label"].strip() for r in sheet]
+        bad = [(i + 1, l) for i, l in enumerate(labels) if l not in LABELS]
+        if bad:
+            raise ValueError(f"{d}: rows without a valid label: {bad[:10]}")
+        one, these = {}, {}
+        for r, k, l in zip(sheet, key, labels):
+            if not k["repeat_of"]:
+                one[r["sentence"].strip()] = l
+                these[r["sentence"].strip()] = (k["arm"], k["target"])
+        reps = [(labels[int(k["repeat_of"]) - 1], labels[i]) for i, k in enumerate(key) if k["repeat_of"]]
+        retest.append({"agree": sum(x == y for x, y in reps), "n": len(reps), "kappa": cohen_kappa(reps)} if reps else None)
+        if meta and these != meta:
+            raise ValueError(f"{d}: the sentences or their arms differ from the first sheet")
+        meta = meta or these
+        readings.append(one)
+    sentences = sorted(meta)
+    m = len(readings)
+    pairs = []
+    for i in range(m):
+        for j in range(i + 1, m):
+            p = [(readings[i][x], readings[j][x]) for x in sentences]
+            pairs.append({
+                "readings": (i + 1, j + 1), "agree": sum(a == b for a, b in p) / len(p), "kappa": cohen_kappa(p),
+                "ac1": gwet_ac1([[a, b] for a, b in p]),
+            })
+    consensus = [majority_label([r[x] for r in readings]) for x in sentences]
+    result: dict = {
+        "readings": m, "distinct": len(sentences), "retest": retest, "pairs": pairs,
+        "fleiss_kappa": fleiss_kappa([[r[x] for r in readings] for x in sentences]),
+        "ac1": gwet_ac1([[r[x] for r in readings] for x in sentences]),
+        "all_agree": sum(len({r[x] for r in readings}) == 1 for x in sentences) / len(sentences),
+        "each": [_arm_test([(*meta[x], r[x]) for x in sentences], arm_a, arm_b, seed) for r in readings],
+        "majority": _arm_test([(*meta[x], l) for x, l in zip(sentences, consensus)], arm_a, arm_b, seed),
+    }
+    for arm in (arm_a, arm_b):
+        shares = [t["arms"][arm]["share"] for t in result["each"]]
+        result.setdefault("mean_share", {})[arm] = {"mean": sum(shares) / m, "min": min(shares), "max": max(shares)}
+    return result
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="mode", required=True)
@@ -226,10 +337,16 @@ def main() -> None:
     a.add_argument("--b", required=True, help="arm name of the baseline")
     a.add_argument("--questions-file", required=True)
     a.add_argument("--earlier", help="sheet.csv of an earlier labelling of the same sentences")
+    r = sub.add_parser("readings")
+    r.add_argument("--dirs", nargs="+", required=True, help="sheet folders of the readings (labelled sheet.csv and key.csv)")
+    r.add_argument("--a", required=True, help="arm name of the tested arm")
+    r.add_argument("--b", required=True, help="arm name of the baseline")
     args = ap.parse_args()
     if args.mode == "build":
         arms = dict(spec.split("=", 1) for spec in args.arm)
         print(build(arms, args.questions_file, args.retest, args.seed, args.out_dir, args.per_arm, args.per_target))
+    elif args.mode == "readings":
+        print(json.dumps(analyse_readings(args.dirs, args.a, args.b), indent=2, default=list))
     else:
         print(json.dumps(analyse(args.dir, args.a, args.b, args.questions_file, args.earlier), indent=2, default=list))
 
