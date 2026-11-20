@@ -52,7 +52,7 @@ from app.services.group_plan import (
     group_writer_plan,
     plan_group_items,
 )
-from app.services.frame_steps import FrameBuilder, frame_for_pipeline
+from app.services.frame_steps import FrameBuilder, direct_answer, frame_for_pipeline, smooth_presentation
 from app.services.outline import OutlineBuilder, build_cluster_outline
 from app.services.query_frame import aspects_of_item, build_presentation
 from app.services.query_frame_prompts import A_PROMPT_VERSION
@@ -416,6 +416,22 @@ class ResearchPipeline:
             logger.log_warning("OutlineAgent", outline_warning)
         return outline
 
+    async def _add_presentation_texts(self, report: ResearchReport, logger: PipelineExecutionLogger, status: StatusCallback) -> None:
+        """Arm vera-q (DEC-ARCH-39): the two model texts of the presentation layer, smoothing `s2` then the direct answer `d5`.
+        Both are reading aids with no verified claim (DEC-ARCH-37); a failure is a warning of the report, never an error of the
+        run, because the sections, the edges and the cited sentences do not depend on them."""
+        if report.presentation is None or report.outline is None:
+            return
+        cache_path = self.settings.frame_cache_path
+        try:
+            smoothed = await asyncio.to_thread(smooth_presentation, report, self.settings, cache_path)
+            report.presentation.smoothed = smoothed
+            report.presentation.direct_answer = await asyncio.to_thread(direct_answer, report, self.settings, cache_path, None, smoothed)
+        except Exception as exc:
+            text = f"Presentation texts (smoothing, direct answer) failed: {exc}"
+            report.warnings.append(text)
+            await _warn(logger, status, report.id, "WriterAgent", text)
+
     async def _plan_edges(
         self, question: str, papers: list[Paper], units: list[SentenceUnit], outline: Optional[Outline]
     ) -> tuple[Optional[GroupPlanner], list[dict], list[ReportEdge]]:
@@ -608,6 +624,8 @@ class ResearchPipeline:
                 # --- Assembly and persistence ---
                 current_agent = "Persistence"
                 report = _assemble_report(report_id, question, papers, units, outline, edges, query_frame, aspect_matrix, draft, warnings)
+                if query_frame:
+                    await self._add_presentation_texts(report, logger, status)
                 try:
                     await self.artifact_store.store_papers(report.id, papers)
                     await self.artifact_store.store_report(report)

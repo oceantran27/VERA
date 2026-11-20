@@ -19,6 +19,7 @@ export type RuntimeSettings = {
   embedding_model?: string;
   local_embedding_model?: string;
   semantic_scholar_api_key?: string;
+  use_frame?: boolean;
 };
 
 export type PublicRuntimeConfig = {

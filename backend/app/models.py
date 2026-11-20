@@ -134,6 +134,7 @@ class RuntimeSettings(BaseModel):
     embedding_model: Optional[str] = None
     local_embedding_model: Optional[str] = None
     semantic_scholar_api_key: Optional[str] = None
+    use_frame: Optional[bool] = None  # True = run the query frame for this request (DEC-ARCH-39)
 
 
 RELATIONS = ("conflict", "builds_on", "support", "alternative")  # P3 relations in priority order (DEC-ARCH-36); also the kind of a planned group

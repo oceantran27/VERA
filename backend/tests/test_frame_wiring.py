@@ -4,6 +4,7 @@ OARelatedWork targets (`data/oarw/test_50/vera-v9-r2.db`, skipped when absent). 
 answers are computed from those real values (no paid call), as in `tests/test_group_plan.py`."""
 import asyncio
 import json
+import re
 import sqlite3
 from pathlib import Path
 
@@ -24,7 +25,8 @@ from app.services.frame_steps import FRAME_ATTEMPTS, build_aspect_matrix_step, e
 from app.services.group_plan import GROUP_WRITER_PROMPT, GROUP_WRITER_PROMPT_ASPECT, build_unit_cards
 from app.services.outline import CLUSTER_OUTLINE_PROMPT, _cluster_cache_key, _group_prompt, build_cluster_outline
 from app.services.pipeline import ResearchPipeline, write_group_plan_draft
-from app.services.query_frame import K_MAX_ASPECTS, aspects_of_item, build_frame, build_matrix
+from app.services.pipeline_logger import PipelineExecutionLogger
+from app.services.query_frame import K_MAX_ASPECTS, aspects_of_item, build_frame, build_matrix, build_presentation
 from app.models import AspectMatrixDraft, MatrixRowDraft
 from app.store import SQLiteReportStore
 import run_benchmark_pipeline as runner
@@ -253,7 +255,7 @@ def _pipeline(report, tmp_path, builder_calls, outline_calls, **extra):
     def group_writer(*args, **kwargs):
         return write_group_plan_draft(*args, **{**kwargs, "writer": _writer([])})
 
-    settings = Settings(llm_api_key="k", pipeline_log_dir=str(tmp_path / "logs"))
+    settings = Settings(llm_api_key="k", pipeline_log_dir=str(tmp_path / "logs"), frame_cache_path=str(tmp_path / "frames.json"))  # never the real cache
     return ResearchPipeline(
         settings, search_agent=_Search(report.papers), artifact_store=_Artifacts(), outline_builder=outline_builder,
         group_plan_writer=group_writer, report_store=SQLiteReportStore(str(tmp_path / "r.db")), use_edges=False, **extra,
@@ -270,8 +272,27 @@ def _run(pipeline, report):
     return result, [e.agent for e in events if e.event == "agent_started"]
 
 
-def test_vera_q_runs_the_frame_between_units_and_outline(report, tmp_path):
+class _PresentationStub:
+    """Replaces `complete_text` of the presentation steps: a smoothing answer with one text per item of the prompt, a direct
+    answer for the direct-answer prompt. Records every prompt."""
+
+    def __init__(self, fail=False):
+        self.prompts, self.fail = [], fail
+
+    def __call__(self, settings, prompt):
+        self.prompts.append(prompt)
+        if self.fail:
+            return "not json"
+        if "3 to 5 plain sentences" in prompt:
+            return json.dumps({"summary": "A plain answer."})
+        count = max(int(n) for n in re.findall(r"^(\d+)\. Relation:", prompt, flags=re.M))
+        return json.dumps({"items": [{"item": n, "text": f"Smoothed text {n}."} for n in range(1, count + 1)]})
+
+
+def test_vera_q_runs_the_frame_between_units_and_outline(report, tmp_path, monkeypatch):
     builder_calls, outline_calls = [], []
+    model = _PresentationStub()
+    monkeypatch.setattr(frame_steps, "complete_text", model)
 
     def frame_builder(question, units, papers, settings):
         builder_calls.append(question)
@@ -284,6 +305,65 @@ def test_vera_q_runs_the_frame_between_units_and_outline(report, tmp_path):
     assert [a.label for a in result.query_frame.aspects] == ["topic", "method"] and result.aspect_matrix
     assert result.presentation is not None and result.writer_diagnostics["frame_prompt_versions"]["a"] == "a0-draft"
     assert result.writer_diagnostics["group_writer_prompt_version"] == "v9-aspect"
+
+
+def test_the_pipeline_adds_the_direct_answer_and_stores_it(report, tmp_path, monkeypatch):
+    model = _PresentationStub()
+    monkeypatch.setattr(frame_steps, "complete_text", model)
+    pipeline = _pipeline(report, tmp_path, [], [], use_frame=True, frame_builder=lambda q, u, p, s: _matrix_frame(report))
+    result, _ = _run(pipeline, report)  # this arm run has no edges (use_edges=False), so there is nothing to smooth
+    answer = result.presentation.direct_answer
+    assert answer is not None and answer.summary == "A plain answer." and answer.prompt_version == "d5-draft"
+    assert result.presentation.smoothed == [] and len(model.prompts) == 1
+    stored = SQLiteReportStore(str(tmp_path / "r.db")).get(result.id)
+    assert stored.presentation.direct_answer.summary == "A plain answer."
+
+
+def _report_with_presentation(report):
+    frame, matrix = _matrix_frame(report)
+    framed = report.model_copy(update={"query_frame": frame, "aspect_matrix": matrix, "warnings": []})
+    framed.presentation = build_presentation(framed)
+    return framed
+
+
+def _logger(tmp_path, report):
+    return PipelineExecutionLogger(report_id="id-2", question=report.question, log_dir=str(tmp_path / "logs"), console_output=False)
+
+
+async def _no_status(event):
+    return None
+
+
+def test_smoothing_runs_first_and_the_direct_answer_reads_its_texts(report, tmp_path, monkeypatch):
+    model = _PresentationStub()
+    monkeypatch.setattr(frame_steps, "complete_text", model)
+    framed = _report_with_presentation(report)
+    pipeline = _pipeline(report, tmp_path, [], [], use_frame=True)
+    asyncio.run(pipeline._add_presentation_texts(framed, _logger(tmp_path, report), _no_status))
+    assert framed.presentation.smoothed and all(item.text.startswith("Smoothed text") for item in framed.presentation.smoothed)
+    assert len(model.prompts) == 2 and "3 to 5 plain sentences" in model.prompts[1] and "Smoothed text 1." in model.prompts[1]
+    assert framed.presentation.direct_answer.summary == "A plain answer." and framed.warnings == []
+
+
+def test_a_failing_presentation_text_is_a_warning_not_an_error(report, tmp_path, monkeypatch):
+    monkeypatch.setattr(frame_steps, "complete_text", _PresentationStub(fail=True))
+    framed = _report_with_presentation(report)
+    pipeline = _pipeline(report, tmp_path, [], [], use_frame=True)
+    asyncio.run(pipeline._add_presentation_texts(framed, _logger(tmp_path, report), _no_status))
+    assert framed.presentation.direct_answer is None and framed.presentation.smoothed == []
+    assert any("Presentation texts" in warning for warning in framed.warnings)
+    assert framed.related_work_markdown  # the review itself is untouched
+
+
+def test_the_request_can_switch_the_frame_on_without_changing_the_default():
+    from app.config import apply_runtime_overrides
+    from app.models import RuntimeSettings
+
+    assert Settings(llm_api_key="k").use_frame is False
+    overridden = apply_runtime_overrides(Settings(llm_api_key="k"), RuntimeSettings(use_frame=True).model_dump())
+    assert overridden.use_frame is True
+    unchanged = apply_runtime_overrides(Settings(llm_api_key="k"), RuntimeSettings().model_dump())
+    assert unchanged.use_frame is False
 
 
 def _matrix_frame(report):
