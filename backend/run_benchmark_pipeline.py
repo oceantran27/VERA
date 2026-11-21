@@ -32,19 +32,15 @@ from app.store import SQLiteReportStore
 
 # Pipeline arms: (use_edges, use_outline, use_frame, writer variant). `vera` is the main configuration (six agents, DEC-ARCH-39);
 # `vera-noframe` is the five-agent configuration; the ablations of the edges and the graph exist on both (`vera-noframe-*` were
-# measured first). `vera-noedges` and `vera-nograph` keep the writer `v9` (the control "v0" of DEC-EVAL-36); the arms `-a` and `-b`
-# are the writer variants "other-a" and "other-b", written for groups without a given relation (DEC-EVAL-36).
+# measured first). `vera-noedges` writes with the variant "other-a", written for groups without a given relation and selected and
+# frozen by DEC-EVAL-36; `vera-nograph` keeps the writer `v9`.
 PIPELINE_ARMS = {
     "vera": (True, True, True, "v9"),
     "vera-noframe": (True, True, False, "v9"),
-    "vera-noedges": (False, True, True, "v9"),
+    "vera-noedges": (False, True, True, "other-a"),
     "vera-nograph": (False, False, True, "v9"),
     "vera-noframe-noedges": (False, True, False, "v9"),
     "vera-noframe-nograph": (False, False, False, "v9"),
-    "vera-noedges-a": (False, True, True, "other-a"),
-    "vera-noedges-b": (False, True, True, "other-b"),
-    "vera-nograph-a": (False, False, True, "other-a"),
-    "vera-nograph-b": (False, False, True, "other-b"),
 }
 ARMS = (*PIPELINE_ARMS, "vera-direct", "vera-direct-d2", "vera-direct-d3", "lean-edge", "lean-sent")
 DIRECT_ARMS = ("vera-direct", "vera-direct-d2", "vera-direct-d3")  # no VERA step at all: one prompt with the question and the papers (needs --papers-file)
@@ -459,7 +455,7 @@ def main() -> None:
         "--arm",
         choices=ARMS,
         default="vera",
-        help="vera (mặc định, cấu hình chính sáu agent có khung query, DEC-ARCH-39), vera-noframe (năm agent, không khung), vera-noedges, vera-nograph, vera-noframe-noedges, vera-noframe-nograph, vera-noedges-a/-b và vera-nograph-a/-b (prompt writer tùy biến cho nhóm không có quan hệ cho trước, DEC-EVAL-36), vera-direct (một prompt, không có bước nào của VERA), vera-direct-d3 (một prompt mạnh), hoặc legacy aliases (lean-edge, lean-sent).",
+        help="vera (mặc định, cấu hình chính sáu agent có khung query, DEC-ARCH-39), vera-noframe (năm agent, không khung), vera-noedges (prompt writer tùy biến cho nhóm không có quan hệ cho trước, DEC-EVAL-36), vera-nograph, vera-noframe-noedges, vera-noframe-nograph, vera-direct (một prompt, không có bước nào của VERA), vera-direct-d3 (một prompt mạnh), hoặc legacy aliases (lean-edge, lean-sent).",
     )
     parser.add_argument(
         "--papers-file",

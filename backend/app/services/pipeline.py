@@ -384,7 +384,7 @@ class ResearchPipeline:
         use_outline: bool = True,  # False (with use_edges=False) = arm vera-nograph: no outline, papers cut into chunks
         use_frame: bool = False,  # True = arm vera (DEC-ARCH-37, DEC-ARCH-39): query frame Q and aspect matrix A between P1 and P2
         frame_builder: Optional[FrameBuilder] = None,
-        writer_variant: str = "v9",  # DEC-EVAL-36: writer prompt of the arms without edges ("other-a", "other-b"); "v9" is the writer of every other arm
+        writer_variant: str = "v9",  # DEC-EVAL-36: writer prompt of the arm without edges ("other-a", the writer of vera-noedges); "v9" is the writer of every other arm
     ) -> None:
         """Choose the arm by the flags and build the services; every service can be passed in to replace it (tests, benchmark runs)."""
         self.settings = settings

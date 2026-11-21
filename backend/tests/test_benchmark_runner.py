@@ -28,18 +28,14 @@ def test_arm_names() -> None:
 
 def test_pipeline_arm_flags() -> None:
     """(use_edges, use_outline, use_frame, writer variant): `vera` is the main six-agent configuration, `*-noframe*` are the
-    five-agent ones; `-a` and `-b` are the writer variants for groups without a given relation (DEC-EVAL-36)."""
+    five-agent ones; `vera-noedges` writes with the variant for groups without a given relation, frozen by DEC-EVAL-36."""
     assert runner.PIPELINE_ARMS == {
         "vera": (True, True, True, "v9"),
         "vera-noframe": (True, True, False, "v9"),
-        "vera-noedges": (False, True, True, "v9"),
+        "vera-noedges": (False, True, True, "other-a"),
         "vera-nograph": (False, False, True, "v9"),
         "vera-noframe-noedges": (False, True, False, "v9"),
         "vera-noframe-nograph": (False, False, False, "v9"),
-        "vera-noedges-a": (False, True, True, "other-a"),
-        "vera-noedges-b": (False, True, True, "other-b"),
-        "vera-nograph-a": (False, False, True, "other-a"),
-        "vera-nograph-b": (False, False, True, "other-b"),
     }
     assert set(runner.PIPELINE_ARMS) <= set(runner.ARMS)
 

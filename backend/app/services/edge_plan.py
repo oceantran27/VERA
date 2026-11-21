@@ -451,7 +451,7 @@ def report_edges(edge_log: list[dict], int_map: dict[str, str]) -> list[ReportEd
 
 
 CLUSTER_POINT = "The papers belong to the same outline section."  # a hint with no content claim, like EDGE_POINT
-# Hints of the writer variants "other-a" and "other-b" (DEC-EVAL-36): each states only what the arm's own construction makes true.
+# Hints of the writer variant "other-a" (DEC-EVAL-36): each states only what the arm's own construction makes true.
 CLUSTER_POINT_NO_RELATION = "The papers were grouped by the similarity of their abstracts; no relation between them is given."
 FLAT_POINT_NO_RELATION = "The papers are consecutive in the order in which they were given; nothing says that they are related."
 
