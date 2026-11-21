@@ -1,7 +1,8 @@
 """Blind hand-read comparison of two or more writer arms (DEC-EVAL-27; reads saved reports, 0 LLM calls).
 
 `build`: every multi-cited sentence of every arm goes into ONE shuffled sheet (arm and target only in `key.csv`), plus
-`--retest` repeated rows. The reader fills `label` (DEC-EVAL-24 labels) in one sitting.
+`--retest` repeated rows. The reader fills `label` (DEC-EVAL-24 labels: supported, over_attribution, connective_only
+[forced synthesis across unrelated problems], unsupported) in one sitting.
 `analyse`: supported share with exact intervals per arm and per target group, paired per-target Wilcoxon test with a
 target bootstrap interval (main test), sentence-level Fisher test, fault mix, test-retest agreement and drift against an
 earlier labelling of the same sentences.

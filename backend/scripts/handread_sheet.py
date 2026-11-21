@@ -4,7 +4,7 @@ Draws a fixed-seed sample of cited sentences (by default every sentence with at 
 raises the threshold) from the saved drafts of several arms on the same targets. The sheet shows the sentence, the
 abstract of every cited paper and, for arms that keep a trace (`ResearchReport.writer_trace`), the original abstract
 sentences of the units the writer used; the arm is hidden and the order shuffled, the key file maps rows back to arm
-and target. Labels (one per sentence): supported, over_attribution, connective_only, unsupported. `trace_supported`
+and target. Labels (one per sentence): supported, over_attribution, connective_only (forced synthesis across unrelated problems), unsupported. `trace_supported`
 (yes/no: are the cited papers supported by the traced sentences alone) is filled only on rows with `trace_exact = yes`:
 unit ids repeat across papers, so for a sentence that cites several papers the traced sentences are candidates.
 """
