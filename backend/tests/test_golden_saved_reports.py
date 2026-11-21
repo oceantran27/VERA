@@ -20,7 +20,8 @@ from app.services.query_frame import build_presentation
 DATA = Path(__file__).resolve().parent.parent / "data" / "oarw" / "test_50"
 QUESTIONS = DATA / "questions.json"
 
-# (arm database, name of the saved results file, arm name given when the results were scored)
+# (arm database, name of the saved results file, arm name given when the results were scored; "vera" here is the five-agent
+# configuration now called vera-noframe: the name is stored in the saved scorecard, so it is not changed)
 SCORED = [("vera-v9-r2", "vera-v9-r2", "vera-v9-r2"), ("vera-5le-r1", "vera-5le-r1", "vera")]
 
 

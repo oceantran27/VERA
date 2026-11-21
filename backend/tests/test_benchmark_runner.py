@@ -26,6 +26,19 @@ def test_arm_names() -> None:
     assert set(runner.LEAN_ARMS) == {"lean-sent", "lean-edge"}
 
 
+def test_pipeline_arm_flags() -> None:
+    """(use_edges, use_outline, use_frame): `vera` is the main six-agent configuration, `*-noframe*` are the five-agent ones."""
+    assert runner.PIPELINE_ARMS == {
+        "vera": (True, True, True),
+        "vera-noframe": (True, True, False),
+        "vera-noedges": (False, True, True),
+        "vera-nograph": (False, False, True),
+        "vera-noframe-noedges": (False, True, False),
+        "vera-noframe-nograph": (False, False, False),
+    }
+    assert set(runner.PIPELINE_ARMS) <= set(runner.ARMS)
+
+
 def test_load_questions_applies_start_id_then_limit(tmp_path) -> None:
     questions = runner.load_questions(_questions(tmp_path), start_id="Q02", limit=2)
 

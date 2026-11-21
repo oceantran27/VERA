@@ -5,7 +5,7 @@ answer in their presentation layer, to a new database, so that the interface can
 
     PYTHONPATH=. python scripts/presentation_models.py --db data/oarw/test_50/vera-q-pilot5.db --out <file>.json
     PYTHONPATH=. python scripts/presentation_models.py --db <db> --match-db <db of the targets> --context title|abstract --out <file>.json
-    PYTHONPATH=. python scripts/presentation_models.py --db <vera-q db> --n 5 --out <file>.json --save-db <new db>
+    PYTHONPATH=. python scripts/presentation_models.py --db <vera db> --n 5 --out <file>.json --save-db <new db>
 """
 from __future__ import annotations
 

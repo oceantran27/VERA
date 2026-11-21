@@ -30,7 +30,17 @@ from app.services.sentence_units import sentences_as_units
 from app.services.search import PAPER_LIMIT, SearchAgent
 from app.store import SQLiteReportStore
 
-ARMS = ("vera", "vera-q", "vera-noedges", "vera-nograph", "vera-direct", "vera-direct-d2", "lean-edge", "lean-sent")
+# Pipeline arms: (use_edges, use_outline, use_frame). `vera` is the main configuration (six agents, DEC-ARCH-39); `vera-noframe` is the
+# five-agent configuration; the ablations of the edges and the graph exist on both (`vera-noframe-*` were measured first).
+PIPELINE_ARMS = {
+    "vera": (True, True, True),
+    "vera-noframe": (True, True, False),
+    "vera-noedges": (False, True, True),
+    "vera-nograph": (False, False, True),
+    "vera-noframe-noedges": (False, True, False),
+    "vera-noframe-nograph": (False, False, False),
+}
+ARMS = (*PIPELINE_ARMS, "vera-direct", "vera-direct-d2", "lean-edge", "lean-sent")
 DIRECT_ARMS = ("vera-direct", "vera-direct-d2")  # no VERA step at all: one prompt with the question and the papers (needs --papers-file)
 DIRECT_PROMPT_OF_ARM = {"vera-direct": "d1", "vera-direct-d2": "d2"}
 LEAN_ARMS = ("lean-edge", "lean-sent")  # evidence = original sentences of the given papers (needs --papers-file)
@@ -308,7 +318,7 @@ async def run_benchmark_batch(
     delay_between_questions: float = 3.0,
     max_retries: int = 1,
     skip_existing: bool = False,
-    arm: str = "vera-core",
+    arm: str = "vera",
     papers_file: Optional[str] = None,
     extraction_db: Optional[str] = None,
 ) -> None:
@@ -331,7 +341,8 @@ async def run_benchmark_batch(
     given_papers = GivenPapersSearch(papers_file) if papers_file else None
     if (arm in LEAN_ARMS or arm in DIRECT_ARMS) and given_papers is None:
         raise SystemExit(f"--arm {arm} needs --papers-file (the given papers are the input).")
-    pipeline = ResearchPipeline(settings, search_agent=given_papers, use_edges=arm not in ("vera-noedges", "vera-nograph"), use_outline=arm != "vera-nograph", use_frame=arm == "vera-q")
+    use_edges, use_outline, use_frame = PIPELINE_ARMS.get(arm, (True, True, False))
+    pipeline = ResearchPipeline(settings, search_agent=given_papers, use_edges=use_edges, use_outline=use_outline, use_frame=use_frame)
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     store = SQLiteReportStore(db_path)
     extraction_store = SQLiteReportStore(extraction_db) if extraction_db else None
@@ -428,7 +439,7 @@ def main() -> None:
         "--arm",
         choices=ARMS,
         default="vera",
-        help="vera (mặc định), vera-q (khung query: các khía cạnh và ma trận bằng chứng, DEC-ARCH-37), vera-noedges, vera-nograph, vera-direct (một prompt, không có bước nào của VERA), hoặc legacy aliases (lean-edge, lean-sent).",
+        help="vera (mặc định, cấu hình chính sáu agent có khung query, DEC-ARCH-39), vera-noframe (năm agent, không khung), vera-noedges, vera-nograph, vera-noframe-noedges, vera-noframe-nograph, vera-direct (một prompt, không có bước nào của VERA), hoặc legacy aliases (lean-edge, lean-sent).",
     )
     parser.add_argument(
         "--papers-file",

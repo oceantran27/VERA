@@ -1,4 +1,4 @@
-"""Smoothing and direct answer (DEC-ARCH-37). Input: the saved reports of the real `vera-q` run on the first five
+"""Smoothing and direct answer (DEC-ARCH-37). Input: the saved reports of the real `vera` run on the first five
 OARelatedWork targets (`data/oarw/test_50/vera-q-pilot5.db`, skipped when absent). The model is replaced by a stub whose
 answers are computed from those reports (no paid call). The steps check structure only; wording is read by hand."""
 import json
@@ -15,7 +15,7 @@ from app.services.query_frame_prompts import smoothing_items
 
 DB = Path(__file__).resolve().parents[1] / "data" / "oarw" / "test_50" / "vera-q-pilot5.db"
 
-pytestmark = pytest.mark.skipif(not DB.exists(), reason="saved vera-q reports are absent")
+pytestmark = pytest.mark.skipif(not DB.exists(), reason="saved reports of the arm vera are absent")
 
 
 @pytest.fixture(scope="module")

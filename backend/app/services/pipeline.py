@@ -225,7 +225,7 @@ def write_group_plan_draft(
     planner: Optional[GroupPlanner] = None,
     writer: Optional[Callable[[str], str]] = None,
     edge_log: Optional[list[dict]] = None,
-    matrix: Optional[list[AspectEvidence]] = None,  # DEC-ARCH-37: aspect-evidence matrix of the arm vera-q
+    matrix: Optional[list[AspectEvidence]] = None,  # DEC-ARCH-37: aspect-evidence matrix of the arm vera (use_frame)
 ) -> RelatedWorkDraft:
     """P4: write the related-work section from the groups of the plan (DEC-ARCH-36).
 
@@ -233,7 +233,7 @@ def write_group_plan_draft(
        single-paper item for every paper that is in no group.
     2. The items are placed in their sections (`assign_sections`) and shown to the model as a JSON plan.
     3. One model call writes one sentence per item (`GROUP_WRITER_PROMPT`; with `matrix`, the prompt that also carries
-       the aspect hint of the arm vera-q). The answer is parsed, folded back onto the items and assembled by
+       the aspect hint of the arm vera). The answer is parsed, folded back onto the items and assembled by
        `assemble_sectioned_draft`; the diagnostics record the prompt versions and the group statistics.
     `writer` replaces the model call in tests and benchmark runs.
     """
@@ -362,7 +362,7 @@ def _assemble_report(
 
 class ResearchPipeline:
     """The VERA Core pipeline for one question (DEC-ARCH-33). The flags select an arm: `use_edges=False` is vera-noedges,
-    `use_outline=False` is vera-nograph, `use_frame=True` is vera-q. Steps can be replaced for tests and benchmark runs."""
+    `use_outline=False` is vera-nograph, `use_frame=False` is the five-agent configuration vera-noframe. Steps can be replaced for tests and benchmark runs."""
 
     def __init__(
         self,
@@ -374,7 +374,7 @@ class ResearchPipeline:
         report_store: Optional[SQLiteReportStore] = None,
         use_edges: bool = True,  # False = arm vera-noedges: each cluster is one group, no edge call
         use_outline: bool = True,  # False (with use_edges=False) = arm vera-nograph: no outline, papers cut into chunks
-        use_frame: bool = False,  # True = arm vera-q (DEC-ARCH-37): query frame Q and aspect matrix A between P1 and P2
+        use_frame: bool = False,  # True = arm vera (DEC-ARCH-37, DEC-ARCH-39): query frame Q and aspect matrix A between P1 and P2
         frame_builder: Optional[FrameBuilder] = None,
     ) -> None:
         """Choose the arm by the flags and build the services; every service can be passed in to replace it (tests, benchmark runs)."""
@@ -417,7 +417,7 @@ class ResearchPipeline:
         return outline
 
     async def _add_presentation_texts(self, report: ResearchReport, logger: PipelineExecutionLogger, status: StatusCallback) -> None:
-        """Arm vera-q (DEC-ARCH-39): the two model texts of the presentation layer, smoothing `s2` then the direct answer `d5`.
+        """Arm vera (DEC-ARCH-39): the two model texts of the presentation layer, smoothing `s2` then the direct answer `d5`.
         Both are reading aids with no verified claim (DEC-ARCH-37); a failure is a warning of the report, never an error of the
         run, because the sections, the edges and the cited sentences do not depend on them."""
         if report.presentation is None or report.outline is None:
@@ -469,7 +469,7 @@ class ResearchPipeline:
     ) -> ResearchReport:
         """Run VERA Core on one question and return the saved report (DEC-ARCH-33).
 
-        Order of the agents: P0 SearchAgent, P1 UnitAgent, [P1b FrameAgent, arm vera-q only], P2 OutlineAgent, P3 EdgeAgent,
+        Order of the agents: P0 SearchAgent, P1 UnitAgent, [P1b FrameAgent, arm vera only], P2 OutlineAgent, P3 EdgeAgent,
         P4 WriterAgent, then assembly and persistence. Each agent logs its start and end and sends an SSE event
         (`status`). `current_agent` names the step that was running when an error is raised, for the log.
         """
@@ -531,7 +531,7 @@ class ResearchPipeline:
                     message=f"Extracted {len(units)} sentence units across {len(papers)} papers.",
                 )
 
-                # --- P1b FrameAgent (arm vera-q only): aspects of the query and the aspect-evidence matrix ---
+                # --- P1b FrameAgent (arm vera only): aspects of the query and the aspect-evidence matrix ---
                 if self.use_frame:
                     current_agent = "FrameAgent"
                     await _agent_started(

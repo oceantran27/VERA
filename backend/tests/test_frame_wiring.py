@@ -1,5 +1,5 @@
 """The query frame in the pipeline (DEC-ARCH-37): the model steps Q and A, the aspect text in the P2 naming and P4 writer
-prompts, and the arm `vera-q`. Papers, units, outline and query are the saved reports of the real v9 run on the 50
+prompts, and the arm `vera`. Papers, units, outline and query are the saved reports of the real v9 run on the 50
 OARelatedWork targets (`data/oarw/test_50/vera-v9-r2.db`, skipped when absent). The model calls are replaced by stubs whose
 answers are computed from those real values (no paid call), as in `tests/test_group_plan.py`."""
 import asyncio
@@ -388,7 +388,6 @@ def test_a_failing_frame_step_stops_the_run(report, tmp_path):
         _run(pipeline, report)
 
 
-def test_vera_q_is_an_arm_and_builds_a_frame_pipeline():
-    assert "vera-q" in runner.ARMS and "vera" in runner.ARMS
-    source = Path(runner.__file__).read_text(encoding="utf-8")
-    assert 'use_frame=arm == "vera-q"' in source
+def test_vera_is_the_framed_arm_and_vera_noframe_the_five_agent_arm():
+    assert "vera-q" not in runner.ARMS
+    assert runner.PIPELINE_ARMS["vera"][2] is True and runner.PIPELINE_ARMS["vera-noframe"][2] is False
