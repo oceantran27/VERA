@@ -302,6 +302,99 @@ _STOP_CONDITION = "### 8. STOP CONDITION"
 assert _STOP_CONDITION in GROUP_WRITER_PROMPT, "the aspect rule is inserted before this heading"
 GROUP_WRITER_PROMPT_ASPECT = GROUP_WRITER_PROMPT.replace(_STOP_CONDITION, ASPECT_WRITER_HINT + _STOP_CONDITION, 1)
 
+# --- Writer variants for the arms without edges (DEC-EVAL-35, DEC-EVAL-36) ---------------------------------------------------
+# `v9` states the relation of every kind except "other", which has no relation and so no rule that fits it: the arms without
+# edges (vera-noedges, vera-nograph) give every group the kind "other". Variant "other-a" gives "other" its own meaning
+# (the writer finds a relation inline, with the semantics of the four edge kinds) and fixes the rules that assume an edge;
+# "other-b" adds one worked example of a partly related "other" item. `GROUP_WRITER_PROMPT` is not edited (its text is part of
+# the cache key of every saved arm); the variants are built from it by exact replacement, each anchor must occur once.
+WRITER_VARIANTS = ("v9", "other-a", "other-b")
+_OTHER_A_REPLACEMENTS = (
+    (
+        '"alternative", "other", or "single").',
+        '"alternative", "other", or "single"). "other" means the papers were grouped by code and no relation between them is given.',
+    ),
+    (
+        "ONLY for a `support` item, and only when the sentence states nothing beyond",
+        "ONLY for a `support` item (or for the related subset of an `other` item that you write as for `support`), and only when the sentence states nothing beyond",
+    ),
+    (
+        "   - `other`: State the authentic technical complementarity connecting the papers, with clause-level labels.",
+        "   - `other`: No relation is given for this item. Read the units and write about the papers only as far as the units state a relation: the same idea, finding or limitation (write it as for `support`), opposing claims on one axis (as for `conflict`), one paper extending another (as for `builds_on`), or different approaches to one named problem (as for `alternative`). The fact that the papers were grouped is not a relation; never use it as a reason to join them.",
+    ),
+    (
+        "Every paper that is not in `omitted` must still be cited exactly once across the sentences of the item.",
+        "Every paper that is not in `omitted` must still be cited exactly once across the sentences of the item. For an item whose kind is \"other\", apply this check to every pair of papers: write one joint sentence for each set of papers whose units state one of the four relations, and one separate sentence for each paper that is related to none. Splitting every paper is correct when no pair is related.",
+    ),
+)
+OTHER_EXAMPLE = '''Example 5: A Group With No Given Relation (kind "other": one related pair, one unrelated paper)
+Input:
+[
+  {
+    "item": 1,
+    "name": "G1",
+    "kind": "other",
+    "point": "The papers were grouped by the similarity of their abstracts; no relation between them is given.",
+    "section": "Text classification",
+    "section_definition": "Methods that assign labels to documents.",
+    "papers": [
+      {
+        "label": "R5",
+        "title": "Pre-trained Encoders for Document Classification",
+        "units": [{"id": 20, "role": "OTHER", "text": "We fine-tune a pre-trained transformer encoder for document classification."}]
+      },
+      {
+        "label": "R6",
+        "title": "Fine-tuning Language Models for Topic Labelling",
+        "units": [{"id": 23, "role": "OTHER", "text": "We fine-tune a pre-trained transformer encoder to label documents by topic."}]
+      },
+      {
+        "label": "R7",
+        "title": "A Corpus of Annotated Legal Documents",
+        "units": [{"id": 27, "role": "OTHER", "text": "We release a corpus of legal documents annotated by domain experts."}]
+      }
+    ]
+  }
+]
+Output:
+[
+  {
+    "name": "G1",
+    "sentences": [
+      {
+        "text": "Both approaches fine-tune a pre-trained transformer encoder to assign labels to documents [R5, R6].",
+        "unit_ids": [20, 23]
+      },
+      {
+        "text": "A corpus of legal documents annotated by domain experts is released [R7].",
+        "unit_ids": [27]
+      }
+    ]
+  }
+]
+Note: R5 and R6 state the same method on the same kind of task, so they share one joint sentence; R7 states no relation to them, so it has its own sentence. Being in the same group is not a relation.
+
+'''
+
+
+def writer_prompt(variant: str = "v9", aspect: bool = False) -> tuple[str, str]:
+    """The writer prompt text (with the `<<QUESTION>>` and `<<PLAN>>` slots) and its version for a variant and for the arms with
+    the aspect hint (`aspect`)."""
+    if variant not in WRITER_VARIANTS:
+        raise ValueError(f"unknown writer variant '{variant}'; expected one of {WRITER_VARIANTS}")
+    text = GROUP_WRITER_PROMPT
+    if variant != "v9":
+        for old, new in _OTHER_A_REPLACEMENTS:
+            assert text.count(old) == 1, f"writer variant anchor not found once: {old[:50]}"
+            text = text.replace(old, new, 1)
+    if variant == "other-b":
+        text = text.replace(_STOP_CONDITION, OTHER_EXAMPLE + _STOP_CONDITION, 1)
+    version = GROUP_WRITER_PROMPT_VERSION if variant == "v9" else f"{GROUP_WRITER_PROMPT_VERSION}-{variant}"
+    if aspect:
+        text = text.replace(_STOP_CONDITION, ASPECT_WRITER_HINT + _STOP_CONDITION, 1)
+        version += "-aspect"
+    return text, version
+
 
 def build_unit_cards(
     papers: list[Paper],

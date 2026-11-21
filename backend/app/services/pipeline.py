@@ -39,18 +39,26 @@ from app.models import (
     WriterOutputSchema,
     WriterSentence,
 )
-from app.services.edge_plan import EDGE_PROMPT_VERSION, cluster_planner, edge_planner, flat_planner, report_edges
+from app.services.edge_plan import (
+    CLUSTER_POINT,
+    CLUSTER_POINT_NO_RELATION,
+    EDGE_PROMPT_VERSION,
+    FLAT_POINT_NO_RELATION,
+    cluster_planner,
+    edge_planner,
+    flat_planner,
+    report_edges,
+)
 from app.services.group_plan import (
     GROUP_WRITER_PROMPT,
-    GROUP_WRITER_PROMPT_ASPECT,
-    GROUP_WRITER_PROMPT_ASPECT_VERSION,
-    GROUP_WRITER_PROMPT_VERSION,
+    WRITER_VARIANTS,
     GroupPlanner,
     assign_sections,
     build_unit_cards,
     fold_group_output,
     group_writer_plan,
     plan_group_items,
+    writer_prompt,
 )
 from app.services.frame_steps import FrameBuilder, direct_answer, frame_for_pipeline, smooth_presentation
 from app.services.outline import OutlineBuilder, build_cluster_outline
@@ -226,6 +234,7 @@ def write_group_plan_draft(
     writer: Optional[Callable[[str], str]] = None,
     edge_log: Optional[list[dict]] = None,
     matrix: Optional[list[AspectEvidence]] = None,  # DEC-ARCH-37: aspect-evidence matrix of the arm vera (use_frame)
+    writer_variant: str = "v9",  # DEC-EVAL-36: writer prompt variant of the arms without edges (`writer_prompt` in group_plan.py)
 ) -> RelatedWorkDraft:
     """P4: write the related-work section from the groups of the plan (DEC-ARCH-36).
 
@@ -254,9 +263,8 @@ def write_group_plan_draft(
     ordered = assign_sections(items, outline, paper_rank)
     item_aspects = {item.item_id: aspects_of_item(matrix, item.paper_ids) for _, item in ordered} if matrix else None
     writer_plan = group_writer_plan(ordered, papers, cards, paper_of_number, outline, item_aspects)
-    prompt = (GROUP_WRITER_PROMPT_ASPECT if matrix else GROUP_WRITER_PROMPT).replace("<<QUESTION>>", question).replace(
-        "<<PLAN>>", json.dumps(writer_plan, indent=2, ensure_ascii=False)
-    )
+    prompt_text, prompt_version = writer_prompt(writer_variant, aspect=bool(matrix))
+    prompt = prompt_text.replace("<<QUESTION>>", question).replace("<<PLAN>>", json.dumps(writer_plan, indent=2, ensure_ascii=False))
     write = writer or (lambda text: complete_text(settings, text))
     # Papers with no unit (an empty abstract) cannot be cited by a unit; they are reported in the diagnostics.
     left_out = [paper.id for paper in papers if paper.id not in {unit.paper_id for unit in units}]
@@ -281,7 +289,7 @@ def write_group_plan_draft(
                     if edge_log
                     else {}
                 ),
-                "group_writer_prompt_version": GROUP_WRITER_PROMPT_ASPECT_VERSION if matrix else GROUP_WRITER_PROMPT_VERSION,
+                "group_writer_prompt_version": prompt_version,
                 **({"item_aspects": {k: v for k, v in item_aspects.items() if v}} if item_aspects else {}),
                 "group_plan": [
                     {
@@ -376,12 +384,16 @@ class ResearchPipeline:
         use_outline: bool = True,  # False (with use_edges=False) = arm vera-nograph: no outline, papers cut into chunks
         use_frame: bool = False,  # True = arm vera (DEC-ARCH-37, DEC-ARCH-39): query frame Q and aspect matrix A between P1 and P2
         frame_builder: Optional[FrameBuilder] = None,
+        writer_variant: str = "v9",  # DEC-EVAL-36: writer prompt of the arms without edges ("other-a", "other-b"); "v9" is the writer of every other arm
     ) -> None:
         """Choose the arm by the flags and build the services; every service can be passed in to replace it (tests, benchmark runs)."""
         self.settings = settings
         self.use_edges = use_edges
         self.use_outline = use_outline
         self.use_frame = use_frame
+        if writer_variant not in WRITER_VARIANTS:
+            raise ValueError(f"unknown writer variant '{writer_variant}'; expected one of {WRITER_VARIANTS}")
+        self.writer_variant = writer_variant
         self.frame_builder = frame_builder or frame_for_pipeline
         self.group_plan_writer = group_plan_writer or write_group_plan_draft
         self.outline_builder = outline_builder or (
@@ -445,9 +457,9 @@ class ResearchPipeline:
         edges: list[ReportEdge] = []
         planner: Optional[GroupPlanner] = None
         if not self.use_outline:
-            planner = flat_planner()
+            planner = flat_planner(FLAT_POINT_NO_RELATION if self.writer_variant != "v9" else CLUSTER_POINT)
         elif outline is not None and not self.use_edges:
-            planner = cluster_planner()
+            planner = cluster_planner(CLUSTER_POINT_NO_RELATION if self.writer_variant != "v9" else CLUSTER_POINT)
         elif outline is not None:
             edge_plan = edge_planner(papers, outline, self.settings, cache_path=self.settings.edge_plan_cache_path, log=edge_log)
             # The edge calls run here, not inside the writer step. The cards are built exactly as the writer step builds them
@@ -604,6 +616,7 @@ class ResearchPipeline:
                     planner=planner,
                     edge_log=edge_log,
                     **({"matrix": aspect_matrix} if query_frame else {}),
+                    **({"writer_variant": self.writer_variant} if self.writer_variant != "v9" else {}),
                 )
                 if query_frame:
                     draft.diagnostics["frame_prompt_versions"] = {"q": query_frame.prompt_version, "a": A_PROMPT_VERSION}

@@ -451,9 +451,12 @@ def report_edges(edge_log: list[dict], int_map: dict[str, str]) -> list[ReportEd
 
 
 CLUSTER_POINT = "The papers belong to the same outline section."  # a hint with no content claim, like EDGE_POINT
+# Hints of the writer variants "other-a" and "other-b" (DEC-EVAL-36): each states only what the arm's own construction makes true.
+CLUSTER_POINT_NO_RELATION = "The papers were grouped by the similarity of their abstracts; no relation between them is given."
+FLAT_POINT_NO_RELATION = "The papers are consecutive in the order in which they were given; nothing says that they are related."
 
 
-def cluster_planner() -> Callable[[str, list[dict]], GroupPlanDraft]:
+def cluster_planner(point: str = CLUSTER_POINT) -> Callable[[str, list[dict]], GroupPlanDraft]:
     """Group planner of the `vera-noedges` arm (ablation of P3): no edge call and no LLM. Each outline section with at
     least 2 papers is one group of kind "other"; a section above `MAX_PAPERS_PER_GROUP` papers is cut into the fewest
     consecutive chunks of near-equal size (card order) that respect the bound. Nothing chooses a sentence without edges,
@@ -470,13 +473,13 @@ def cluster_planner() -> Callable[[str, list[dict]], GroupPlanDraft]:
         items: list[GroupPlanItemDraft] = []
         for section, section_cards in by_section.items():
             if section != GENERAL_CONTEXT_HEADING:
-                items.extend(_chunk_groups(section_cards))
+                items.extend(_chunk_groups(section_cards, point))
         return GroupPlanDraft(groups=items)
 
     return plan
 
 
-def _chunk_groups(cards: list[dict]) -> list[GroupPlanItemDraft]:
+def _chunk_groups(cards: list[dict], point: str = CLUSTER_POINT) -> list[GroupPlanItemDraft]:
     """The cards cut into the fewest consecutive chunks of near-equal size that respect `MAX_PAPERS_PER_GROUP`, one group of
     kind "other" per chunk with every unit of its papers; fewer than 2 cards make no group."""
 
@@ -489,12 +492,12 @@ def _chunk_groups(cards: list[dict]) -> list[GroupPlanItemDraft]:
     for index in range(chunks):
         end = start + size + (1 if index < extra else 0)
         numbers = [unit["id"] for card in cards[start:end] for unit in card["units"]]
-        items.append(GroupPlanItemDraft(kind="other", point=CLUSTER_POINT, unit_ids=numbers))
+        items.append(GroupPlanItemDraft(kind="other", point=point, unit_ids=numbers))
         start = end
     return items
 
 
-def flat_planner() -> Callable[[str, list[dict]], GroupPlanDraft]:
+def flat_planner(point: str = CLUSTER_POINT) -> Callable[[str, list[dict]], GroupPlanDraft]:
     """Group planner of the `vera-nograph` arm: no outline, no edge call, no LLM. The papers, in the order they were given,
     are cut into near-equal chunks of at most `MAX_PAPERS_PER_GROUP` papers (`_chunk_groups`); the input order of the
     benchmark papers carries almost no topic signal (adjacent papers share a cluster in 33% of pairs against 29% for a
@@ -502,7 +505,7 @@ def flat_planner() -> Callable[[str, list[dict]], GroupPlanDraft]:
 
     def plan(question: str, cards: list[dict]) -> GroupPlanDraft:
         """The papers in input order are cut into chunks (arm vera-nograph); no model call."""
-        return GroupPlanDraft(groups=_chunk_groups(cards))
+        return GroupPlanDraft(groups=_chunk_groups(cards, point))
 
     return plan
 

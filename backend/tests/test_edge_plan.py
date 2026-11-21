@@ -782,3 +782,62 @@ def test_the_nograph_pipeline_builds_no_outline_and_no_edges(cases, monkeypatch)
     report = asyncio.run(pipeline.run("id", QUESTION, status, console_log=False))
     assert seen["outline"] is None and set(seen["kinds"]) == {"other"} and report.outline is None and report.edges == []
     assert report.writer_diagnostics["planner"] == "flat-groups"
+
+
+# --- writer variants and their hints in the arms without edges (DEC-EVAL-36) ---------------------------------------------
+def test_the_planners_use_the_hint_they_are_given(cases) -> None:
+    from app.services.edge_plan import CLUSTER_POINT, CLUSTER_POINT_NO_RELATION, FLAT_POINT_NO_RELATION
+
+    case = next(c for c in cases if c.clusters())
+    assert {g.point for g in cluster_planner()(QUESTION, case.cards).groups} == {CLUSTER_POINT}
+    assert {g.point for g in cluster_planner(CLUSTER_POINT_NO_RELATION)(QUESTION, case.cards).groups} == {CLUSTER_POINT_NO_RELATION}
+    cards, _, _ = build_unit_cards(case.papers, case.units, None)
+    assert {g.point for g in flat_planner()(QUESTION, cards).groups} == {CLUSTER_POINT}
+    assert {g.point for g in flat_planner(FLAT_POINT_NO_RELATION)(QUESTION, cards).groups} == {FLAT_POINT_NO_RELATION}
+
+
+def test_the_writer_variant_reaches_the_writer_and_selects_the_hint_of_its_arm(cases) -> None:
+    from app.models import RelatedWorkDraft, SearchResults
+    from app.services.edge_plan import CLUSTER_POINT_NO_RELATION, FLAT_POINT_NO_RELATION
+    from app.services.pipeline import ResearchPipeline
+
+    case = next(c for c in cases if c.clusters())
+
+    class Search:
+        async def run(self, question, limit):
+            return SearchResults(papers=case.papers, warnings=[])
+
+    class Artifacts:
+        async def store_papers(self, report_id, papers):
+            pass
+
+        async def store_report(self, report):
+            pass
+
+    class Store:
+        def save(self, report):
+            self.report = report
+
+    async def outline_builder(question, papers, units, settings):
+        return case.outline
+
+    async def status(event):
+        pass
+
+    for use_outline, expected_point in ((True, CLUSTER_POINT_NO_RELATION), (False, FLAT_POINT_NO_RELATION)):
+        seen: dict = {}
+
+        def writer(question, outline, papers, units, settings=None, planner=None, edge_log=None, writer_variant="v9"):
+            seen["variant"] = writer_variant
+            draft = planner(question, build_unit_cards(papers, units, outline)[0])
+            seen["points"] = {group.point for group in draft.groups}
+            return RelatedWorkDraft(markdown="x")
+
+        pipeline = ResearchPipeline(
+            Settings(), search_agent=Search(), artifact_store=Artifacts(), outline_builder=outline_builder,
+            group_plan_writer=writer, report_store=Store(), use_edges=False, use_outline=use_outline, writer_variant="other-a",
+        )
+        asyncio.run(pipeline.run("id", QUESTION, status, console_log=False))
+        assert seen["variant"] == "other-a" and seen["points"] == {expected_point}
+    with pytest.raises(ValueError):
+        ResearchPipeline(Settings(), writer_variant="v10")

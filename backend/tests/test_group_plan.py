@@ -428,3 +428,52 @@ def test_pipeline_uses_the_group_writer():
     settings = Settings(llm_api_key="k")
     assert ResearchPipeline(settings=settings).group_plan_writer is write_group_plan_draft
     assert not {"vera-groupplan", "vera-partition", "vera-grouped"} & set(runner.ARMS)  # arms of the older outline
+
+
+# --- writer variants of the arms without edges (DEC-EVAL-36) ----------------------------------------------------------
+def test_writer_prompt_v9_is_the_unchanged_text_and_version():
+    from app.services.group_plan import (
+        GROUP_WRITER_PROMPT_ASPECT,
+        GROUP_WRITER_PROMPT_ASPECT_VERSION,
+        GROUP_WRITER_PROMPT_VERSION,
+        writer_prompt,
+    )
+
+    assert writer_prompt("v9") == (GROUP_WRITER_PROMPT, GROUP_WRITER_PROMPT_VERSION)
+    assert writer_prompt("v9", aspect=True) == (GROUP_WRITER_PROMPT_ASPECT, GROUP_WRITER_PROMPT_ASPECT_VERSION)
+
+
+def test_the_other_variants_change_only_what_their_hypothesis_names():
+    from app.services.group_plan import OTHER_EXAMPLE, writer_prompt
+
+    stop = "### 8. STOP CONDITION"
+    a, version_a = writer_prompt("other-a")
+    b, version_b = writer_prompt("other-b")
+    assert (version_a, version_b) == ("v9-other-a", "v9-other-b") and a != GROUP_WRITER_PROMPT
+    assert b == a.replace(stop, OTHER_EXAMPLE + stop, 1)  # B is A plus the example and nothing else
+    assert "authentic technical complementarity" not in a and "No relation is given for this item" in a
+    assert 'kind is "other"' in a and "related subset of an `other` item" in a
+    with_aspect, version_aspect = writer_prompt("other-b", aspect=True)
+    assert version_aspect == "v9-other-b-aspect"
+    assert with_aspect.index("Example 5") < with_aspect.index("### 7b") < with_aspect.index(stop)
+    with pytest.raises(ValueError):
+        writer_prompt("v10")
+
+
+def test_the_example_of_a_group_without_a_given_relation_obeys_the_writer_rules():
+    from app.services.edge_plan import CLUSTER_POINT_NO_RELATION
+    from app.services.group_plan import writer_prompt
+
+    blocks = _example_blocks(writer_prompt("other-b")[0])
+    assert len(blocks) == 5
+    plan, answer = blocks[4]
+    (entry,), (out,) = plan, answer
+    assert entry["kind"] == "other" and entry["point"] == CLUSTER_POINT_NO_RELATION
+    assert WriterOutputSchema.model_validate(answer).sections
+    members = {paper["label"] for paper in entry["papers"]}
+    cited = [label for s in out["sentences"] for label in extract_citation_labels(s["text"])]
+    assert set(cited) == members and len(cited) == len(set(cited))  # each paper once across the item
+    unit_numbers = {unit["id"] for paper in entry["papers"] for unit in paper["units"]}
+    assert all(s["unit_ids"] and set(s["unit_ids"]) <= unit_numbers for s in out["sentences"])
+    sets = [set(extract_citation_labels(s["text"])) for s in out["sentences"]]
+    assert sorted(len(s) for s in sets) == [1, 2]  # one joint sentence for the related pair, one separate sentence

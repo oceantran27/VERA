@@ -30,19 +30,25 @@ from app.services.sentence_units import sentences_as_units
 from app.services.search import PAPER_LIMIT, SearchAgent
 from app.store import SQLiteReportStore
 
-# Pipeline arms: (use_edges, use_outline, use_frame). `vera` is the main configuration (six agents, DEC-ARCH-39); `vera-noframe` is the
-# five-agent configuration; the ablations of the edges and the graph exist on both (`vera-noframe-*` were measured first).
+# Pipeline arms: (use_edges, use_outline, use_frame, writer variant). `vera` is the main configuration (six agents, DEC-ARCH-39);
+# `vera-noframe` is the five-agent configuration; the ablations of the edges and the graph exist on both (`vera-noframe-*` were
+# measured first). `vera-noedges` and `vera-nograph` keep the writer `v9` (the control "v0" of DEC-EVAL-36); the arms `-a` and `-b`
+# are the writer variants "other-a" and "other-b", written for groups without a given relation (DEC-EVAL-36).
 PIPELINE_ARMS = {
-    "vera": (True, True, True),
-    "vera-noframe": (True, True, False),
-    "vera-noedges": (False, True, True),
-    "vera-nograph": (False, False, True),
-    "vera-noframe-noedges": (False, True, False),
-    "vera-noframe-nograph": (False, False, False),
+    "vera": (True, True, True, "v9"),
+    "vera-noframe": (True, True, False, "v9"),
+    "vera-noedges": (False, True, True, "v9"),
+    "vera-nograph": (False, False, True, "v9"),
+    "vera-noframe-noedges": (False, True, False, "v9"),
+    "vera-noframe-nograph": (False, False, False, "v9"),
+    "vera-noedges-a": (False, True, True, "other-a"),
+    "vera-noedges-b": (False, True, True, "other-b"),
+    "vera-nograph-a": (False, False, True, "other-a"),
+    "vera-nograph-b": (False, False, True, "other-b"),
 }
-ARMS = (*PIPELINE_ARMS, "vera-direct", "vera-direct-d2", "lean-edge", "lean-sent")
-DIRECT_ARMS = ("vera-direct", "vera-direct-d2")  # no VERA step at all: one prompt with the question and the papers (needs --papers-file)
-DIRECT_PROMPT_OF_ARM = {"vera-direct": "d1", "vera-direct-d2": "d2"}
+ARMS = (*PIPELINE_ARMS, "vera-direct", "vera-direct-d2", "vera-direct-d3", "lean-edge", "lean-sent")
+DIRECT_ARMS = ("vera-direct", "vera-direct-d2", "vera-direct-d3")  # no VERA step at all: one prompt with the question and the papers (needs --papers-file)
+DIRECT_PROMPT_OF_ARM = {"vera-direct": "d1", "vera-direct-d2": "d2", "vera-direct-d3": "d3"}
 LEAN_ARMS = ("lean-edge", "lean-sent")  # evidence = original sentences of the given papers (needs --papers-file)
 SEARCH_CHECK_PATH = "app/evaluation/data/benchmark_search_check.json"
 MIN_PAPERS = 10  # design section 7: a question needs at least this many papers with an abstract
@@ -154,6 +160,18 @@ DIRECT_PROMPTS = {
     "d1": DIRECT_PROMPT,
     "d2": DIRECT_PROMPT.replace(
         "3. Do not write a reference list.\n", "3. Do not write a reference list.\n4. Cite every paper listed under INPUT at least once.\n", 1
+    ),
+    # d3 (DEC-EVAL-36): the strong single call. Same role, task and input as d1; the rules carry the writing rules of the group
+    # writer (stay inside the abstracts, label placement, join papers only on a stated relation) and the coverage rule of d2.
+    "d3": DIRECT_PROMPT.replace(
+        "### 3. RULES\n1. Use only the labels shown under INPUT.\n2. Write plain prose paragraphs; headings are allowed.\n3. Do not write a reference list.\n",
+        "### 3. RULES\n"
+        "1. Use only the labels shown under INPUT. Cite every paper listed under INPUT at least once.\n"
+        "2. State only what the abstracts of the cited papers say. Do not invent research gaps, limitations, improvements of one paper over another, or numbers.\n"
+        "3. Place each label immediately after the clause that paper's abstract supports. Put several labels together, as [R1, R2], only for a statement that every cited paper's abstract makes in the same terms.\n"
+        "4. Join two papers in one sentence only when their abstracts state a relation: the same idea or finding, opposing claims on one axis, one extending the other, or different approaches to one named problem. Otherwise write a separate sentence for each; never join papers by \"while\", \"whereas\", \"both\" or \"similarly\" alone.\n"
+        "5. Write plain prose paragraphs; headings are allowed. Do not write a reference list.\n",
+        1,
     ),
 }
 
@@ -341,8 +359,10 @@ async def run_benchmark_batch(
     given_papers = GivenPapersSearch(papers_file) if papers_file else None
     if (arm in LEAN_ARMS or arm in DIRECT_ARMS) and given_papers is None:
         raise SystemExit(f"--arm {arm} needs --papers-file (the given papers are the input).")
-    use_edges, use_outline, use_frame = PIPELINE_ARMS.get(arm, (True, True, False))
-    pipeline = ResearchPipeline(settings, search_agent=given_papers, use_edges=use_edges, use_outline=use_outline, use_frame=use_frame)
+    use_edges, use_outline, use_frame, writer_variant = PIPELINE_ARMS.get(arm, (True, True, False, "v9"))
+    pipeline = ResearchPipeline(
+        settings, search_agent=given_papers, use_edges=use_edges, use_outline=use_outline, use_frame=use_frame, writer_variant=writer_variant
+    )
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     store = SQLiteReportStore(db_path)
     extraction_store = SQLiteReportStore(extraction_db) if extraction_db else None
@@ -439,7 +459,7 @@ def main() -> None:
         "--arm",
         choices=ARMS,
         default="vera",
-        help="vera (mặc định, cấu hình chính sáu agent có khung query, DEC-ARCH-39), vera-noframe (năm agent, không khung), vera-noedges, vera-nograph, vera-noframe-noedges, vera-noframe-nograph, vera-direct (một prompt, không có bước nào của VERA), hoặc legacy aliases (lean-edge, lean-sent).",
+        help="vera (mặc định, cấu hình chính sáu agent có khung query, DEC-ARCH-39), vera-noframe (năm agent, không khung), vera-noedges, vera-nograph, vera-noframe-noedges, vera-noframe-nograph, vera-noedges-a/-b và vera-nograph-a/-b (prompt writer tùy biến cho nhóm không có quan hệ cho trước, DEC-EVAL-36), vera-direct (một prompt, không có bước nào của VERA), vera-direct-d3 (một prompt mạnh), hoặc legacy aliases (lean-edge, lean-sent).",
     )
     parser.add_argument(
         "--papers-file",

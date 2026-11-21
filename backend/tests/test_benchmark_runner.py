@@ -27,14 +27,19 @@ def test_arm_names() -> None:
 
 
 def test_pipeline_arm_flags() -> None:
-    """(use_edges, use_outline, use_frame): `vera` is the main six-agent configuration, `*-noframe*` are the five-agent ones."""
+    """(use_edges, use_outline, use_frame, writer variant): `vera` is the main six-agent configuration, `*-noframe*` are the
+    five-agent ones; `-a` and `-b` are the writer variants for groups without a given relation (DEC-EVAL-36)."""
     assert runner.PIPELINE_ARMS == {
-        "vera": (True, True, True),
-        "vera-noframe": (True, True, False),
-        "vera-noedges": (False, True, True),
-        "vera-nograph": (False, False, True),
-        "vera-noframe-noedges": (False, True, False),
-        "vera-noframe-nograph": (False, False, False),
+        "vera": (True, True, True, "v9"),
+        "vera-noframe": (True, True, False, "v9"),
+        "vera-noedges": (False, True, True, "v9"),
+        "vera-nograph": (False, False, True, "v9"),
+        "vera-noframe-noedges": (False, True, False, "v9"),
+        "vera-noframe-nograph": (False, False, False, "v9"),
+        "vera-noedges-a": (False, True, True, "other-a"),
+        "vera-noedges-b": (False, True, True, "other-b"),
+        "vera-nograph-a": (False, False, True, "other-a"),
+        "vera-nograph-b": (False, False, True, "other-b"),
     }
     assert set(runner.PIPELINE_ARMS) <= set(runner.ARMS)
 
@@ -163,8 +168,8 @@ def _real_target() -> tuple[str, list[Paper]]:
 
 
 def test_the_direct_arms_are_registered_and_need_the_given_papers() -> None:
-    assert set(runner.DIRECT_ARMS) == {"vera-direct", "vera-direct-d2"} and set(runner.DIRECT_ARMS) <= set(runner.ARMS)
-    assert runner.DIRECT_PROMPT_OF_ARM == {"vera-direct": "d1", "vera-direct-d2": "d2"}
+    assert set(runner.DIRECT_ARMS) == {"vera-direct", "vera-direct-d2", "vera-direct-d3"} and set(runner.DIRECT_ARMS) <= set(runner.ARMS)
+    assert runner.DIRECT_PROMPT_OF_ARM == {"vera-direct": "d1", "vera-direct-d2": "d2", "vera-direct-d3": "d3"}
 
 
 def test_the_d2_prompt_is_d1_plus_the_rule_to_cite_every_paper() -> None:
@@ -225,3 +230,11 @@ def test_the_direct_question_makes_one_call_and_saves_the_report(monkeypatch) ->
     report = asyncio.run(runner.process_direct_question(Settings(), store, {"id": "Q01", "question": question}, papers, 1, 1))
     assert len(calls) == 1 and calls[0] == runner.build_direct_prompt(question, papers)
     assert store.report is report and report.question == question
+
+
+def test_the_d3_prompt_keeps_the_task_and_input_of_d1_and_adds_the_writing_rules() -> None:
+    d1, d3 = runner.DIRECT_PROMPTS["d1"], runner.DIRECT_PROMPTS["d3"]
+    assert d3.split("### 3. RULES")[0] == d1.split("### 3. RULES")[0]  # same role and task
+    assert d3.split("### 4. INPUT")[1] == d1.split("### 4. INPUT")[1]  # same input slots
+    assert "Cite every paper listed under INPUT at least once" in d3 and "State only what the abstracts" in d3
+    assert "Do not write a reference list" in d3 and d3.count("<<QUESTION>>") == 1 and d3.count("<<PAPERS>>") == 1
