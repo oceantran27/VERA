@@ -23,7 +23,7 @@ from uuid import uuid4
 
 from app.config import get_settings
 from app.embeddings import EmbeddingService
-from app.llm import complete_text, dspy_context
+from app.llm import complete_text, dspy_context, llm_usage_mark, llm_usage_since
 from app.models import Paper, ReportReference, ResearchReport, SearchResults, StatusEvent
 from app.services.pipeline import ResearchPipeline
 from app.services.sentence_units import sentences_as_units
@@ -59,6 +59,23 @@ class GivenPapersSearch:
 
     async def run(self, question: str, limit: int = PAPER_LIMIT) -> SearchResults:
         return SearchResults(papers=self.papers[question][:limit])
+
+
+CACHE_PATH_FIELDS = ("search_plan_cache_path", "search_rerank_cache_path", "outline_cache_path", "edge_plan_cache_path", "frame_cache_path")
+
+
+def without_caches(settings):
+    """Settings with every answer cache switched off (a `None` path is neither read nor written)."""
+    return settings.model_copy(update={field: None for field in CACHE_PATH_FIELDS})
+
+
+def append_usage_row(path: str, arm: str, question_id: str, report_id: str, seconds: float, usage: dict) -> None:
+    """One JSON line per answered question: wall seconds of the question (retries included) and the LLM usage it made."""
+    row = {"arm": arm, "id": question_id, "report_id": report_id, "seconds": round(seconds, 2), **usage}
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with open(target, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
 def load_questions(questions_file: str, start_id: Optional[str] = None, limit: Optional[int] = None) -> list[dict[str, str]]:
@@ -335,8 +352,12 @@ async def run_benchmark_batch(
     arm: str = "vera",
     papers_file: Optional[str] = None,
     extraction_db: Optional[str] = None,
+    no_cache: bool = False,
+    usage_out: Optional[str] = None,
 ) -> None:
-    """Run sequential benchmark questions through the research pipeline in the given arm."""
+    """Run sequential benchmark questions through the research pipeline in the given arm. `no_cache` ignores and does not
+    write every answer cache (so each LLM step is really called); `usage_out` appends one JSON row per answered question
+    with its seconds, LLM calls, tokens and cost (read by `scripts/run_cost.py`)."""
     questions = load_questions(questions_file, start_id, limit)
 
     total = len(questions)
@@ -351,7 +372,9 @@ async def run_benchmark_batch(
     print(f"Skip existing:      {skip_existing}")
     print("=" * 75)
 
-    settings = get_settings()
+    settings = without_caches(get_settings()) if no_cache else get_settings()
+    if no_cache:
+        print("Caches:             off (every LLM step is called)")
     given_papers = GivenPapersSearch(papers_file) if papers_file else None
     if (arm in LEAN_ARMS or arm in DIRECT_ARMS) and given_papers is None:
         raise SystemExit(f"--arm {arm} needs --papers-file (the given papers are the input).")
@@ -387,6 +410,7 @@ async def run_benchmark_batch(
             continue
 
         q_start_time = time.time()
+        usage_mark = llm_usage_mark()
 
         if arm in DIRECT_ARMS:
             result = await process_direct_question(
@@ -408,6 +432,8 @@ async def run_benchmark_batch(
         if result is not None:
             successful_count += 1
             existing_questions.add(q_text.lower())
+            if usage_out:
+                append_usage_row(usage_out, arm, q_item.get("id", f"Q{idx:02d}"), result.id, time.time() - q_start_time, llm_usage_since(usage_mark))
         else:
             failed_count += 1
 
@@ -501,6 +527,16 @@ def main() -> None:
         action="store_true",
         help="Bỏ qua các câu hỏi đã có sẵn báo cáo trong database.",
     )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Không đọc và không ghi mọi cache câu trả lời (kế hoạch tìm kiếm, xếp hạng lại, dàn ý, cạnh, khung), để mỗi bước LLM được gọi thật; dùng khi đo chi phí.",
+    )
+    parser.add_argument(
+        "--usage-out",
+        default=None,
+        help="Ghi thêm một dòng JSON cho mỗi câu hỏi trả lời được (giây, số lời gọi, token, chi phí); `scripts/run_cost.py` đọc tệp này.",
+    )
 
     args = parser.parse_args()
     if args.search_only:
@@ -520,6 +556,8 @@ def main() -> None:
             arm=args.arm,
             papers_file=args.papers_file,
             extraction_db=args.extraction_db,
+            no_cache=args.no_cache,
+            usage_out=args.usage_out,
         )
     )
 
