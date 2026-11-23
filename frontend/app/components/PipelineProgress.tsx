@@ -2,14 +2,14 @@ import React from "react";
 
 import type { StatusEvent } from "../lib/types";
 
-// The agents of the pipeline in order, with the phase codes of the documentation (glossary, section 2).
+// The steps of the pipeline in order, with the phase.step numbers of the documentation (glossary, section 2).
 const STEPS = [
-  { agent: "SearchAgent", code: "P0", label: "Find papers" },
-  { agent: "UnitAgent", code: "P1", label: "Split abstracts into sentences" },
-  { agent: "FrameAgent", code: "P1b", label: "Read the aspects of the question", optional: true },
-  { agent: "OutlineAgent", code: "P2", label: "Group papers into sections" },
-  { agent: "EdgeAgent", code: "P3", label: "Find relations between papers" },
-  { agent: "WriterAgent", code: "P4", label: "Write with traceable citations" },
+  { agent: "Search", code: "1", label: "Find papers" },
+  { agent: "Segment", code: "2.1", label: "Split abstracts into sentences" },
+  { agent: "Frame", code: "2.2", label: "Read the aspects of the question", optional: true },
+  { agent: "Cluster", code: "3.1", label: "Group papers into sections" },
+  { agent: "Relate", code: "3.2", label: "Find relations between papers" },
+  { agent: "Write", code: "4.1", label: "Write with traceable citations" },
 ];
 
 type StepState = "pending" | "running" | "done";

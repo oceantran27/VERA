@@ -48,9 +48,9 @@ def test_pipeline_logger_full_lifecycle() -> None:
         )
 
         logger.start_pipeline()
-        logger.start_agent("SearchAgent", 1, 5, inputs={"question": question, "limit": 10})
-        logger.log_warning("SearchAgent", "arXiv rate limit warning")
-        logger.end_agent("SearchAgent", 1, 5, outputs={"total_papers": 1}, summary_msg="Collected 1 paper")
+        logger.start_agent("Search", 1, 5, inputs={"question": question, "limit": 10})
+        logger.log_warning("Search", "arXiv rate limit warning")
+        logger.end_agent("Search", 1, 5, outputs={"total_papers": 1}, summary_msg="Collected 1 paper")
 
         paper = Paper(id="p1", title="Title A", abstract="Abstract A", source="arxiv")
         unit = SentenceUnit(
@@ -61,17 +61,17 @@ def test_pipeline_logger_full_lifecycle() -> None:
             parent_end=10,
             text="Abstract A",
         )
-        logger.start_agent("UnitAgent", 2, 5, inputs={"papers_count": 1})
-        logger.end_agent("UnitAgent", 2, 5, outputs={"total_units": 1, "units": [unit]}, summary_msg="Extracted 1 unit")
+        logger.start_agent("Segment", 2, 5, inputs={"papers_count": 1})
+        logger.end_agent("Segment", 2, 5, outputs={"total_units": 1, "units": [unit]}, summary_msg="Extracted 1 unit")
 
-        logger.start_agent("OutlineAgent", 3, 5, inputs={"question": question, "papers_count": 1})
-        logger.end_agent("OutlineAgent", 3, 5, outputs={"sections": 1}, summary_msg="Outline ready")
+        logger.start_agent("Cluster", 3, 5, inputs={"question": question, "papers_count": 1})
+        logger.end_agent("Cluster", 3, 5, outputs={"sections": 1}, summary_msg="Outline ready")
 
-        logger.start_agent("EdgeAgent", 4, 5, inputs={"question": question, "papers_count": 1})
-        logger.end_agent("EdgeAgent", 4, 5, outputs={"edges": 0}, summary_msg="Edges planned")
+        logger.start_agent("Relate", 4, 5, inputs={"question": question, "papers_count": 1})
+        logger.end_agent("Relate", 4, 5, outputs={"edges": 0}, summary_msg="Edges planned")
 
-        logger.start_agent("WriterAgent", 5, 5, inputs={"question": question, "units_count": 1})
-        logger.end_agent("WriterAgent", 5, 5, outputs={"markdown": "Sample draft"}, summary_msg="Draft completed")
+        logger.start_agent("Write", 5, 5, inputs={"question": question, "units_count": 1})
+        logger.end_agent("Write", 5, 5, outputs={"markdown": "Sample draft"}, summary_msg="Draft completed")
 
         report = _make_sample_report(report_id, question)
         logger.end_pipeline(report=report, success=True)
@@ -86,11 +86,11 @@ def test_pipeline_logger_full_lifecycle() -> None:
 
         content = log_file.read_text(encoding="utf-8")
         assert "================================================================================" in content
-        assert "## [1/5] SearchAgent" in content
-        assert "## [2/5] UnitAgent" in content
-        assert "## [3/5] OutlineAgent" in content
-        assert "## [4/5] EdgeAgent" in content
-        assert "## [5/5] WriterAgent" in content
+        assert "## [1/5] Search" in content
+        assert "## [2/5] Segment" in content
+        assert "## [3/5] Cluster" in content
+        assert "## [4/5] Relate" in content
+        assert "## [5/5] Write" in content
         assert "### Input" in content
         assert "### Output" in content
         assert "arXiv rate limit warning" in content
@@ -113,19 +113,19 @@ def test_pipeline_logger_error_capture() -> None:
         )
 
         logger.start_pipeline()
-        logger.start_agent("SearchAgent", 1, 8, inputs={"question": question})
+        logger.start_agent("Search", 1, 8, inputs={"question": question})
 
         try:
             raise RuntimeError("API key invalid or expired")
         except RuntimeError as exc:
-            logger.log_error("SearchAgent", exc)
+            logger.log_error("Search", exc)
             logger.end_pipeline(success=False, error_msg=str(exc))
 
         log_files = list(Path(tmpdir).glob("*.md"))
         assert len(log_files) == 1
         content = log_files[0].read_text(encoding="utf-8")
 
-        assert "SearchAgent Error" in content
+        assert "Search Error" in content
         assert "API key invalid or expired" in content
         assert "RuntimeError" in content
         assert "FAILED" in content

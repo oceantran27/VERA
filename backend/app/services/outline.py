@@ -1,4 +1,4 @@
-"""P2 OutlineAgent: group the papers into outline sections (DEC-ARCH-34).
+"""Cluster step: group the papers into outline sections (DEC-ARCH-34).
 
 Papers are embedded as title plus abstract with the local model, linked to their nearest neighbours and split into
 communities by Louvain (`group_papers`); a repair step joins one-paper groups to their closest group and caps the number

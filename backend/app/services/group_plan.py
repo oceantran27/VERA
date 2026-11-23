@@ -1,5 +1,5 @@
-"""P4 WriterAgent steps (DEC-EVAL-21): the groups of sentence units from at least two papers that share one point come
-from the P3 edges (`edge_plan.py`); code repairs the plan, adds a single-paper sentence for every paper left out, orders
+"""Write step (DEC-EVAL-21): the groups of sentence units from at least two papers that share one point come
+from the Relate edges (`edge_plan.py`); code repairs the plan, adds a single-paper sentence for every paper left out, orders
 the planned sentences under the outline sections and folds the writer's answer back into sections. The writer call and
 the assembly of the markdown live in `pipeline.py` (`write_group_plan_draft`)."""
 

@@ -1,4 +1,4 @@
-"""P0 SearchAgent: find the papers for a question (DEC-ARCH-14, DEC-ARCH-22).
+"""Search step: find the papers for a question (DEC-ARCH-14, DEC-ARCH-22).
 
 `plan_queries` asks a DSPy planner for search queries; `SearchAgent` queries Semantic Scholar and arXiv, removes duplicates,
 orders the candidates by cosine similarity, reranks the top ones with one model call (`rerank_with_llm`) and keeps at most

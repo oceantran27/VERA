@@ -1,4 +1,4 @@
-"""P3 EdgeAgent: relation edges between the papers of one cluster (DEC-ARCH-36, DEC-ARCH-38).
+"""Relate step: relation edges between the papers of one cluster (DEC-ARCH-36, DEC-ARCH-38).
 
 One model call per cluster returns pairs of paper labels, a relation (`conflict`, `builds_on`, `support`, `alternative`)
 and 1 to 4 sentence numbers per paper. The model returns numbers only; `validate_edges` checks every one against the
@@ -18,7 +18,7 @@ from app.llm import complete_text, parse_json_payload
 from app.models import RELATIONS, EdgesDraft, GroupPlanDraft, GroupPlanItemDraft, Outline, Paper, PlanEdge, ReportEdge
 from app.services.group_plan import GENERAL_CONTEXT_HEADING, MAX_PAPERS_PER_GROUP, _group_plan_settings
 
-# Cluster-scoped relation edges for P3 EdgeAgent (DEC-ARCH-36). One LLM call per outline section (a cluster of the
+# Cluster-scoped relation edges for Relate step (DEC-ARCH-36). One LLM call per outline section (a cluster of the
 # paper-similarity graph) returns edges between its papers; code validates them and turns the connected papers into the
 # groups of the group writer. The model returns paper labels, unit numbers (`5l-a`) and a relation name only, so no model
 # text is ever cited. A relation is also the kind of the group it makes (`RELATIONS`, no mapping). The prompt was run once
@@ -28,7 +28,7 @@ EDGE_MAX_PER_PAPER = 2  # edges kept per cluster = this x the papers of the clus
 
 EdgeExtractor = Callable[[str], EdgesDraft]  # finished prompt -> parsed answer; synchronous
 
-# Version of the P3 prompt and output (part of the cache key, so it must not change with the prompt text): the model gives
+# Version of the Relate prompt and output (part of the cache key, so it must not change with the prompt text): the model gives
 # the evidence sentence of each end of an edge (the ends are held as lists of one number; DEC-ARCH-38). The relation-only variant (`5l-b`) was measured and retired (evidence.md 11.7).
 EDGE_PROMPT_VERSION = "5l-a"
 EDGE_MAX_SENTENCES = 4  # sentences kept per end if an answer lists several (`5l-e`, DEC-ARCH-38); the prompt `5l-a` asks for one number per end
@@ -457,7 +457,7 @@ FLAT_POINT_NO_RELATION = "The papers are consecutive in the order in which they 
 
 
 def cluster_planner(point: str = CLUSTER_POINT) -> Callable[[str, list[dict]], GroupPlanDraft]:
-    """Group planner of the `vera-noedges` arm (ablation of P3): no edge call and no LLM. Each outline section with at
+    """Group planner of the `vera-noedges` arm (ablation of Relate): no edge call and no LLM. Each outline section with at
     least 2 papers is one group of kind "other"; a section above `MAX_PAPERS_PER_GROUP` papers is cut into the fewest
     consecutive chunks of near-equal size (card order) that respect the bound. Nothing chooses a sentence without edges,
     so a group carries every unit of its papers. Papers in no section, or alone in one, get a single-paper sentence from

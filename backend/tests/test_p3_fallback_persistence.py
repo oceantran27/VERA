@@ -175,7 +175,7 @@ async def test_pipeline_recovers_gracefully_when_outline_builder_fails():
     assert report is not None
     assert report.outline is None
     # Verify outline warning was registered
-    assert any("OutlineAgent failed" in w for w in report.warnings)
+    assert any("Cluster failed" in w for w in report.warnings)
     # Verify pipeline finished successfully
     assert any(e.event == "done" for e in events)
 

@@ -46,7 +46,7 @@ def test_a_real_run_log_is_split_by_agent_and_the_agents_add_up_to_the_pipeline_
     path = _real_log()
     text = path.read_text(encoding="utf-8")
     agents = parse_log(text)
-    assert "WriterAgent" in agents and all(v["seconds"] >= 0 for v in agents.values())
+    assert "Write" in agents and all(v["seconds"] >= 0 for v in agents.values())
     total_calls, total_prompt, _, total_cost = (float(x) for x in SUMMARY.findall(text)[-1])
     # The agents of a run with no call outside them add up to the pipeline total; the summary block is not read as an agent.
     assert sum(v["calls"] for v in agents.values()) == total_calls
@@ -63,4 +63,4 @@ def test_summary_finds_the_log_of_a_report_and_averages_per_target(tmp_path) -> 
     row = {"arm": "x", "id": "Q01", "report_id": report_id, "seconds": 10.0, "calls": calls, "prompt_tokens": prompt, "completion_tokens": completion, "cost": cost}
     summary = summarise([row, {**row, "seconds": 20.0, "report_id": "no-such-report"}], LOG_DIR)
     assert summary["targets"] == 2 and summary["total"]["seconds"] == 15.0 and summary["logs_found"] >= 1
-    assert "WriterAgent" in summary["agents"] and "total" in render("x", summary)
+    assert "Write" in summary["agents"] and "total" in render("x", summary)

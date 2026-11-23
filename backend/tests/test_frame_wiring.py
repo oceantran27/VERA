@@ -300,7 +300,7 @@ def test_vera_q_runs_the_frame_between_units_and_outline(report, tmp_path, monke
 
     pipeline = _pipeline(report, tmp_path, builder_calls, outline_calls, use_frame=True, frame_builder=frame_builder)
     result, agents = _run(pipeline, report)
-    assert agents == ["SearchAgent", "UnitAgent", "FrameAgent", "OutlineAgent", "EdgeAgent", "WriterAgent"]
+    assert agents == ["Search", "Segment", "Frame", "Cluster", "Relate", "Write"]
     assert outline_calls == [{"aspects": ["topic", "method"]}] and builder_calls == [report.question]
     assert [a.label for a in result.query_frame.aspects] == ["topic", "method"] and result.aspect_matrix
     assert result.presentation is not None and result.writer_diagnostics["frame_prompt_versions"]["a"] == "a0-draft"
@@ -374,7 +374,7 @@ def _matrix_frame(report):
 def test_other_arms_keep_five_agents_and_no_frame(report, tmp_path):
     outline_calls: list = []
     result, agents = _run(_pipeline(report, tmp_path, [], outline_calls), report)
-    assert agents == ["SearchAgent", "UnitAgent", "OutlineAgent", "EdgeAgent", "WriterAgent"]
+    assert agents == ["Search", "Segment", "Cluster", "Relate", "Write"]
     assert outline_calls == [{}] and result.query_frame is None and result.aspect_matrix == [] and result.presentation is None
     assert result.writer_diagnostics["group_writer_prompt_version"] == "v9"
 

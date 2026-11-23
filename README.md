@@ -14,7 +14,7 @@ The interface has three parts: the question and the pipeline progress on the lef
 
 ## Pipeline
 
-Canonical pipeline VERA Core: search (`P0 SearchAgent`) → original sentences as evidence units (`P1 UnitAgent`) → cluster outline: local embeddings, nearest-neighbour graph, Louvain, one naming call (`P2 OutlineAgent`) → relation edges inside each cluster (`P3 EdgeAgent`) → group writer, multi-paper synthesized sentences (`P4 WriterAgent`), with automated structural and multi-source synthesis evaluation. It runs natively in `POST /research` and can be evaluated with `backend/run_benchmark_pipeline.py --arm vera`. Stage status, decisions and the roadmap: [`.claude/docs/plan.md`](.claude/docs/plan.md); algorithms: [`.claude/docs/design.md`](.claude/docs/design.md); code layout: [`.claude/docs/architecture.md`](.claude/docs/architecture.md). Provenance invariant: every evidence unit is tied to its original abstract sentence, and the model returns only paper labels, sentence numbers and relation names for edges, never text that is cited.
+Canonical pipeline VERA Core: search (`Search`) → original sentences as evidence units (`Segment`) → cluster outline: local embeddings, nearest-neighbour graph, Louvain, one naming call (`Cluster`) → relation edges inside each cluster (`Relate`) → group writer, multi-paper synthesized sentences (`Write`), with automated structural and multi-source synthesis evaluation. It runs natively in `POST /research` and can be evaluated with `backend/run_benchmark_pipeline.py --arm vera`. Stage status, decisions and the roadmap: [`.claude/docs/plan.md`](.claude/docs/plan.md); algorithms: [`.claude/docs/design.md`](.claude/docs/design.md); code layout: [`.claude/docs/architecture.md`](.claude/docs/architecture.md). Provenance invariant: every evidence unit is tied to its original abstract sentence, and the model returns only paper labels, sentence numbers and relation names for edges, never text that is cited.
 
 ## Stack
 
@@ -91,7 +91,7 @@ CORS_ORIGINS=http://localhost:3000
 
 ## API
 
-- `POST /research` — body `{question, runtime?}` (`runtime.use_frame: false` skips the query frame, the sixth agent; default from `USE_FRAME`, on); streams SSE events `queued`, `agent_started`, `agent_progress`, `agent_completed`, `done`, `error`
+- `POST /research` — body `{question, runtime?}` (`runtime.use_frame: false` skips the query frame, the sixth step; default from `USE_FRAME`, on); streams SSE events `queued`, `agent_started`, `agent_progress`, `agent_completed`, `done`, `error`
 - `GET /report/{id}` — saved report JSON
 - `GET /reports` — recent report summaries
 - `GET /reports/search?query=...` — semantic search over past reports (keyword fallback if Qdrant is unavailable)

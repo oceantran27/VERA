@@ -1,7 +1,7 @@
 """Data transfer objects between the stages of the pipeline (Pydantic v2); definitions: .claude/docs/glossary.md section 3.
 
-Groups, in pipeline order: `Paper`, `SentenceUnit` (P1); the outline (P2); the edge drafts and edges (P3); the writer output
-(P4); the query frame and the presentation layer (P1b, P5); `ResearchReport`, the saved result of one run; the API
+Groups, in pipeline order: `Paper`, `SentenceUnit` (Segment); the outline (Cluster); the edge drafts and edges (Relate); the writer output
+(Write); the query frame and the presentation layer (Frame, Present); `ResearchReport`, the saved result of one run; the API
 request and response types. Fields added after the first saved reports are optional or normalised by a validator, so every
 older report still loads.
 """
@@ -137,7 +137,7 @@ class RuntimeSettings(BaseModel):
     use_frame: Optional[bool] = None  # True = run the query frame for this request (DEC-ARCH-39)
 
 
-RELATIONS = ("conflict", "builds_on", "support", "alternative")  # P3 relations in priority order (DEC-ARCH-36); also the kind of a planned group
+RELATIONS = ("conflict", "builds_on", "support", "alternative")  # Relate relations in priority order (DEC-ARCH-36); also the kind of a planned group
 GROUP_PLAN_KINDS = RELATIONS + ("other",)  # kinds a planned group may carry; "other" only catches an unknown kind of a legacy planner answer
 GROUP_PLAN_SINGLE = "single"  # kind of a planned sentence about one paper that fits no group
 
@@ -253,7 +253,7 @@ class PlanEdge(BaseModel):
 
 
 class ReportEdge(BaseModel):
-    """A validated P3 relation edge as stored in a report: the outline section (cluster) it was found in, the two papers,
+    """A validated Relate relation edge as stored in a report: the outline section (cluster) it was found in, the two papers,
     the relation and the unit of each paper (`SentenceUnit.unit_id`, unique only together with its paper) that carries
     it. For `builds_on`, `a` is the later work. Built by code from validated edges, never from model text."""
 
@@ -473,7 +473,7 @@ class ResearchReport(BaseModel):
     papers: list[Paper]
     units: list[SentenceUnit] = Field(default_factory=list)
     outline: Optional[Outline] = None
-    edges: list[ReportEdge] = Field(default_factory=list)  # P3 edges kept by code; empty for `vera-noedges` and older reports
+    edges: list[ReportEdge] = Field(default_factory=list)  # Relate edges kept by code; empty for `vera-noedges` and older reports
     synthesis: SynthesisOutput = Field(default_factory=SynthesisOutput)
     query_frame: Optional[QueryFrame] = None  # DEC-ARCH-37; None for reports of the `vera` arm and older reports
     aspect_matrix: list[AspectEvidence] = Field(default_factory=list)

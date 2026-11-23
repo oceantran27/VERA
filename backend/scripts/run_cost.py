@@ -18,6 +18,8 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
+# Step names of runs made before the rename (DEC-ARCH-41): the logs on disk keep them, the summary uses the current ones.
+LEGACY_NAMES = {"SearchAgent": "Search", "UnitAgent": "Segment", "FrameAgent": "Frame", "OutlineAgent": "Cluster", "EdgeAgent": "Relate", "WriterAgent": "Write"}
 AGENT = re.compile(r"^## \[(\d+)/(\d+)\] (\w+)$")
 DURATION = re.compile(r"^- \*\*Duration\*\*: ([\d.]+)s$")
 USAGE = re.compile(r"^- \*\*LLM usage\*\*: (\d+) calls, (\d+) prompt tokens, (\d+) completion tokens, cost ([\d.]+) USD$")
@@ -39,7 +41,7 @@ def parse_log(text: str) -> dict[str, dict[str, float]]:
             continue
         match = AGENT.match(line)
         if match:
-            current = match.group(3)
+            current = LEGACY_NAMES.get(match.group(3), match.group(3))
             agents[current] = {"seconds": 0.0, "calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0}
             continue
         if current is None:
@@ -89,7 +91,7 @@ def render(name: str, summary: dict) -> str:
     rows = [("total", summary["total"])] + list(summary["agents"].items())
     for label, v in rows:
         out.append(f"{label:<14}{v['seconds']:>9.1f}{v['calls']:>7.1f}{v['prompt_tokens']:>10.0f}{v['completion_tokens']:>12.0f}{v['cost']:>10.4f}")
-    silent = [label for label, v in summary["agents"].items() if v["calls"] == 0 and label not in ("SearchAgent", "UnitAgent")]
+    silent = [label for label, v in summary["agents"].items() if v["calls"] == 0 and label not in ("Search", "Segment")]
     if silent:
         out.append(f"note: no LLM call in any row for {', '.join(silent)} (a cached step, or a step without a model)")
     return "\n".join(out)

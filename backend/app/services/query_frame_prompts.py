@@ -2,8 +2,8 @@
 any model call, and a version string is bumped when a prompt changes. Placeholders are `<NAME>` tokens filled by the
 builders below with `str.replace` (the answers are JSON, so `{}` stays literal).
 
-Steps: Q (aspects), Q-merge (join aspects above the cap), A (aspect-evidence matrix), the aspect hint of P2 naming and of
-P4 (text inserted before the STOP CONDITION of `CLUSTER_OUTLINE_PROMPT` and `GROUP_WRITER_PROMPT`, not edits of them), the smoothing and the direct
+Steps: Q (aspects), Q-merge (join aspects above the cap), A (aspect-evidence matrix), the aspect hint of Cluster naming and of
+Write (text inserted before the STOP CONDITION of `CLUSTER_OUTLINE_PROMPT` and `GROUP_WRITER_PROMPT`, not edits of them), the smoothing and the direct
 answer. All answers are checked by code (`query_frame.py`); the model returns labels and numbers, never evidence.
 """
 from __future__ import annotations
@@ -143,7 +143,7 @@ One JSON object and nothing else, one row per aspect, with the aspect label exac
 {"matrix": [{"aspect": "...", "units": [3, 17]}]}
 """
 
-# --- P2 naming and P4 writer: text to add, not edits of the measured prompts ---
+# --- Cluster naming and Write writer: text to add, not edits of the measured prompts ---
 
 ASPECT_NAMING_ADDENDUM = """### 7b. ASPECTS OF THE REQUEST
 The review must address these aspects:

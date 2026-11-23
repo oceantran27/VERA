@@ -1,4 +1,4 @@
-"""P1 UnitAgent: one `SentenceUnit` per original abstract sentence (DEC-ARCH-35). No model call; the unit keeps the parent
+"""Segment step: one `SentenceUnit` per original abstract sentence (DEC-ARCH-35). No model call; the unit keeps the parent
 sentence index and character offsets, so every later citation can be traced to the original text.
 """
 from __future__ import annotations
@@ -19,6 +19,6 @@ def _unit(paper_id: str, sentence: SplitSentence, index: int, text: str) -> Sent
 
 
 def sentences_as_units(paper_id: str, abstract: str) -> list[SentenceUnit]:
-    """P1: One unit per original sentence, preserving 1:1 parent character offsets (DEC-ARCH-35)."""
+    """Segment: One unit per original sentence, preserving 1:1 parent character offsets (DEC-ARCH-35)."""
     return [_unit(paper_id, sentence, 1, sentence.text) for sentence in split_abstract_into_sentences(abstract)]
 
