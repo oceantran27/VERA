@@ -10,6 +10,7 @@ const STEPS = [
   { agent: "Cluster", code: "3.1", label: "Group papers into sections" },
   { agent: "Relate", code: "3.2", label: "Find relations between papers" },
   { agent: "Write", code: "4.1", label: "Write with traceable citations" },
+  { agent: "Present", code: "4.2", label: "Write the smoothed texts and the direct answer", optional: true },
 ];
 
 type StepState = "pending" | "running" | "done";

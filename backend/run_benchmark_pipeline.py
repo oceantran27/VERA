@@ -31,7 +31,7 @@ from app.services.search import PAPER_LIMIT, SearchAgent
 from app.store import SQLiteReportStore
 
 # Pipeline arms: (use_edges, use_outline, use_frame, writer variant). `vera` is the main configuration (six agents, DEC-ARCH-39);
-# `vera-noframe` is the five-agent configuration; the ablations of the edges and the graph exist on both (`vera-noframe-*` were
+# `vera-noframe` is the five-step configuration; the ablations of the edges and the graph exist on both (`vera-noframe-*` were
 # measured first). `vera-noedges` writes with the variant "other-a", written for groups without a given relation and selected and
 # frozen by DEC-EVAL-36; `vera-nograph` keeps the writer `v9`.
 PIPELINE_ARMS = {

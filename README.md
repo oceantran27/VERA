@@ -91,7 +91,7 @@ CORS_ORIGINS=http://localhost:3000
 
 ## API
 
-- `POST /research` — body `{question, runtime?}` (`runtime.use_frame: false` skips the query frame, the sixth step; default from `USE_FRAME`, on); streams SSE events `queued`, `agent_started`, `agent_progress`, `agent_completed`, `done`, `error`
+- `POST /research` — body `{question, runtime?}` (`runtime.use_frame: false` skips `Frame` and `Present`, the two steps added to the five-step core; default from `USE_FRAME`, on); streams SSE events `queued`, `agent_started`, `agent_progress`, `agent_completed`, `done`, `error`
 - `GET /report/{id}` — saved report JSON
 - `GET /reports` — recent report summaries
 - `GET /reports/search?query=...` — semantic search over past reports (keyword fallback if Qdrant is unavailable)

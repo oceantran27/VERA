@@ -1,4 +1,4 @@
-"""The VERA Core pipeline for one question (DEC-ARCH-33): `ResearchPipeline.run` calls the agents in order and reports each
+"""The VERA Core pipeline for one question (DEC-ARCH-33): `ResearchPipeline.run` calls the steps in order and reports each
 step as an SSE event and a log entry.
 
 Besides the orchestration this module holds the Write assembly: `write_group_plan_draft` runs the group writer and
@@ -339,7 +339,7 @@ def _assemble_report(
     report_id: str, question: str, papers: list[Paper], units: list[SentenceUnit], outline: Optional[Outline], edges: list[ReportEdge],
     query_frame: Optional[QueryFrame], aspect_matrix: list[AspectEvidence], draft: RelatedWorkDraft, warnings: list[str],
 ) -> ResearchReport:
-    """Build the saved report from the outputs of the agents. The reference label of a paper is `R{n}` by its position in `papers`
+    """Build the saved report from the outputs of the steps. The reference label of a paper is `R{n}` by its position in `papers`
     (the same numbering the writer used), so the references match the `[Rn]` labels of the text. The presentation layer is
     built by code from the finished report, only when the query frame was run (DEC-ARCH-37)."""
     references = [
@@ -370,7 +370,7 @@ def _assemble_report(
 
 class ResearchPipeline:
     """The VERA Core pipeline for one question (DEC-ARCH-33). The flags select an arm: `use_edges=False` is vera-noedges,
-    `use_outline=False` is vera-nograph, `use_frame=False` is the five-agent configuration vera-noframe. Steps can be replaced for tests and benchmark runs."""
+    `use_outline=False` is vera-nograph, `use_frame=False` is the five-step configuration vera-noframe. Steps can be replaced for tests and benchmark runs."""
 
     def __init__(
         self,
@@ -442,7 +442,7 @@ class ResearchPipeline:
         except Exception as exc:
             text = f"Presentation texts (smoothing, direct answer) failed: {exc}"
             report.warnings.append(text)
-            await _warn(logger, status, report.id, "Write", text)
+            await _warn(logger, status, report.id, "Present", text)
 
     async def _plan_edges(
         self, question: str, papers: list[Paper], units: list[SentenceUnit], outline: Optional[Outline]
@@ -481,8 +481,8 @@ class ResearchPipeline:
     ) -> ResearchReport:
         """Run VERA Core on one question and return the saved report (DEC-ARCH-33).
 
-        Order of the agents: Search step, Segment step, [Frame, arm vera only], Cluster step, Relate step,
-        Write step, then assembly and persistence. Each agent logs its start and end and sends an SSE event
+        Order of the steps: Search, Segment, [Frame, arm vera only], Cluster, Relate,
+        Write, then assembly, Present (arm vera only) and persistence. Each step logs its start and end and sends an SSE event
         (`status`). `current_agent` names the step that was running when an error is raised, for the log.
         """
         logger = PipelineExecutionLogger(
@@ -493,8 +493,8 @@ class ResearchPipeline:
         )
         logger.start_pipeline()
         current_agent = "Pipeline"
-        total = 6 if self.use_frame else 5  # the frame step adds one agent; the numbering of every other arm is unchanged
-        shift = total - 5
+        total = 7 if self.use_frame else 5  # Frame and Present are the two steps of the main configuration; the numbering of every other arm is unchanged
+        shift = 1 if self.use_frame else 0  # Frame comes before Cluster, Relate and Write
         query_frame: Optional[QueryFrame] = None
         aspect_matrix: list[AspectEvidence] = []
 
@@ -638,7 +638,21 @@ class ResearchPipeline:
                 current_agent = "Persistence"
                 report = _assemble_report(report_id, question, papers, units, outline, edges, query_frame, aspect_matrix, draft, warnings)
                 if query_frame:
+                    # --- Present step (arm vera only): smoothing and direct answer, reading aids with no verified claim ---
+                    current_agent = "Present"
+                    await _agent_started(
+                        logger, status, report_id, "Present", total, total, {"edges": len(report.edges)},
+                        "Writing the smoothed texts and the direct answer.",
+                    )
                     await self._add_presentation_texts(report, logger, status)
+                    shown = report.presentation
+                    await _agent_completed(
+                        logger, status, report_id, "Present", total, total,
+                        outputs={"smoothed": len(shown.smoothed) if shown else 0, "direct_answer": bool(shown and shown.direct_answer)},
+                        summary="Presentation texts written",
+                        message="Presentation texts written (reading aids, no citations).",
+                    )
+                    current_agent = "Persistence"
                 try:
                     await self.artifact_store.store_papers(report.id, papers)
                     await self.artifact_store.store_report(report)
