@@ -2,8 +2,7 @@
 
 A seeded random sample of sentences that cite exactly one paper, at most `--per-target` from one target, from the saved
 reports of one arm. Same labels as `handread_sheet.py` (`supported`, `over_attribution`, `connective_only`,
-`unsupported`); the traced original abstract sentences are exact for a single-cited sentence, so `trace_supported`
-(yes/no: do the traced sentences alone support the sentence) is filled on every row. Writes `sheet.csv`, `key.csv`
+`unsupported`). Writes `sheet.csv`, `key.csv`
 and a reading copy `sheet.md` into `--out-dir`.
 
 Usage: PYTHONPATH=. python scripts/single_cited_sample.py --db data/oarw/test_50/vera-q-r1.db --arm vera --questions-file data/oarw/test_50/questions.json --out-dir data/oarw/test_50/handread_single
@@ -50,14 +49,14 @@ def sample(db: str, arm: str, questions_file: str, n: int, seed: int, per_target
     out.mkdir(parents=True, exist_ok=True)
     with open(out / "sheet.csv", "w", newline="", encoding="utf-8") as f, open(out / "key.csv", "w", newline="", encoding="utf-8") as k:
         w, kw = csv.writer(f), csv.writer(k)
-        w.writerow(["row", "sentence", "cited_paper", "traced_sentences", "trace_exact", "label", "trace_supported", "note"])
+        w.writerow(["row", "sentence", "cited_paper", "traced_sentences", "trace_exact", "label", "note"])
         kw.writerow(["row", "arm", "target"])
         for i, r in enumerate(rows, 1):
-            w.writerow([i, r["sentence"], f"{r['label']} {r['title']} :: {r['abstract']}", " | ".join(r["traced"]), "yes", "", "", ""])
+            w.writerow([i, r["sentence"], f"{r['label']} {r['title']} :: {r['abstract']}", " | ".join(r["traced"]), "yes", "", ""])
             kw.writerow([i, arm, r["target"]])
     with open(out / "sheet.md", "w", encoding="utf-8") as m:
         m.write("# Single-cited sentences: blind reading copy\n\nLabels: supported / over_attribution / connective_only / unsupported. "
-                "Fill the label (and trace_supported yes/no) in `sheet.csv`, row by row.\n\n")
+                "Fill the label in `sheet.csv`, row by row.\n\n")
         for i, r in enumerate(rows, 1):
             m.write(f"## Row {i}\n\n**Sentence:** {r['sentence']}\n\n**Traced original sentence(s):** {' | '.join(r['traced']) or '(none)'}\n\n"
                     f"**Cited paper {r['label']}:** {r['title']}\n\n{r['abstract']}\n\n")
