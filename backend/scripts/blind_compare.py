@@ -87,11 +87,11 @@ def cohen_kappa(pairs: list[tuple[str, str]]) -> float:
     return (po - pe) / (1 - pe) if pe < 1 else float("nan")
 
 
-def build(arms: dict[str, str], questions_file: str, retest: int, seed: int, out_dir: str, per_arm: int | None = None, per_target: int = 2) -> dict:
+def build(arms: dict[str, str], questions_file: str, retest: int, seed: int, out_dir: str, per_arm: int | None = None, per_target: int = 2, sample_seed: int | None = None) -> dict:
     from app.store import SQLiteReportStore
 
     wanted = {q["question"] for q in json.load(open(questions_file, encoding="utf-8"))}
-    rng = random.Random(seed)
+    rng = random.Random(seed if sample_seed is None else sample_seed)  # draws the sample
     items: dict[str, dict] = {}
     for arm, path in arms.items():
         store = SQLiteReportStore(path)
@@ -130,6 +130,8 @@ def build(arms: dict[str, str], questions_file: str, retest: int, seed: int, out
                     taken[item["target"]] += 1
                     base.append(item)
                     chosen += 1
+    if sample_seed is not None:  # same sentences as the sheet of `sample_seed`, another order and other repeated rows (several readers)
+        rng = random.Random(seed)
     repeats = rng.sample(base, min(retest, len(base)))
     rows = [(r, None) for r in base] + [(r, True) for r in repeats]
     rng.shuffle(rows)
@@ -329,6 +331,7 @@ def main() -> None:
     b.add_argument("--questions-file", required=True)
     b.add_argument("--retest", type=int, default=30)
     b.add_argument("--seed", type=int, default=1)
+    b.add_argument("--sample-seed", type=int, default=None, help="draw the --per-arm sample with this seed and use --seed only for the order and the repeated rows (the same sentences for several readers)")
     b.add_argument("--out-dir", required=True)
     b.add_argument("--per-arm", type=int, default=None, help="sample this many sentences per arm (default: all)")
     b.add_argument("--per-target", type=int, default=2, help="with --per-arm: at most this many sentences from one target")
@@ -345,7 +348,7 @@ def main() -> None:
     args = ap.parse_args()
     if args.mode == "build":
         arms = dict(spec.split("=", 1) for spec in args.arm)
-        print(build(arms, args.questions_file, args.retest, args.seed, args.out_dir, args.per_arm, args.per_target))
+        print(build(arms, args.questions_file, args.retest, args.seed, args.out_dir, args.per_arm, args.per_target, args.sample_seed))
     elif args.mode == "readings":
         print(json.dumps(analyse_readings(args.dirs, args.a, args.b), indent=2, default=list))
     else:

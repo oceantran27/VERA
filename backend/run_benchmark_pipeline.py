@@ -28,6 +28,7 @@ from app.models import Paper, ReportReference, ResearchReport, SearchResults, St
 from app.services.pipeline import ResearchPipeline
 from app.services.sentence_units import sentences_as_units
 from app.services.search import PAPER_LIMIT, SearchAgent
+from scripts.external_baselines import external_usage_mark, external_usage_since
 from app.store import SQLiteReportStore
 
 # Pipeline arms: (use_edges, use_outline, use_frame, writer variant). `vera` is the main configuration (six agents, DEC-ARCH-39);
@@ -42,9 +43,10 @@ PIPELINE_ARMS = {
     "vera-noframe-noedges": (False, True, False, "v9"),
     "vera-noframe-nograph": (False, False, False, "v9"),
 }
-ARMS = (*PIPELINE_ARMS, "vera-direct", "vera-direct-d2", "vera-direct-d3", "lean-edge", "lean-sent")
+ARMS = (*PIPELINE_ARMS, "vera-direct", "vera-direct-d2", "vera-direct-d3", "litllm", "grasp-lite", "surveygraph-lite", "surveygraph-short", "lean-edge", "lean-sent")
 DIRECT_ARMS = ("vera-direct", "vera-direct-d2", "vera-direct-d3")  # no VERA step at all: one prompt with the question and the papers (needs --papers-file)
 DIRECT_PROMPT_OF_ARM = {"vera-direct": "d1", "vera-direct-d2": "d2", "vera-direct-d3": "d3"}
+BASELINE_ARMS = ("litllm", "grasp-lite", "surveygraph-lite", "surveygraph-short")  # external baselines of DEC-EVAL-38 and DEC-EVAL-39 (scripts/external_baselines.py); need --papers-file
 LEAN_ARMS = ("lean-edge", "lean-sent")  # evidence = original sentences of the given papers (needs --papers-file)
 SEARCH_CHECK_PATH = "app/evaluation/data/benchmark_search_check.json"
 MIN_PAPERS = 10  # design section 7: a question needs at least this many papers with an abstract
@@ -67,6 +69,17 @@ CACHE_PATH_FIELDS = ("search_plan_cache_path", "search_rerank_cache_path", "outl
 def without_caches(settings):
     """Settings with every answer cache switched off (a `None` path is neither read nor written)."""
     return settings.model_copy(update={field: None for field in CACHE_PATH_FIELDS})
+
+
+def combined_usage(usage_mark: int, external_mark: dict) -> dict:
+    """LLM usage of one question: the calls VERA makes (DSPy history) plus the calls the repositories of `grasp-lite` and `surveygraph-lite` make."""
+    usage = llm_usage_since(usage_mark)
+    external = external_usage_since(external_mark)
+    for key in ("calls", "prompt_tokens", "completion_tokens", "cost"):
+        usage[key] += external[key]
+    if "unpriced_models" in external:
+        usage["unpriced_models"] = external["unpriced_models"]
+    return usage
 
 
 def append_usage_row(path: str, arm: str, question_id: str, report_id: str, seconds: float, usage: dict) -> None:
@@ -252,6 +265,46 @@ async def process_direct_question(
     return None
 
 
+async def process_baseline_question(
+    settings,
+    store: SQLiteReportStore,
+    question_item: dict[str, str],
+    papers: list[Paper],
+    current_idx: int,
+    total_count: int,
+    max_retries: int = 1,
+    arm: str = "litllm",
+) -> Optional[ResearchReport]:
+    """Arms `litllm`, `grasp-lite`, `surveygraph-lite` and `surveygraph-short` (DEC-EVAL-38, DEC-EVAL-39): the baseline's text with `[Rk]` labels, saved as a direct-arm report."""
+    from scripts.external_baselines import build_litllm_prompt, numeric_to_r_labels, run_grasp_lite, run_surveygraph_lite, run_surveygraph_short
+
+    q_id = question_item.get("id", f"Q{current_idx:02d}")
+    question = question_item["question"]
+    print(f"\n[{current_idx:02d}/{total_count}] Processing {q_id} ({arm}, {len(papers)} papers)")
+    for attempt in range(1, 2 + max_retries):
+        try:
+            if arm == "litllm":
+                text, dropped = numeric_to_r_labels(await asyncio.to_thread(complete_text, settings, build_litllm_prompt(question, papers)), len(papers))
+                diagnostics = {"dropped_labels": dropped}
+            elif arm == "grasp-lite":
+                text, diagnostics = await run_grasp_lite(settings, question, papers)
+            elif arm == "surveygraph-lite":
+                text, diagnostics = await run_surveygraph_lite(settings, question, papers)
+            else:
+                text, diagnostics = await run_surveygraph_short(settings, question, papers)
+            report = build_direct_report(question, papers, text, arm)
+            report.writer_diagnostics = {"planner": arm, **diagnostics}
+            store.save(report)
+            print(f"  ✓ Success: Saved report {report.id[:8]} to DB.")
+            return report
+        except Exception as exc:
+            print(f"  ✗ Failed attempt {attempt}/{1 + max_retries} for {q_id}: {exc}")
+            if attempt < 1 + max_retries:
+                await asyncio.sleep(3)
+    print(f"  ❌ {q_id} failed. Moving to next question.")
+    return None
+
+
 class BenchmarkProgressLogger:
     """Pretty logger for pipeline progress events during batch execution."""
 
@@ -376,7 +429,7 @@ async def run_benchmark_batch(
     if no_cache:
         print("Caches:             off (every LLM step is called)")
     given_papers = GivenPapersSearch(papers_file) if papers_file else None
-    if (arm in LEAN_ARMS or arm in DIRECT_ARMS) and given_papers is None:
+    if (arm in LEAN_ARMS or arm in DIRECT_ARMS or arm in BASELINE_ARMS) and given_papers is None:
         raise SystemExit(f"--arm {arm} needs --papers-file (the given papers are the input).")
     use_edges, use_outline, use_frame, writer_variant = PIPELINE_ARMS.get(arm, (True, True, False, "v9"))
     pipeline = ResearchPipeline(
@@ -411,11 +464,16 @@ async def run_benchmark_batch(
 
         q_start_time = time.time()
         usage_mark = llm_usage_mark()
+        external_mark = external_usage_mark()
 
         if arm in DIRECT_ARMS:
             result = await process_direct_question(
                 settings, store, q_item, given_papers.papers[q_item["question"]][:PAPER_LIMIT], idx, total, max_retries,
                 DIRECT_PROMPT_OF_ARM[arm],
+            )
+        elif arm in BASELINE_ARMS:
+            result = await process_baseline_question(
+                settings, store, q_item, given_papers.papers[q_item["question"]][:PAPER_LIMIT], idx, total, max_retries, arm
             )
         else:
             result = await process_single_question(
@@ -433,7 +491,7 @@ async def run_benchmark_batch(
             successful_count += 1
             existing_questions.add(q_text.lower())
             if usage_out:
-                append_usage_row(usage_out, arm, q_item.get("id", f"Q{idx:02d}"), result.id, time.time() - q_start_time, llm_usage_since(usage_mark))
+                append_usage_row(usage_out, arm, q_item.get("id", f"Q{idx:02d}"), result.id, time.time() - q_start_time, combined_usage(usage_mark, external_mark))
         else:
             failed_count += 1
 
@@ -481,7 +539,7 @@ def main() -> None:
         "--arm",
         choices=ARMS,
         default="vera",
-        help="vera (mặc định, cấu hình chính sáu agent có khung query, DEC-ARCH-39), vera-noframe (năm agent, không khung), vera-noedges (prompt writer tùy biến cho nhóm không có quan hệ cho trước, DEC-EVAL-36), vera-nograph, vera-noframe-noedges, vera-noframe-nograph, vera-direct (một prompt, không có bước nào của VERA), vera-direct-d3 (một prompt mạnh), hoặc legacy aliases (lean-edge, lean-sent).",
+        help="vera (mặc định, cấu hình chính sáu agent có khung query, DEC-ARCH-39), vera-noframe (năm agent, không khung), vera-noedges (prompt writer tùy biến cho nhóm không có quan hệ cho trước, DEC-EVAL-36), vera-nograph, vera-noframe-noedges, vera-noframe-nograph, vera-direct (một prompt, không có bước nào của VERA), vera-direct-d3 (một prompt mạnh), litllm, grasp-lite, surveygraph-lite và surveygraph-short (baseline ngoài, DEC-EVAL-38, DEC-EVAL-39), hoặc legacy aliases (lean-edge, lean-sent).",
     )
     parser.add_argument(
         "--papers-file",
