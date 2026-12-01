@@ -317,6 +317,14 @@ def analyse_readings(sheet_dirs: list[str], arm_a: str, arm_b: str, seed: int = 
         "each": [_arm_test([(*meta[x], r[x]) for x in sentences], arm_a, arm_b, seed) for r in readings],
         "majority": _arm_test([(*meta[x], l) for x, l in zip(sentences, consensus)], arm_a, arm_b, seed),
     }
+    if m == 3:
+        # leave one judge out: the label of the other two, kept only where they agree (no tie rule is needed)
+        loo = []
+        for i in range(m):
+            a_, b_ = [r for j, r in enumerate(readings) if j != i]
+            kept = [x for x in sentences if a_[x] == b_[x]]
+            loo.append({"left_out": i + 1, "kept": len(kept), "test": _arm_test([(*meta[x], a_[x]) for x in kept], arm_a, arm_b, seed)})
+        result["leave_one_out"] = loo
     for arm in (arm_a, arm_b):
         shares = [t["arms"][arm]["share"] for t in result["each"]]
         result.setdefault("mean_share", {})[arm] = {"mean": sum(shares) / m, "min": min(shares), "max": max(shares)}

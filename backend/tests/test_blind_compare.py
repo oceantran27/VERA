@@ -108,3 +108,6 @@ def test_analyse_readings_on_the_real_frame_sheet(tmp_path):
     # the Wilcoxon p is a Monte-Carlo estimate (200,000 draws, standard error about 0.001), so only its size is compared
     assert res["majority"]["paired"]["wilcoxon_p"] == pytest.approx(single["paired"]["wilcoxon_p"], abs=3e-3)
     assert res["majority"]["rule"] == "not shown"
+    # identical judges: leaving one out keeps every sentence and gives the majority result
+    assert [l["kept"] for l in res["leave_one_out"]] == [504, 504, 504]
+    assert all(l["test"]["arms"] == res["majority"]["arms"] for l in res["leave_one_out"])
