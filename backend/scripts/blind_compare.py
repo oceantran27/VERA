@@ -83,7 +83,7 @@ def cohen_kappa(pairs: list[tuple[str, str]]) -> float:
     n = len(pairs)
     po = sum(a == b for a, b in pairs) / n
     ca, cb = Counter(a for a, _ in pairs), Counter(b for _, b in pairs)
-    pe = sum(ca[x] * cb[x] for x in LABELS) / n / n
+    pe = sum(ca[x] * cb[x] for x in ca) / n / n  # over the labels that occur: the check against AttributionBench is binary
     return (po - pe) / (1 - pe) if pe < 1 else float("nan")
 
 
