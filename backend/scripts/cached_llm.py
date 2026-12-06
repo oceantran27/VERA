@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from app.config import Settings, get_settings
 from app.llm import complete_text, parse_json_payload
+from app.utils.json_cache import read_cache, write_cache
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -41,15 +42,6 @@ def cache_key(model: str, version: str, prompt: str) -> str:
     return hashlib.sha256(f"{model}\n{version}\n{prompt}".encode("utf-8")).hexdigest()
 
 
-def _load(path: Optional[str]) -> dict:
-    if not path or not Path(path).exists():
-        return {}
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except ValueError:  # corrupt cache file: start a fresh one
-        return {}
-
-
 def call_json(
     settings: Settings,
     prompt: str,
@@ -62,7 +54,7 @@ def call_json(
 ) -> tuple[T, bool]:
     """(validated answer, from_cache). `check(answer)` returns an error text, or None when the answer is valid."""
     key = cache_key(settings.llm_model, version, prompt)
-    cache = _load(cache_path)
+    cache = read_cache(cache_path, tolerant=True)
     if key in cache:
         return schema.model_validate(cache[key]["answer"]), True
     if settings.llm_model.startswith(AGENT_PREFIX):
@@ -78,11 +70,7 @@ def call_json(
         if problem is None:
             if cache_path:
                 cache[key] = {"model": settings.llm_model, "prompt_version": version, "answer": answer.model_dump()}
-                target = Path(cache_path)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                temporary = target.with_suffix(".tmp")
-                temporary.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
-                temporary.replace(target)
+                write_cache(cache_path, cache)
             return answer, False
         error = problem
     raise ValueError(f"{version}: no valid answer after {attempts} attempts ({error})")
@@ -103,7 +91,7 @@ def import_answers(jobs_path: str, answers_path: str, cache_path: str, schema: t
         if line.strip():
             job = json.loads(line)
             jobs[job["id"]] = job
-    cache, invalid, unknown, seen = _load(cache_path), [], [], set()
+    cache, invalid, unknown, seen = read_cache(cache_path, tolerant=True), [], [], set()
     for line in Path(answers_path).read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
@@ -124,6 +112,5 @@ def import_answers(jobs_path: str, answers_path: str, cache_path: str, schema: t
             continue
         cache[job["id"]] = {"model": job["model"], "prompt_version": job["version"], "answer": answer.model_dump()}
         seen.add(job["id"])
-    Path(cache_path).parent.mkdir(parents=True, exist_ok=True)
-    Path(cache_path).write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_cache(cache_path, cache)
     return {"imported": len(seen), "invalid": invalid, "unknown": unknown, "still_missing": [i for i in jobs if i not in seen and i not in cache]}

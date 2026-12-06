@@ -24,6 +24,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from app.evaluation.stats import holm
 from scripts.blind_compare import wilcoxon_signed_rank
 from scripts.cached_llm import AgentAnswerMissing, cache_key, call_json, import_answers, script_settings, write_jobs
 from scripts.ref_metrics import load_texts
@@ -115,16 +116,6 @@ def mismatched(texts: dict[str, str]) -> dict[str, str]:
     """The text of the next target (sorted order, wrapping) for every target: the false-positive control."""
     questions = sorted(texts)
     return {q: texts[questions[(i + 1) % len(questions)]] for i, q in enumerate(questions)}
-
-
-def holm(p_values: dict[str, float]) -> dict[str, float]:
-    """Holm-adjusted p values (no scipy needed)."""
-    adjusted, running = {}, 0.0
-    ordered = sorted(p_values.items(), key=lambda kv: kv[1])
-    for rank, (name, p) in enumerate(ordered):
-        running = max(running, min(1.0, (len(ordered) - rank) * p))
-        adjusted[name] = running
-    return adjusted
 
 
 def share(flags: list[bool]) -> float:

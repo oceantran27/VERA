@@ -20,6 +20,7 @@ from typing import Any, Optional
 from scipy.stats import wilcoxon
 
 from app.evaluation.eval_models import ParsedMarkdownReport
+from app.evaluation.stats import holm
 from app.models import ResearchReport
 
 ALPHA = 0.05
@@ -60,17 +61,6 @@ def paired_wilcoxon(a_values: list[float], b_values: list[float]) -> Optional[fl
     if all(x == y for x, y in zip(a_values, b_values)):
         return 1.0
     return float(wilcoxon(b_values, a_values, alternative="two-sided").pvalue)
-
-
-def holm(p_values: dict[str, float]) -> dict[str, float]:
-    """Holm-Bonferroni adjusted p-values (step-down, monotone)."""
-    ordered = sorted(p_values.items(), key=lambda item: item[1])
-    adjusted: dict[str, float] = {}
-    running = 0.0
-    for rank, (name, p) in enumerate(ordered):
-        running = max(running, min(1.0, (len(ordered) - rank) * p))
-        adjusted[name] = running
-    return adjusted
 
 
 def _descriptive(a: dict[str, dict], b: dict[str, dict], metric: str) -> dict[str, Any]:

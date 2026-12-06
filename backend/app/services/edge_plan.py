@@ -10,12 +10,12 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from pathlib import Path
 from typing import Callable, Optional
 
 from app.config import Settings
 from app.llm import complete_text, parse_json_payload
 from app.models import RELATIONS, EdgesDraft, GroupPlanDraft, GroupPlanItemDraft, Outline, Paper, PlanEdge, ReportEdge
+from app.utils.json_cache import read_cache, write_cache
 from app.services.group_plan import GENERAL_CONTEXT_HEADING, MAX_PAPERS_PER_GROUP, _group_plan_settings
 
 # Cluster-scoped relation edges for Relate step (DEC-ARCH-36). One LLM call per outline section (a cluster of the
@@ -404,27 +404,16 @@ def _cache_key(model: str, prompt: str, version: str = EDGE_PROMPT_VERSION) -> s
 
 
 def _load_cached(path: Optional[str], key: str) -> Optional[EdgesDraft]:
-    if not path or not Path(path).exists():
-        return None
-    record = json.loads(Path(path).read_text(encoding="utf-8")).get(key)
+    record = read_cache(path).get(key)
     return EdgesDraft.model_validate(record["draft"]) if record else None
 
 
 def _store_cached(path: Optional[str], key: str, model: str, draft: EdgesDraft, version: str = EDGE_PROMPT_VERSION) -> None:
     if not path:
         return
-    target = Path(path)
-    cache: dict = {}
-    if target.exists():
-        try:
-            cache = json.loads(target.read_text(encoding="utf-8"))
-        except ValueError:  # corrupt cache file: start a fresh one
-            cache = {}
+    cache = read_cache(path, tolerant=True)
     cache[key] = {"model": model, "prompt_version": version, "draft": draft.model_dump()}
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(target.suffix + ".tmp")
-    temporary.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(target)
+    write_cache(path, cache)
 
 
 def report_edges(edge_log: list[dict], int_map: dict[str, str]) -> list[ReportEdge]:

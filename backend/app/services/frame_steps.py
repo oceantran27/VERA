@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path
 from typing import Callable, Optional, Type, TypeVar
 
 from pydantic import BaseModel
@@ -26,6 +25,7 @@ from app.models import (
     SmoothDraft,
     SmoothedItem,
 )
+from app.utils.json_cache import read_cache, write_cache
 from app.services.query_frame import build_frame, build_matrix, build_presentation, frame_faults, matrix_faults, over_cap
 from app.services.query_frame_prompts import (
     A_PROMPT_VERSION,
@@ -57,30 +57,16 @@ def _cache_key(version: str, model: str, prompt: str) -> str:
 
 
 def _load_cached(path: Optional[str], key: str, schema: Type[T]) -> Optional[T]:
-    if not path or not Path(path).exists():
-        return None
-    try:
-        record = json.loads(Path(path).read_text(encoding="utf-8")).get(key)
-    except ValueError:
-        return None
+    record = read_cache(path, tolerant=True).get(key)
     return schema.model_validate(record["draft"]) if record else None
 
 
 def _store_cached(path: Optional[str], key: str, model: str, version: str, draft: BaseModel) -> None:
     if not path:
         return
-    target = Path(path)
-    cache: dict = {}
-    if target.exists():
-        try:
-            cache = json.loads(target.read_text(encoding="utf-8"))
-        except ValueError:  # corrupt cache file: start a fresh one
-            cache = {}
+    cache = read_cache(path, tolerant=True)
     cache[key] = {"model": model, "prompt_version": version, "draft": draft.model_dump()}
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(target.suffix + ".tmp")
-    temporary.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(target)
+    write_cache(path, cache)
 
 
 def _correction(draft: BaseModel, faults: list[str]) -> str:

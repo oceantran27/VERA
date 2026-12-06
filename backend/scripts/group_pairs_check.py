@@ -18,8 +18,9 @@ import itertools
 import json
 import re
 import sqlite3
-from math import comb
 from pathlib import Path
+
+from app.evaluation.stats import fisher_two_sided
 
 SEVERITY = ("supported", "connective_only", "over_attribution", "unsupported")  # tie order of blind_compare.py
 CITED = re.compile(r"\[([^\]]*)\]")
@@ -79,18 +80,6 @@ def sentence_rows(db_path: str, labels: dict[str, list[str]]) -> list[dict]:
             rows.append({"relation": trace["relation"], "papers": len(cited), "pairs": len(pairs), "judged": judged,
                          "label": majority(labels[text])})
     return rows
-
-
-def fisher_two_sided(a: int, b: int, c: int, d: int) -> float:
-    """Fisher's exact test of the 2x2 table [[a, b], [c, d]] (sum of the probabilities not above the observed one)."""
-    total, first_row, first_col = a + b + c + d, a + b, a + c
-
-    def probability(x: int) -> float:
-        return comb(first_col, x) * comb(total - first_col, first_row - x) / comb(total, first_row)
-
-    observed = probability(a)
-    low, high = max(0, first_col - (c + d)), min(first_col, first_row)
-    return sum(p for p in (probability(x) for x in range(low, high + 1)) if p <= observed + 1e-12)
 
 
 def split_complete(rows: list[dict]) -> tuple[list[dict], list[dict]]:

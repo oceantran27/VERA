@@ -10,8 +10,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import os
-from pathlib import Path
 from typing import Awaitable, Callable, Optional
 
 import numpy as np
@@ -25,6 +23,7 @@ from app.models import (
     Paper,
     SentenceUnit,
 )
+from app.utils.json_cache import read_cache, write_cache
 
 from app.services.query_frame_prompts import ASPECT_NAMING_ADDENDUM
 
@@ -39,33 +38,21 @@ def _outline_settings(settings: Settings) -> Settings:
 
 
 def _load_cached_outline(path: Optional[str], key: str) -> Optional[Outline]:
-    if not path or not os.path.exists(path):
-        return None
-    with open(path, "r", encoding="utf-8") as handle:
-        record = json.load(handle).get(key)
+    record = read_cache(path).get(key)
     return Outline.model_validate(record["outline"]) if record else None
 
 
 def _store_cached_outline(path: Optional[str], key: str, question: str, outline: Outline) -> None:
     if not path:
         return
-    target = Path(path)
-    cache: dict = {}
-    if target.exists():
-        try:
-            cache = json.loads(target.read_text(encoding="utf-8"))
-        except ValueError:
-            cache = {}
+    cache = read_cache(path, tolerant=True)
     cache[key] = {
         "question": question,
         "model": outline.model,
         "prompt_version": outline.prompt_version,
         "outline": outline.model_dump(),
     }
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(target.suffix + ".tmp")
-    temporary.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(target)
+    write_cache(path, cache)
 
 
 # --- Algorithmic paper grouping (DEC-ARCH-34; local embeddings + Louvain) -----------------------------

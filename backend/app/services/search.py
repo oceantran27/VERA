@@ -10,11 +10,9 @@ import asyncio
 import hashlib
 import json
 import math
-import os
 import re
 import time
 import xml.etree.ElementTree as ET
-from pathlib import Path
 from typing import TYPE_CHECKING, Awaitable, Callable, Optional
 
 import httpx
@@ -23,6 +21,7 @@ from pydantic import BaseModel
 from app.config import Settings
 from app.llm import complete_text, dspy, dspy_context, parse_json_payload
 from app.models import Paper, QueryPlan, SearchResults
+from app.utils.json_cache import read_cache, write_cache
 
 if TYPE_CHECKING:
     from app.embeddings import EmbeddingService
@@ -167,30 +166,21 @@ def _plan_cache_key(question: str, model: str) -> str:
 
 
 def _load_cached_plan(path: Optional[str], key: str) -> Optional[QueryPlan]:
-    if not path or not os.path.exists(path):
-        return None
-    with open(path, "r", encoding="utf-8") as handle:
-        record = json.load(handle).get(key)
+    record = read_cache(path).get(key)
     return QueryPlan.model_validate(record["plan"]) if record else None
 
 
 def _store_cached_plan(path: Optional[str], key: str, question: str, model: str, plan: QueryPlan) -> None:
     if not path:
         return
-    target = Path(path)
-    cache: dict = {}
-    if target.exists():
-        cache = json.loads(target.read_text(encoding="utf-8"))
+    cache = read_cache(path)
     cache[key] = {
         "question": question,
         "model": model,
         "prompt_version": PLANNER_PROMPT_VERSION,
         "plan": plan.model_dump(),
     }
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(target.suffix + ".tmp")
-    temporary.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(target)
+    write_cache(path, cache)
 
 
 def _cosine(a: list[float], b: list[float]) -> float:
@@ -256,33 +246,21 @@ def _rerank_cache_key(model: str, question: str, papers: list[Paper]) -> str:
 
 
 def _load_cached_ranking(path: Optional[str], key: str) -> Optional[list[str]]:
-    if not path or not os.path.exists(path):
-        return None
-    with open(path, "r", encoding="utf-8") as handle:
-        record = json.load(handle).get(key)
+    record = read_cache(path).get(key)
     return [str(paper_id) for paper_id in record["ranking"]] if record else None
 
 
 def _store_cached_ranking(path: Optional[str], key: str, model: str, question: str, ranking: list[str]) -> None:
     if not path:
         return
-    target = Path(path)
-    cache: dict = {}
-    if target.exists():
-        try:
-            cache = json.loads(target.read_text(encoding="utf-8"))
-        except ValueError:  # corrupt cache file: start a fresh one
-            cache = {}
+    cache = read_cache(path, tolerant=True)
     cache[key] = {
         "question": question,
         "model": model,
         "prompt_version": RERANK_PROMPT_VERSION,
         "ranking": ranking,
     }
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(target.suffix + ".tmp")
-    temporary.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(target)
+    write_cache(path, cache)
 
 
 class SearchAgent:

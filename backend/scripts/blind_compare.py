@@ -19,6 +19,7 @@ from collections import Counter, defaultdict
 from math import comb
 from pathlib import Path
 
+from app.evaluation.stats import fisher_two_sided
 from scripts.handread_sheet import cited_sentences, traced_sources
 
 LABELS = ("supported", "over_attribution", "connective_only", "unsupported")
@@ -45,16 +46,6 @@ def clopper_pearson(k: int, n: int) -> tuple[float, float]:
     lower = solve(lambda p: 1 - cdf(k - 1, p) < 0.025) if k else 0.0
     upper = solve(lambda p: cdf(k, p) > 0.025) if k < n else 1.0
     return lower, upper
-
-
-def fisher_two_sided(a: int, b: int, c: int, d: int) -> float:
-    r1, c1, n = a + b, a + c, a + b + c + d
-
-    def pmf(x: int) -> float:
-        return comb(c1, x) * comb(n - c1, r1 - x) / comb(n, r1)
-
-    p0 = pmf(a)
-    return sum(pmf(x) for x in range(max(0, r1 + c1 - n), min(r1, c1) + 1) if pmf(x) <= p0 * (1 + 1e-9))
 
 
 def wilcoxon_signed_rank(diffs: list[float], samples: int = 200_000, seed: int = 1) -> float:
