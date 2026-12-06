@@ -17,9 +17,6 @@ backend/data/
 logs/
 backend/logs/
 paper/
-.claude/settings.local.json
-Claude outputs/
-**/Claude outputs/
 backend/app/evaluation/data/*
 **/evaluation/data/*
 # keep the central 45 CS/AI benchmark questions under version control
@@ -49,4 +46,3 @@ data/related_work_papers/
 cloned_repos/
 
 *.tsbuildinfo
-.claude/launch.json

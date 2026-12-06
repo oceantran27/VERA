@@ -1,5 +1,5 @@
 """Splits an abstract into sentences for Segment, keeping the exact character offsets of each sentence in the original text
-(1:1 provenance, CLAUDE.md invariants). Not the splitter of generated text: see sentence_tokenizer.py, which has different rules.
+(1:1 provenance). Not the splitter of generated text: see sentence_tokenizer.py, which has different rules.
 """
 from __future__ import annotations
 

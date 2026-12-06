@@ -4,8 +4,6 @@ VERA is an evidence-based scientific literature discovery, synthesis, and citati
 
 VERA is a graduation-thesis project that proposes a research method; the frontend exists only to make demos easier. It is built on a FastAPI + SSE + Next.js architecture. Its core is a two-tier paper graph (`Module-EGS`, the VERA Core pipeline) that keeps every citation traceable to an original abstract sentence. Contribution = combining published techniques (embedding clusters, GRASP/SurveyGraph-style relation edges, group-wise sentence writing with a trace to the original sentence) and measuring it on OARelatedWork.
 
-> Plans, decisions and nomenclature: [`.claude/docs/plan.md`](.claude/docs/plan.md) and [`.claude/docs/glossary.md`](.claude/docs/glossary.md). Contributor/agent guidance: [`CLAUDE.md`](CLAUDE.md).
-
 ## Screenshots
 
 ![Home](./assets/home.jpg)
@@ -14,7 +12,7 @@ The interface has three parts: the question and the pipeline progress on the lef
 
 ## Pipeline
 
-Canonical pipeline VERA Core: search (`Search`) → original sentences as evidence units (`Segment`) → cluster outline: local embeddings, nearest-neighbour graph, Louvain, one naming call (`Cluster`) → relation edges inside each cluster (`Relate`) → group writer, multi-paper synthesized sentences (`Write`), with automated structural and multi-source synthesis evaluation. It runs natively in `POST /research` and can be evaluated with `backend/run_benchmark_pipeline.py --arm vera`. Stage status, decisions and the roadmap: [`.claude/docs/plan.md`](.claude/docs/plan.md); algorithms: [`.claude/docs/design.md`](.claude/docs/design.md); code layout: [`.claude/docs/architecture.md`](.claude/docs/architecture.md). Provenance invariant: every evidence unit is tied to its original abstract sentence, and the model returns only paper labels, sentence numbers and relation names for edges, never text that is cited.
+Canonical pipeline VERA Core: search (`Search`) → original sentences as evidence units (`Segment`) → cluster outline: local embeddings, nearest-neighbour graph, Louvain, one naming call (`Cluster`) → relation edges inside each cluster (`Relate`) → group writer, multi-paper synthesized sentences (`Write`), with automated structural and multi-source synthesis evaluation. It runs natively in `POST /research` and can be evaluated with `backend/run_benchmark_pipeline.py --arm vera`. Provenance invariant: every evidence unit is tied to its original abstract sentence, and the model returns only paper labels, sentence numbers and relation names for edges, never text that is cited.
 
 ## Stack
 
@@ -104,7 +102,7 @@ cd backend && python -m pytest      # collection takes about a minute
 cd frontend && npm test
 ```
 
-`make test` runs both (`make test-backend PYTHON=py -3.11` on Windows; otherwise run the commands above). Use Python 3.11: newer Python versions cannot resolve `requirements.txt` (numpy < 2). Offline evaluation tools are not part of the request path: `backend/eval_report.py` scores one saved report; `backend/run_benchmark_pipeline.py` runs the 45 benchmark questions per arm (`--arm`, `--search-only`); `python -m app.evaluation.eval_runner` scores an arm and `python -m app.evaluation.eval_compare` compares two; the main pipeline runs on OARelatedWork (`--arm vera --papers-file ...`, `scripts/oarw_prepare.py`) and its sentences are checked by a blind hand-read (`scripts/handread_sheet.py`). Evaluation scoring is deterministic and local; the protocol is in [`design.md`](.claude/docs/design.md) §7.
+`make test` runs both (`make test-backend PYTHON=py -3.11` on Windows; otherwise run the commands above). Use Python 3.11: newer Python versions cannot resolve `requirements.txt` (numpy < 2). Offline evaluation tools are not part of the request path: `backend/eval_report.py` scores one saved report; `backend/run_benchmark_pipeline.py` runs the 45 benchmark questions per arm (`--arm`, `--search-only`); `python -m app.evaluation.eval_runner` scores an arm and `python -m app.evaluation.eval_compare` compares two; the main pipeline runs on OARelatedWork (`--arm vera --papers-file ...`, `scripts/oarw_prepare.py`) and its sentences are checked by a blind hand-read (`scripts/handread_sheet.py`). Evaluation scoring is deterministic and local.
 
 ## Troubleshooting
 
@@ -121,8 +119,7 @@ vera/
   frontend/       app/, tests/
   assets/         README screenshots
   data/           local data (e.g. related_work_papers/, git-ignored)
-  .claude/        docs, rules, skills
-  docker-compose.yml, Makefile, CLAUDE.md, LICENSE
+  docker-compose.yml, Makefile, LICENSE
 ```
 
 ## License

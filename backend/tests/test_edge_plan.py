@@ -24,13 +24,13 @@ from app.services.group_plan import MAX_PAPERS_PER_GROUP, build_unit_cards, plan
 from app.services.outline import build_cluster_outline
 from app.services.sentence_units import sentences_as_units
 
-# Real input only (CLAUDE.md §4): the paper sets are the cited papers of the OARelatedWork dev targets, the clusters come
+# Real input only: the paper sets are the cited papers of the OARelatedWork dev targets, the clusters come
 # from the real grouping (`build_cluster_outline` with its deterministic fallback names, so no LLM call), the sentences
 # from `sentences_as_units`, the cards from `build_unit_cards`. There is no real LLM answer of the edge step yet (the
 # prompt is a draft the author tunes before the first paid run), so the edge drafts below are built from these real
 # sentences to test the checker and the grouping; replace them by cached real answers after the first dev run.
 _OARW = Path(__file__).resolve().parents[1] / "data" / "oarw"
-# The dev set when present, else the test split (the real input of the lean-edge runs, CLAUDE.md §4).
+# The dev set when present, else the test split (the real input of the edge runs).
 PAPERS_FILE = next((p for p in (_OARW / "sample" / "papers.json", _OARW / "test" / "papers.json") if p.exists()), _OARW / "sample" / "papers.json")
 
 pytestmark = pytest.mark.skipif(not PAPERS_FILE.exists(), reason="data/oarw/sample/papers.json and data/oarw/test/papers.json are not available")

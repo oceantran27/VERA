@@ -4,7 +4,7 @@
 - `complete_text` is the single call used by every plain-prompt step (Cluster naming, Relate edges, Write, Frame, Present).
 - `dspy_context` configures DSPy, which only the search planner of Search uses.
 - `parse_json_payload` turns a model answer into a validated Pydantic object: it strips code fences, takes the outermost
-  JSON span, falls back to the last block, then to a repair of broken JSON (CLAUDE.md, invariant "JSON from LLM").
+  JSON span, falls back to the last block, then to a repair of broken JSON.
 """
 from __future__ import annotations
 

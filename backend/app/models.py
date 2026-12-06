@@ -1,4 +1,4 @@
-"""Data transfer objects between the stages of the pipeline (Pydantic v2); definitions: .claude/docs/glossary.md section 3.
+"""Data transfer objects between the stages of the pipeline (Pydantic v2).
 
 Groups, in pipeline order: `Paper`, `SentenceUnit` (Segment); the outline (Cluster); the edge drafts and edges (Relate); the writer output
 (Write); the query frame and the presentation layer (Frame, Present); `ResearchReport`, the saved result of one run; the API
