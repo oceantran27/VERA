@@ -306,6 +306,8 @@ def validate_edges(
             if years.get(a_paper) is not None and years.get(b_paper) is not None and years[a_paper] < years[b_paper]:
                 warnings.append(f"Edge {position}: builds_on points to a later paper; dropped.")
                 continue
+        # Symmetric relations are stored with the paper that comes first in the cluster's label order, so the same pair
+        # gives the same edge whatever order the model wrote it in. `builds_on` keeps the model's direction: its first paper builds on the second.
         elif label_rank[a_label] > label_rank[b_label]:
             a_paper, b_paper, a_units, b_units = b_paper, a_paper, b_units, a_units
         pair = frozenset((a_paper, b_paper))
@@ -349,6 +351,8 @@ def edges_to_group_draft(
 
     for relation in RELATIONS:
         chosen = [edge for edge in edges if edge.relation == relation]
+        # `conflict` and `builds_on` are not transitive: merging A-B and B-C would claim a relation between A and C that
+        # no edge states. Each such edge therefore stays a group of its own.
         if relation in EDGE_PAIR_RELATIONS:
             for edge in chosen:
                 items.append(GroupPlanItemDraft(kind=relation, point=EDGE_POINT[relation], unit_ids=group_units([edge])))

@@ -352,6 +352,8 @@ def build_unit_cards(
     """Per-paper cards the planner and the writer both read. Unit numbers 1..M are global; they map back to the unit
     id (`int_map`, ids repeat across papers) and to the paper (`paper_of_number`). A paper without units has no card."""
 
+    # Numbers run 1..M over all papers in card order, so one number always names one unit. The model sees these numbers,
+    # never the unit ids: the ids repeat across papers, and the map `int_map` turns a number back into its id.
     by_paper: dict[str, list[SentenceUnit]] = {}
     for unit in units:
         by_paper.setdefault(unit.paper_id, []).append(unit)
@@ -400,6 +402,8 @@ def repair_group_plan(
     MAX_PAPERS_PER_GROUP papers is kept with a warning. Papers inside an item follow `paper_rank`."""
 
     warnings: list[str] = []
+    # The first group that claims a unit keeps it: a sentence is evidence for one group only. The order is the model's
+    # answer, so which group wins is decided by the position of the group, never by its text.
     used_units: set[int] = set()
     groups_of_paper: Counter = Counter()
     items: list[GroupPlanItem] = []
