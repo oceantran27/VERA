@@ -471,6 +471,194 @@ class ResearchPipeline:
                 edges = report_edges(edge_log, int_map)
         return planner, edge_log, edges
 
+    async def _search_step(
+        self, report_id: str, question: str, status: StatusCallback, logger: PipelineExecutionLogger, total: int,
+    ) -> tuple[list[Paper], list[str]]:
+        """Search: find and deduplicate the papers. Returns the papers and the warnings of the step."""
+        await _agent_started(logger, status, report_id, "Search", 1, total, {"question": question, "limit": PAPER_LIMIT}, "Searching Semantic Scholar and arXiv.")
+        search_results: SearchResults = await self.search_agent.run(question, limit=PAPER_LIMIT)
+        papers = search_results.papers
+        query_plan = search_results.query_plan
+        if query_plan is not None:
+            await status(
+                StatusEvent(
+                    event="agent_progress",
+                    agent="Search",
+                    message="Search queries: " + " | ".join(query_plan.queries),
+                    report_id=report_id,
+                    data={"query_plan": query_plan.model_dump()},
+                )
+            )
+        for warning in search_results.warnings:
+            await _warn(logger, status, report_id, "Search", warning)
+        await _agent_completed(
+            logger, status, report_id, "Search", 1, total,
+            outputs={"total_papers": len(papers), "papers": papers},
+            summary=f"Collected {len(papers)} unique papers",
+            message=f"Collected {len(papers)} unique papers.",
+            data={"paper_count": len(papers), "warnings": search_results.warnings},
+        )
+        return papers, list(search_results.warnings)
+
+    async def _segment_step(
+        self, report_id: str, papers: list[Paper], saved_extraction: Optional[tuple[list[SentenceUnit], Any]],
+        status: StatusCallback, logger: PipelineExecutionLogger, total: int,
+    ) -> list[SentenceUnit]:
+        """Segment: one evidence unit per original abstract sentence (no LLM). The benchmark arms may pass saved units instead."""
+        await _agent_started(logger, status, report_id, "Segment", 2, total, {"papers_count": len(papers)}, "Extracting evidence units directly from abstract sentences.")
+        if saved_extraction is not None:
+            units = list(saved_extraction[0])
+        else:
+            units = [unit for paper in papers for unit in sentences_as_units(paper.id, paper.abstract or "")]
+        await _agent_completed(
+            logger, status, report_id, "Segment", 2, total,
+            outputs={"total_units": len(units), "units": units},
+            summary=f"Extracted {len(units)} units from {len(papers)} papers",
+            message=f"Extracted {len(units)} sentence units across {len(papers)} papers.",
+        )
+        return units
+
+    async def _frame_step(
+        self, report_id: str, question: str, papers: list[Paper], units: list[SentenceUnit], warnings: list[str],
+        status: StatusCallback, logger: PipelineExecutionLogger, number: int, total: int,
+    ) -> tuple[QueryFrame, list[AspectEvidence]]:
+        """Frame (arm vera only): the aspects of the query and the aspect-evidence matrix. Frame warnings are added to `warnings`."""
+        await _agent_started(
+            logger, status, report_id, "Frame", number, total, {"question": question, "units_count": len(units)},
+            "Extracting the aspects of the query and linking them to abstract sentences.",
+        )
+        query_frame, aspect_matrix = await asyncio.to_thread(self.frame_builder, question, units, papers, self.settings)
+        for frame_warning in query_frame.warnings:
+            warnings.append(frame_warning)
+            logger.log_warning("Frame", frame_warning)
+        not_found = [row.aspect for row in aspect_matrix if not row.found]
+        aspect_labels = [a.label for a in query_frame.aspects]
+        await _agent_completed(
+            logger, status, report_id, "Frame", number, total,
+            outputs={"aspects": aspect_labels, "not_found": not_found},
+            summary=f"{len(query_frame.aspects)} aspects, {len(not_found)} not found in the abstracts",
+            message=f"{len(query_frame.aspects)} aspects; {len(not_found)} not stated in the abstracts.",
+            data={"aspects": aspect_labels, "not_found": not_found},
+        )
+        return query_frame, aspect_matrix
+
+    async def _cluster_step(
+        self, report_id: str, question: str, papers: list[Paper], units: list[SentenceUnit], query_frame: Optional[QueryFrame],
+        warnings: list[str], status: StatusCallback, logger: PipelineExecutionLogger, number: int, total: int,
+    ) -> Optional[Outline]:
+        """Cluster: Louvain clusters of the papers, named by one LLM call. Returns None when the outline fails (a warning)."""
+        await _agent_started(
+            logger, status, report_id, "Cluster", number, total, {"question": question, "papers_count": len(papers)},
+            "Grouping papers into outline sections via community detection.",
+        )
+        outline = await self._build_outline(question, papers, units, query_frame, warnings, logger)
+        await _agent_completed(
+            logger, status, report_id, "Cluster", number, total,
+            outputs={"outline": outline},
+            summary=f"Outline with {len(outline.sections)} sections" if outline else "Outline unavailable",
+            message=f"Outline with {len(outline.sections)} sections." if outline else "Outline unavailable.",
+            data=outline.diagnostics if outline else {},
+        )
+        return outline
+
+    async def _relate_step(
+        self, report_id: str, question: str, papers: list[Paper], units: list[SentenceUnit], outline: Optional[Outline],
+        status: StatusCallback, logger: PipelineExecutionLogger, number: int, total: int,
+    ) -> tuple[Optional[GroupPlanner], list[dict], list[ReportEdge]]:
+        """Relate: relation edges inside each cluster. The arms without edges or without outline skip the model calls."""
+        await _agent_started(
+            logger, status, report_id, "Relate", number, total,
+            {"question": question, "papers_count": len(papers), "outline_sections": len(outline.sections) if outline else 0},
+            "Discovering cross-paper relation edges within outline clusters.",
+        )
+        planner, edge_log, edges = await self._plan_edges(question, papers, units, outline)
+        edges_found = sum(record["edges"] for record in edge_log if record["section"] is not None)
+        clusters_called = sum(record["section"] is not None for record in edge_log)
+        await _agent_completed(
+            logger, status, report_id, "Relate", number, total,
+            outputs={"edge_log": edge_log},
+            summary=f"{edges_found} edges kept over {clusters_called} clusters" if self.use_edges else ("Outline and edges skipped (vera-nograph)" if not self.use_outline else "Edge discovery skipped (vera-noedges)"),
+            message=f"Relation edges: {edges_found} kept over {clusters_called} clusters." if self.use_edges else ("Outline and edge discovery skipped: papers are cut into chunks." if not self.use_outline else "Edge discovery skipped: each cluster is one group."),
+            data={"edge_plan": edge_log},
+        )
+        return planner, edge_log, edges
+
+    async def _write_step(
+        self, report_id: str, question: str, papers: list[Paper], units: list[SentenceUnit], outline: Optional[Outline],
+        planner: Optional[GroupPlanner], edge_log: list[dict], query_frame: Optional[QueryFrame], aspect_matrix: list[AspectEvidence],
+        warnings: list[str], status: StatusCallback, logger: PipelineExecutionLogger, number: int, total: int,
+    ) -> RelatedWorkDraft:
+        """Write: one sentence per group, every claim traced to its units. Citation flags are added to `warnings`."""
+        await _agent_started(
+            logger, status, report_id, "Write", number, total,
+            {"question": question, "units_count": len(units), "papers_count": len(papers)},
+            "Synthesizing multi-paper related work section.",
+        )
+        draft: RelatedWorkDraft = await asyncio.to_thread(
+            self.group_plan_writer,
+            question,
+            outline,
+            papers,
+            units,
+            settings=self.settings,
+            planner=planner,
+            edge_log=edge_log,
+            **({"matrix": aspect_matrix} if query_frame else {}),
+            **({"writer_variant": self.writer_variant} if self.writer_variant != "v9" else {}),
+        )
+        if query_frame:
+            draft.diagnostics["frame_prompt_versions"] = {"q": query_frame.prompt_version, "a": A_PROMPT_VERSION}
+        if not self.use_outline:
+            draft.diagnostics["planner"] = "flat-groups"  # marks the vera-nograph arm in the saved report
+        elif not self.use_edges:
+            draft.diagnostics["planner"] = "cluster-groups"  # marks the vera-noedges arm in the saved report
+        for flag in draft.citation_flags:
+            warnings.append(flag)
+            await _warn(logger, status, report_id, "Write", flag)
+        await _agent_completed(
+            logger, status, report_id, "Write", number, total,
+            outputs={"markdown": draft.markdown, "citation_flags": draft.citation_flags, "diagnostics": draft.diagnostics},
+            summary="Related work draft completed",
+            message="Related work draft completed.",
+        )
+        return draft
+
+    async def _present_step(
+        self, report: ResearchReport, status: StatusCallback, logger: PipelineExecutionLogger, total: int,
+    ) -> None:
+        """Present (arm vera only): smoothing and direct answer, reading aids with no verified claim (DEC-ARCH-37, DEC-ARCH-39)."""
+        await _agent_started(
+            logger, status, report.id, "Present", total, total, {"edges": len(report.edges)},
+            "Writing the smoothed texts and the direct answer.",
+        )
+        await self._add_presentation_texts(report, logger, status)
+        shown = report.presentation
+        await _agent_completed(
+            logger, status, report.id, "Present", total, total,
+            outputs={"smoothed": len(shown.smoothed) if shown else 0, "direct_answer": bool(shown and shown.direct_answer)},
+            summary="Presentation texts written",
+            message="Presentation texts written (reading aids, no citations).",
+        )
+
+    async def _persist(
+        self, report: ResearchReport, papers: list[Paper], warnings: list[str], status: StatusCallback, logger: PipelineExecutionLogger,
+    ) -> None:
+        """Persistence: the vector store is optional (a failure is a warning); the SQLite report is the result of the run (a failure is raised)."""
+        try:
+            await self.artifact_store.store_papers(report.id, papers)
+            await self.artifact_store.store_report(report)
+        except Exception as exc:
+            persistence_warn = f"Artifact persistence warning: {exc}"
+            warnings.append(persistence_warn)
+            await _warn(logger, status, report.id, "QdrantArtifactStore", persistence_warn)
+
+        if self.report_store is not None:
+            try:
+                self.report_store.save(report)
+            except Exception as exc:
+                logger.log_error("SQLiteReportStore", exc)
+                raise
+
     async def run(
         self,
         report_id: str,
@@ -502,171 +690,36 @@ class ResearchPipeline:
             with dspy_context(self.settings):
                 await status(StatusEvent(event="queued", message="Research request accepted.", report_id=report_id))
 
-                # --- Search step: find and deduplicate the papers ---
                 current_agent = "Search"
-                await _agent_started(logger, status, report_id, "Search", 1, total, {"question": question, "limit": PAPER_LIMIT}, "Searching Semantic Scholar and arXiv.")
-                search_results: SearchResults = await self.search_agent.run(question, limit=PAPER_LIMIT)
-                papers = search_results.papers
-                warnings = list(search_results.warnings)
-                query_plan = search_results.query_plan
-                if query_plan is not None:
-                    await status(
-                        StatusEvent(
-                            event="agent_progress",
-                            agent="Search",
-                            message="Search queries: " + " | ".join(query_plan.queries),
-                            report_id=report_id,
-                            data={"query_plan": query_plan.model_dump()},
-                        )
-                    )
-                for warning in search_results.warnings:
-                    await _warn(logger, status, report_id, "Search", warning)
-                await _agent_completed(
-                    logger, status, report_id, "Search", 1, total,
-                    outputs={"total_papers": len(papers), "papers": papers},
-                    summary=f"Collected {len(papers)} unique papers",
-                    message=f"Collected {len(papers)} unique papers.",
-                    data={"paper_count": len(papers), "warnings": search_results.warnings},
-                )
-
-                # --- Segment step: one evidence unit per original abstract sentence (no LLM) ---
+                papers, warnings = await self._search_step(report_id, question, status, logger, total)
                 current_agent = "Segment"
-                await _agent_started(logger, status, report_id, "Segment", 2, total, {"papers_count": len(papers)}, "Extracting evidence units directly from abstract sentences.")
-                if saved_extraction is not None:
-                    units = list(saved_extraction[0])
-                else:
-                    units = [unit for paper in papers for unit in sentences_as_units(paper.id, paper.abstract or "")]
-                await _agent_completed(
-                    logger, status, report_id, "Segment", 2, total,
-                    outputs={"total_units": len(units), "units": units},
-                    summary=f"Extracted {len(units)} units from {len(papers)} papers",
-                    message=f"Extracted {len(units)} sentence units across {len(papers)} papers.",
-                )
-
-                # --- Frame step (arm vera only): aspects of the query and the aspect-evidence matrix ---
+                units = await self._segment_step(report_id, papers, saved_extraction, status, logger, total)
                 if self.use_frame:
                     current_agent = "Frame"
-                    await _agent_started(
-                        logger, status, report_id, "Frame", 3, total, {"question": question, "units_count": len(units)},
-                        "Extracting the aspects of the query and linking them to abstract sentences.",
-                    )
-                    query_frame, aspect_matrix = await asyncio.to_thread(self.frame_builder, question, units, papers, self.settings)
-                    for frame_warning in query_frame.warnings:
-                        warnings.append(frame_warning)
-                        logger.log_warning("Frame", frame_warning)
-                    not_found = [row.aspect for row in aspect_matrix if not row.found]
-                    aspect_labels = [a.label for a in query_frame.aspects]
-                    await _agent_completed(
-                        logger, status, report_id, "Frame", 3, total,
-                        outputs={"aspects": aspect_labels, "not_found": not_found},
-                        summary=f"{len(query_frame.aspects)} aspects, {len(not_found)} not found in the abstracts",
-                        message=f"{len(query_frame.aspects)} aspects; {len(not_found)} not stated in the abstracts.",
-                        data={"aspects": aspect_labels, "not_found": not_found},
-                    )
-
-                # --- Cluster step: Louvain clusters of the papers, named by one LLM call ---
+                    query_frame, aspect_matrix = await self._frame_step(report_id, question, papers, units, warnings, status, logger, 3, total)
                 outline: Optional[Outline] = None
                 if self.outline_builder is not None:
                     current_agent = "Cluster"
-                    await _agent_started(
-                        logger, status, report_id, "Cluster", 3 + shift, total, {"question": question, "papers_count": len(papers)},
-                        "Grouping papers into outline sections via community detection.",
+                    outline = await self._cluster_step(
+                        report_id, question, papers, units, query_frame, warnings, status, logger, 3 + shift, total,
                     )
-                    outline = await self._build_outline(question, papers, units, query_frame, warnings, logger)
-                    await _agent_completed(
-                        logger, status, report_id, "Cluster", 3 + shift, total,
-                        outputs={"outline": outline},
-                        summary=f"Outline with {len(outline.sections)} sections" if outline else "Outline unavailable",
-                        message=f"Outline with {len(outline.sections)} sections." if outline else "Outline unavailable.",
-                        data=outline.diagnostics if outline else {},
-                    )
-
-                # --- Relate step: relation edges inside each cluster (skipped in the arms without edges or without outline) ---
                 current_agent = "Relate"
-                await _agent_started(
-                    logger, status, report_id, "Relate", 4 + shift, total,
-                    {"question": question, "papers_count": len(papers), "outline_sections": len(outline.sections) if outline else 0},
-                    "Discovering cross-paper relation edges within outline clusters.",
+                planner, edge_log, edges = await self._relate_step(
+                    report_id, question, papers, units, outline, status, logger, 4 + shift, total,
                 )
-                planner, edge_log, edges = await self._plan_edges(question, papers, units, outline)
-                edges_found = sum(record["edges"] for record in edge_log if record["section"] is not None)
-                clusters_called = sum(record["section"] is not None for record in edge_log)
-                await _agent_completed(
-                    logger, status, report_id, "Relate", 4 + shift, total,
-                    outputs={"edge_log": edge_log},
-                    summary=f"{edges_found} edges kept over {clusters_called} clusters" if self.use_edges else ("Outline and edges skipped (vera-nograph)" if not self.use_outline else "Edge discovery skipped (vera-noedges)"),
-                    message=f"Relation edges: {edges_found} kept over {clusters_called} clusters." if self.use_edges else ("Outline and edge discovery skipped: papers are cut into chunks." if not self.use_outline else "Edge discovery skipped: each cluster is one group."),
-                    data={"edge_plan": edge_log},
-                )
-
-                # --- Write step: one sentence per group, every claim traced to its units ---
                 current_agent = "Write"
-                await _agent_started(
-                    logger, status, report_id, "Write", 5 + shift, total,
-                    {"question": question, "units_count": len(units), "papers_count": len(papers)},
-                    "Synthesizing multi-paper related work section.",
-                )
-                draft: RelatedWorkDraft = await asyncio.to_thread(
-                    self.group_plan_writer,
-                    question,
-                    outline,
-                    papers,
-                    units,
-                    settings=self.settings,
-                    planner=planner,
-                    edge_log=edge_log,
-                    **({"matrix": aspect_matrix} if query_frame else {}),
-                    **({"writer_variant": self.writer_variant} if self.writer_variant != "v9" else {}),
-                )
-                if query_frame:
-                    draft.diagnostics["frame_prompt_versions"] = {"q": query_frame.prompt_version, "a": A_PROMPT_VERSION}
-                if not self.use_outline:
-                    draft.diagnostics["planner"] = "flat-groups"  # marks the vera-nograph arm in the saved report
-                elif not self.use_edges:
-                    draft.diagnostics["planner"] = "cluster-groups"  # marks the vera-noedges arm in the saved report
-                for flag in draft.citation_flags:
-                    warnings.append(flag)
-                    await _warn(logger, status, report_id, "Write", flag)
-                await _agent_completed(
-                    logger, status, report_id, "Write", 5 + shift, total,
-                    outputs={"markdown": draft.markdown, "citation_flags": draft.citation_flags, "diagnostics": draft.diagnostics},
-                    summary="Related work draft completed",
-                    message="Related work draft completed.",
+                draft = await self._write_step(
+                    report_id, question, papers, units, outline, planner, edge_log, query_frame, aspect_matrix,
+                    warnings, status, logger, 5 + shift, total,
                 )
 
-                # --- Assembly and persistence ---
                 current_agent = "Persistence"
                 report = _assemble_report(report_id, question, papers, units, outline, edges, query_frame, aspect_matrix, draft, warnings)
                 if query_frame:
-                    # --- Present step (arm vera only): smoothing and direct answer, reading aids with no verified claim ---
                     current_agent = "Present"
-                    await _agent_started(
-                        logger, status, report_id, "Present", total, total, {"edges": len(report.edges)},
-                        "Writing the smoothed texts and the direct answer.",
-                    )
-                    await self._add_presentation_texts(report, logger, status)
-                    shown = report.presentation
-                    await _agent_completed(
-                        logger, status, report_id, "Present", total, total,
-                        outputs={"smoothed": len(shown.smoothed) if shown else 0, "direct_answer": bool(shown and shown.direct_answer)},
-                        summary="Presentation texts written",
-                        message="Presentation texts written (reading aids, no citations).",
-                    )
+                    await self._present_step(report, status, logger, total)
                     current_agent = "Persistence"
-                try:
-                    await self.artifact_store.store_papers(report.id, papers)
-                    await self.artifact_store.store_report(report)
-                except Exception as exc:  # the vector store is optional: a failure is only a warning
-                    persistence_warn = f"Artifact persistence warning: {exc}"
-                    warnings.append(persistence_warn)
-                    await _warn(logger, status, report_id, "QdrantArtifactStore", persistence_warn)
-
-                if self.report_store is not None:
-                    try:
-                        self.report_store.save(report)
-                    except Exception as exc:  # the SQLite report is the result of the run: a failure is an error
-                        logger.log_error("SQLiteReportStore", exc)
-                        raise
+                await self._persist(report, papers, warnings, status, logger)
 
                 await status(
                     StatusEvent(
