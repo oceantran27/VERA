@@ -104,7 +104,7 @@ cd backend && python -m pytest      # collection takes about a minute
 cd frontend && npm test
 ```
 
-`make test` runs both (the Makefile assumes `python3` and `/tmp`; on Windows run the commands above). Offline evaluation tools are not part of the request path: `backend/eval_report.py` scores one saved report; `backend/run_benchmark_pipeline.py` runs the 45 benchmark questions per arm (`--arm`, `--search-only`); `python -m app.evaluation.eval_runner` scores an arm and `python -m app.evaluation.eval_compare` compares two; the main pipeline runs on OARelatedWork (`--arm vera --papers-file ...`, `scripts/oarw_prepare.py`) and its sentences are checked by a blind hand-read (`scripts/handread_sheet.py`). Evaluation scoring is deterministic and local; the protocol is in [`design.md`](.claude/docs/design.md) §7.
+`make test` runs both (`make test-backend PYTHON=py -3.11` on Windows; otherwise run the commands above). Use Python 3.11: newer Python versions cannot resolve `requirements.txt` (numpy < 2). Offline evaluation tools are not part of the request path: `backend/eval_report.py` scores one saved report; `backend/run_benchmark_pipeline.py` runs the 45 benchmark questions per arm (`--arm`, `--search-only`); `python -m app.evaluation.eval_runner` scores an arm and `python -m app.evaluation.eval_compare` compares two; the main pipeline runs on OARelatedWork (`--arm vera --papers-file ...`, `scripts/oarw_prepare.py`) and its sentences are checked by a blind hand-read (`scripts/handread_sheet.py`). Evaluation scoring is deterministic and local; the protocol is in [`design.md`](.claude/docs/design.md) §7.
 
 ## Troubleshooting
 
